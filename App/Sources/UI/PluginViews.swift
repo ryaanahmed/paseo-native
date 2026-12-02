@@ -31,7 +31,7 @@ private struct UnknownPluginRow: View {
             }
         }
         .padding(.vertical, 2)
-        .help("插件条目")
+        .help("插件条目（原生客户端还没有这个插件的专门界面）")
     }
 }
 
