@@ -13,8 +13,8 @@ import Testing
             var groups: [SessionGroup] = []
             let grouping = clock.measure { for _ in 0..<10 { groups = model.groups } }
             #expect(groups.count == count)
-            SidebarBench.groupCount = 0
-            SidebarBench.rowCount = 0
+            SidebarLayoutCounters.groupCount = 0
+            SidebarLayoutCounters.rowCount = 0
             let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: 800),
                                   styleMask: [.borderless], backing: .buffered, defer: false)
             window.isReleasedWhenClosed = false
@@ -27,15 +27,15 @@ import Testing
                 view.frame = NSRect(x: 0, y: 0, width: 300, height: 800)
                 view.layoutSubtreeIfNeeded()
             }
-            #expect(SidebarBench.rowCount > 0)
-            #expect(SidebarBench.rowCount < count * 8)
-            print("SIDEBAR projects=\(count) grouping10=\(grouping) initialLayout=\(layout) groupsBuilt=\(SidebarBench.groupCount) rowsBuilt=\(SidebarBench.rowCount)")
+            #expect(SidebarLayoutCounters.rowCount > 0)
+            #expect(SidebarLayoutCounters.rowCount < count * 8)
+            print("SIDEBAR projects=\(count) grouping10=\(grouping) initialLayout=\(layout) groupsBuilt=\(SidebarLayoutCounters.groupCount) rowsBuilt=\(SidebarLayoutCounters.rowCount)")
             if count == 100 {
                 func scrollViews(_ v: NSView) -> [NSScrollView] {
                     (v as? NSScrollView).map { [$0] } ?? v.subviews.flatMap(scrollViews)
                 }
                 let scroll = try #require(scrollViews(view).first { ($0.documentView?.frame.height ?? 0) > $0.contentView.bounds.height })
-                let initialRows = SidebarBench.rowCount
+                let initialRows = SidebarLayoutCounters.rowCount
                 var steps = 0
                 let scrolling = clock.measure {
                     while steps < 150 {
@@ -49,9 +49,9 @@ import Testing
                     }
                 }
                 #expect(steps < 150)
-                #expect(SidebarBench.rowCount > initialRows)
+                #expect(SidebarLayoutCounters.rowCount > initialRows)
                 #expect(scroll.contentView.bounds.minY > 0)
-                print("SIDEBAR scroll100 steps=\(steps + 1) layoutWork=\(scrolling) rowsBuilt=\(SidebarBench.rowCount)")
+                print("SIDEBAR scroll100 steps=\(steps + 1) layoutWork=\(scrolling) rowsBuilt=\(SidebarLayoutCounters.rowCount)")
                 // 回到顶部后取原生视图截图，不依赖 ImageRenderer 对 ScrollView 的支持。
                 scroll.contentView.scroll(to: .zero)
                 scroll.reflectScrolledClipView(scroll.contentView)

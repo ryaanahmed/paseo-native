@@ -633,9 +633,6 @@ struct AgentView: View {
             host.openTimeline(agentId)
             host.clearAttention(agentId)
             if reading.historyWindow != nil { ensureFullHistory() }
-            #if DEBUG && os(iOS)
-            ScrollBench.startIfRequested { [host, agentId] in await host.loadFullTimeline(agentId) }
-            #endif
         }
         .onDisappear {
             reading.atBottom = atBottom && reading.historyWindow == nil

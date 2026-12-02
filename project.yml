@@ -94,7 +94,7 @@ targets:
       path: App/Info.plist
       properties:
         CFBundleDisplayName: Paseo
-        # 版本号只在上面的 MARKETING_VERSION 改（scripts/release-mac.sh 会改它）。
+        # 版本号只在上面的 MARKETING_VERSION 改。
         CFBundleShortVersionString: $(MARKETING_VERSION)
         # scripts/install-mac.sh passes the commit count, so macOS refreshes its cached icon (Dock, Stage Manager).
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)

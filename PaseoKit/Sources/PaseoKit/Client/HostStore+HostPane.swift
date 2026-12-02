@@ -852,44 +852,6 @@ extension HostStore {
         return (r["payload"]?["items"]?.arrayValue ?? []).compactMap(ForgeItem.init)
     }
 
-    // MARK: Orchestration skills (installed into ~/.agents, ~/.claude, ~/.codex on the host)
-
-    public struct SkillsStatus: Sendable {
-        /// not-installed, up-to-date, drift.
-        public let state: String
-        public let pendingOps: [String]
-        public let available: [String]
-        public let installed: [String]
-        /// nil = all skills (including future ones).
-        public let selected: [String]?
-        /// Removals the daemon wants confirmed before saving a selection.
-        public let confirmRemovals: [String]
-
-        init(_ p: JSONValue?) {
-            state = p?["state"]?.stringValue ?? "not-installed"
-            pendingOps = (p?["ops"]?.arrayValue ?? []).compactMap { o in
-                let kind = ["add": String(localized: "添加", bundle: .module), "update": String(localized: "更新", bundle: .module), "delete": String(localized: "删除", bundle: .module)][o["kind"]?.stringValue ?? ""] ?? ""
-                return o["name"]?.stringValue.map { kind + " " + $0 }
-            }
-            available = (p?["available"]?.arrayValue ?? []).compactMap(\.stringValue)
-            installed = (p?["installed"]?.arrayValue ?? []).compactMap(\.stringValue)
-            let sel = p?["selection"]
-            selected = sel?["mode"]?.stringValue == "custom" ? (sel?["skills"]?.arrayValue ?? []).compactMap(\.stringValue) : nil
-            confirmRemovals = (p?["confirmationRequired"]?["removals"]?.arrayValue ?? []).compactMap(\.stringValue)
-        }
-    }
-
-    /// `action`: get_status, reconcile (install/update) or uninstall.
-    public func skills(_ action: String) async throws -> SkillsStatus {
-        SkillsStatus(try await conn().request("agent.skills.\(action).request", timeout: .seconds(120))["payload"])
-    }
-
-    public func saveSkillSelection(_ selected: [String]?, confirmedRemovals: [String] = []) async throws -> SkillsStatus {
-        var p: [String: JSONValue] = ["selection": selected.map { ["mode": "custom", "skills": .array($0.map(JSONValue.string))] } ?? ["mode": "all"]]
-        if !confirmedRemovals.isEmpty { p["confirmedRemovals"] = .array(confirmedRemovals.map(JSONValue.string)) }
-        return SkillsStatus(try await conn().request("agent.skills.save_selection.request", p, timeout: .seconds(120))["payload"])
-    }
-
     // MARK: Import provider sessions
 
     public struct RecentSession: Sendable, Identifiable, Hashable {

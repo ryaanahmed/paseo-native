@@ -57,9 +57,6 @@ struct SidebarView: View {
     var body: some View {
         @Bindable var model = model
         let groups = model.groups
-        #if DEBUG
-        let _ = SidebarBench.bodyCount += 1
-        #endif
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
                 if !titleInToolbar {
@@ -130,7 +127,6 @@ struct SidebarView: View {
         .onDisappear { if let m = flagsMonitor { NSEvent.removeMonitor(m) } }
         .task {
             #if DEBUG
-            SidebarBench.startIfRequested()
             // PASEO_HOVER_GROUP=1 shows the first group in its hover state, for screenshots.
             // PASEO_COLLAPSE_ALL=1 starts with every group collapsed.
             if ProcessInfo.processInfo.environment["PASEO_COLLAPSE_ALL"] == "1" {
@@ -311,7 +307,7 @@ struct SidebarView: View {
 
     @ViewBuilder private func groupView(_ group: SessionGroup, all: [SessionGroup], auto: [String: String], kids: [String: [Agent]], shortcuts: [AgentRef: Int], unread: [AgentRef]) -> some View {
         #if DEBUG
-        let _ = SidebarBench.groupCount += 1
+        let _ = SidebarLayoutCounters.groupCount += 1
         #endif
         let isCollapsed = collapsed.contains(group.id) && model.search.isEmpty
         // Not a Button: the 「+」 and 「⋯」 inside must stay separately clickable.
@@ -843,7 +839,7 @@ struct SessionRow: View {
 
     var body: some View {
         #if DEBUG
-        let _ = SidebarBench.rowCount += 1
+        let _ = SidebarLayoutCounters.rowCount += 1
         #endif
         HStack(spacing: 0) {
             if childCount > 0 {
@@ -1238,9 +1234,6 @@ private struct HoverReader<Content: View>: View {
     var body: some View {
         content(hovered || forced)
             .onHover { on in
-                #if DEBUG && os(macOS)
-                SidebarBench.hoverCount += 1
-                #endif
                 hovered = on
             }
     }

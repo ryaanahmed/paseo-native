@@ -1,4 +1,4 @@
-# 发版脚本共用：从 Config/Local.xcconfig 读签名团队和 bundle ID（source 进来用）。
+# 从 Config/Local.xcconfig 读签名团队和 bundle ID（clean-launchservices.sh source 进来用）。
 LOCAL_XCCONFIG=Config/Local.xcconfig
 [[ -f "$LOCAL_XCCONFIG" ]] || { echo "缺 $LOCAL_XCCONFIG：复制 Config/Local.xcconfig.example 并填好团队和 bundle ID"; exit 1; }
 TEAM=$(sed -nE 's/^DEVELOPMENT_TEAM *= *([A-Z0-9]+).*/\1/p' "$LOCAL_XCCONFIG")

@@ -461,9 +461,6 @@ if env["PASEO_MAINT"] == "1" {
     try? await Task.sleep(for: .seconds(2))
     let withResume = store.agents.values.filter { $0.resumeCommand != nil }
     print("resume commands: \(withResume.count)/\(store.agents.count)", withResume.first.map { String($0.resumeCommand!.prefix(16)) + "…" } ?? "")
-    if let sk = try? await store.skills("get_status") {
-        print("skills state=\(sk.state) available=\(sk.available.count) installed=\(sk.installed.count) selected=\(sk.selected.map { "\($0.count)" } ?? "all") ops=\(sk.pendingOps.count)")
-    }
     store.stop()
 }
 

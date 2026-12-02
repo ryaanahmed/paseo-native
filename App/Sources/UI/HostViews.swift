@@ -286,7 +286,6 @@ struct HostDetailView: View {
                 }
                 Text("在侧栏和会话标题里用来区分机器").font(.system(size: 11)).foregroundStyle(Theme.muted)
             }
-            SkillsSection(host: host)
             LabelsManager(host: host)
             PluginsSection(host: host)
             Section("名字") {
@@ -329,92 +328,6 @@ struct HostDetailView: View {
         Task {
             do { try await work() } catch { result = String(localized: "失败：\(error)") }
             busy = nil
-        }
-    }
-}
-
-/// Paseo orchestration skills on the host (official settings → host → 编排 skills).
-private struct SkillsSection: View {
-    let host: HostStore
-    @State private var status: HostStore.SkillsStatus?
-    @State private var busy = false
-    @State private var error: String?
-    @State private var choosing = false
-    @State private var all = true
-    @State private var picked: Set<String> = []
-    @State private var confirm: [String] = []
-    @State private var confirmUninstall = false
-
-    var body: some View {
-        Section {
-            HStack {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(stateLabel)
-                    if let s = status, s.state == "drift", !s.pendingOps.isEmpty {
-                        Text(s.pendingOps.joined(separator: String(localized: "、", comment: "列举时的分隔符（顿号）"))).font(.caption).foregroundStyle(Theme.muted).lineLimit(2)
-                    }
-                }
-                Spacer()
-                if busy { ProgressView().controlSize(.small) }
-                else if let s = status {
-                    if s.state != "up-to-date" { Button(s.state == "not-installed" ? "安装" : "更新") { run { try await host.skills("reconcile") } } }
-                    if s.state != "not-installed" {
-                        Button("选择…") { all = s.selected == nil; picked = Set(s.selected ?? s.available); choosing = true }
-                        Button("卸载", role: .destructive) { confirmUninstall = true }
-                    }
-                }
-            }
-            if choosing, let s = status {
-                Toggle("全部 skills（包括以后新增的）", isOn: $all)
-                if !all {
-                    ForEach(s.available, id: \.self) { name in
-                        Toggle(name, isOn: Binding(get: { picked.contains(name) }, set: { if $0 { picked.insert(name) } else { picked.remove(name) } }))
-                    }
-                }
-                HStack {
-                    Spacer()
-                    Button("取消") { choosing = false }
-                    Button("保存") { save(confirmed: []) }.buttonStyle(.borderedProminent)
-                }
-            }
-            if let error { Text(error).font(.caption).foregroundStyle(Theme.destructive) }
-        } header: {
-            Text("编排 skills")
-        } footer: {
-            Text("教会 Agent 通过 paseo 命令行编排任务，装在主机的 ~/.agents、~/.claude、~/.codex 里。")
-        }
-        .task(id: host.state == .connected) { if host.state == .connected { run { try await host.skills("get_status") } } }
-        .confirmationDialog("移除取消勾选的 skills？", isPresented: Binding(get: { !confirm.isEmpty }, set: { if !$0 { confirm = [] } })) {
-            Button("移除", role: .destructive) { let c = confirm; confirm = []; save(confirmed: c) }
-        } message: { Text("将从 ~/.agents、~/.claude、~/.codex 中删除 \(confirm.joined(separator: String(localized: "、", comment: "列举时的分隔符（顿号）")))，你在这些 skill 文件夹里加的内容也会一并删除。") }
-        .confirmationDialog("卸载 Paseo skills？", isPresented: $confirmUninstall) {
-            Button("卸载", role: .destructive) { run { try await host.skills("uninstall") } }
-        } message: { Text("会从 ~/.agents、~/.claude、~/.codex 移除所有 Paseo 编排 skills。") }
-    }
-
-    private var stateLabel: String {
-        switch status?.state {
-        case "up-to-date": String(localized: "已安装，是最新的") + (status?.selected.map { String(localized: "（选了 \($0.count) 个）") } ?? "")
-        case "drift": String(localized: "有更新可用")
-        case "not-installed": String(localized: "未安装")
-        default: String(localized: "检查中…")
-        }
-    }
-
-    private func save(confirmed: [String]) {
-        run {
-            let r = try await host.saveSkillSelection(all ? nil : Array(picked).sorted(), confirmedRemovals: confirmed)
-            if !r.confirmRemovals.isEmpty && confirmed.isEmpty { confirm = r.confirmRemovals } else { choosing = false }
-            return r
-        }
-    }
-
-    private func run(_ work: @escaping () async throws -> HostStore.SkillsStatus) {
-        busy = true
-        error = nil
-        Task {
-            do { status = try await work() } catch { self.error = "\(error)" }
-            busy = false
         }
     }
 }

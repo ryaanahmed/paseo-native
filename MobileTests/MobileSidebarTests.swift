@@ -13,8 +13,8 @@ import Testing
             let clock = ContinuousClock()
             let grouping = clock.measure { for _ in 0..<10 { _ = model.groups } }
             #expect(model.groups.count == count)
-            SidebarBench.groupCount = 0
-            SidebarBench.rowCount = 0
+            SidebarLayoutCounters.groupCount = 0
+            SidebarLayoutCounters.rowCount = 0
             let window = UIWindow(windowScene: scene)
             window.frame = scene.screen.bounds
             defer { window.isHidden = true; window.rootViewController = nil }
@@ -31,9 +31,9 @@ import Testing
             }
             await Task.yield()
             host.view.layoutIfNeeded()
-            #expect(SidebarBench.rowCount > 0)
-            #expect(SidebarBench.rowCount < count * 8)
-            print("MOBILE-SIDEBAR device=\(pad ? "iPad" : "iPhone") projects=\(count) width=\(width) grouping10=\(grouping) initialLayout=\(layout) groupsBuilt=\(SidebarBench.groupCount) rowsBuilt=\(SidebarBench.rowCount)")
+            #expect(SidebarLayoutCounters.rowCount > 0)
+            #expect(SidebarLayoutCounters.rowCount < count * 8)
+            print("MOBILE-SIDEBAR device=\(pad ? "iPad" : "iPhone") projects=\(count) width=\(width) grouping10=\(grouping) initialLayout=\(layout) groupsBuilt=\(SidebarLayoutCounters.groupCount) rowsBuilt=\(SidebarLayoutCounters.rowCount)")
 
             func scrollViews(_ view: UIView) -> [UIScrollView] {
                 (view as? UIScrollView).map { [$0] } ?? view.subviews.flatMap(scrollViews)
@@ -41,7 +41,7 @@ import Testing
             let scroll = try #require(scrollViews(host.view).first { $0.contentSize.height > $0.bounds.height })
             #expect(scroll.bounds.width <= width + 1)
             if count == 100 {
-                let initialRows = SidebarBench.rowCount
+                let initialRows = SidebarLayoutCounters.rowCount
                 var steps = 0
                 let start = clock.now
                 while steps < 200 {
@@ -54,9 +54,9 @@ import Testing
                     steps += 1
                 }
                 #expect(steps < 200)
-                #expect(SidebarBench.rowCount > initialRows)
+                #expect(SidebarLayoutCounters.rowCount > initialRows)
                 #expect(scroll.contentOffset.y > 0)
-                print("MOBILE-SIDEBAR scroll100 steps=\(steps + 1) elapsed=\(start.duration(to: clock.now)) rowsBuilt=\(SidebarBench.rowCount)")
+                print("MOBILE-SIDEBAR scroll100 steps=\(steps + 1) elapsed=\(start.duration(to: clock.now)) rowsBuilt=\(SidebarLayoutCounters.rowCount)")
                 scroll.setContentOffset(CGPoint(x: 0, y: -scroll.adjustedContentInset.top), animated: false)
                 host.view.layoutIfNeeded()
                 await Task.yield()
