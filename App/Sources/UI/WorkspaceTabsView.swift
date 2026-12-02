@@ -643,7 +643,7 @@ struct WorkspaceTabsView: View {
         case "explorer": showExplorer()
         case "file":
             if let w = workspace {
-                let f = ProcessInfo.processInfo.environment["PASEO_DEBUG_FILE"] ?? "README.en.md"
+                let f = ProcessInfo.processInfo.environment["PASEO_DEBUG_FILE"] ?? "README.md"
                 let line = Int(ProcessInfo.processInfo.environment["PASEO_DEBUG_LINE"] ?? "20") ?? 20
                 model.openFile(f.hasPrefix("/") ? f : w.directory + "/" + f, line: line > 0 ? line : nil, in: ref)
             }
