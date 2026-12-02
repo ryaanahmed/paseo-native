@@ -4,7 +4,6 @@
 import PaseoKit
 import SwiftUI
 import UniformTypeIdentifiers
-import WebKit
 
 struct MarkdownView: View {
     /// Extra leading between wrapped lines; the system default is tight for Chinese body text.
@@ -58,7 +57,7 @@ struct MarkdownView: View {
                 .padding(.leading, 10)
                 .overlay(alignment: .leading) { Rectangle().fill(Theme.border).frame(width: 3) }
         case .code(let lang, let code):
-            if renderMedia && lang?.lowercased() == "mermaid" { MermaidView(source: code) } else { CodeBlock(code: code, language: lang) }
+            CodeBlock(code: code, language: lang)
         case .table(let rows, let aligns):
             MarkdownTable(rows: rows, aligns: aligns, cell: { inline($0.replacingOccurrences(of: "<br>", with: "\n")) })
         case .rule:
@@ -955,96 +954,6 @@ enum FileLink {
         "md", "json", "yml", "yaml", "toml", "plist", "html", "css", "scss", "sql", "txt", "lock", "xml", "vue", "php",
     ]
 }
-
-/// ```mermaid blocks drawn by mermaid.js in a web view (needs network for the script); source is one click away.
-struct MermaidView: View {
-    let source: String
-    @State private var height: CGFloat = 120
-    @State private var failed = false
-    @State private var showSource = false
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            if failed || showSource {
-                CodeBlock(code: source, language: "mermaid")
-            } else {
-                MermaidWeb(source: source, height: $height, failed: $failed)
-                    .frame(height: height)
-                    .background(Theme.surface0, in: RoundedRectangle(cornerRadius: 8))
-                    .overlay(RoundedRectangle(cornerRadius: 8).stroke(Theme.border))
-            }
-            Button(showSource ? "显示图" : "显示源码") { showSource.toggle() }
-                .buttonStyle(.plain).font(.system(size: 11)).foregroundStyle(Theme.muted)
-        }
-    }
-}
-
-private struct MermaidWeb {
-    let source: String
-    @Binding var height: CGFloat
-    @Binding var failed: Bool
-
-    func makeCoordinator() -> Coordinator { Coordinator(self) }
-
-    func makeWeb(_ c: Coordinator) -> WKWebView {
-        let v = WKWebView()
-        v.navigationDelegate = c
-        #if os(macOS)
-        v.setValue(false, forKey: "drawsBackground")
-        #else
-        v.isOpaque = false
-        v.scrollView.isScrollEnabled = false
-        #endif
-        let escaped = source.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "<", with: "&lt;")
-        let html = """
-        <!doctype html><html><head><meta charset="utf-8">
-        <style>body{margin:0;padding:12px;font-family:-apple-system;background:transparent}
-        @media (prefers-color-scheme: dark){body{color:#eee}}</style>
-        <script src="https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.min.js"></script></head>
-        <body><pre class="mermaid">\(escaped)</pre>
-        <script>
-        try {
-          mermaid.initialize({startOnLoad:false, theme: matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'default'});
-          mermaid.run().then(()=>{document.title='ok:'+document.body.scrollHeight}).catch(()=>{document.title='err'});
-        } catch(e) { document.title='err' }
-        </script></body></html>
-        """
-        v.loadHTMLString(html, baseURL: URL(string: "https://localhost/"))
-        return v
-    }
-
-    final class Coordinator: NSObject, WKNavigationDelegate {
-        let parent: MermaidWeb
-        init(_ p: MermaidWeb) { parent = p }
-
-        func webView(_ w: WKWebView, didFinish navigation: WKNavigation!) {
-            // mermaid.run is async: poll the title it sets.
-            Task { @MainActor in
-                for _ in 0..<40 {
-                    try? await Task.sleep(for: .milliseconds(150))
-                    let t = (try? await w.evaluateJavaScript("document.title")) as? String ?? ""
-                    if t.hasPrefix("ok:"), let h = Double(t.dropFirst(3)) { parent.height = min(max(h, 60), 900); return }
-                    if t == "err" { parent.failed = true; return }
-                }
-                parent.failed = true
-            }
-        }
-
-        func webView(_ w: WKWebView, didFail navigation: WKNavigation!, withError error: Error) { parent.failed = true }
-    }
-}
-
-#if os(macOS)
-extension MermaidWeb: NSViewRepresentable {
-    func makeNSView(context: Context) -> WKWebView { makeWeb(context.coordinator) }
-    func updateNSView(_ v: WKWebView, context: Context) {}
-}
-#else
-extension MermaidWeb: UIViewRepresentable {
-    func makeUIView(context: Context) -> WKWebView { makeWeb(context.coordinator) }
-    func updateUIView(_ v: WKWebView, context: Context) {}
-}
-#endif
 
 /// Marks every case-insensitive occurrence of `query` (in-session find).
 func highlight(_ s: inout AttributedString, _ query: String) {

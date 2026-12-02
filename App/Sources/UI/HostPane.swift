@@ -403,17 +403,20 @@ struct FileViewer: View {
 
 }
 
-/// Static HTML file preview (no network base, so relative assets will not load).
+/// Static HTML file preview inside the visualization sandbox: inline scripts run, nothing loads from the network.
 #if os(macOS)
 private struct HTMLPreview: NSViewRepresentable {
     let html: String
-    func makeNSView(context: Context) -> WKWebView { let v = WKWebView(); v.loadHTMLString(html, baseURL: nil); return v }
+    // The controller is the web view's navigation delegate (held weakly), so the coordinator keeps it alive.
+    func makeCoordinator() -> VisualizationWebController { VisualizationWebController(html: html) }
+    func makeNSView(context: Context) -> WKWebView { context.coordinator.webView }
     func updateNSView(_ v: WKWebView, context: Context) {}
 }
 #else
 private struct HTMLPreview: UIViewRepresentable {
     let html: String
-    func makeUIView(context: Context) -> WKWebView { let v = WKWebView(); v.loadHTMLString(html, baseURL: nil); return v }
+    func makeCoordinator() -> VisualizationWebController { VisualizationWebController(html: html) }
+    func makeUIView(context: Context) -> WKWebView { context.coordinator.webView }
     func updateUIView(_ v: WKWebView, context: Context) {}
 }
 #endif

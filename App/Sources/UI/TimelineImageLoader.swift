@@ -38,18 +38,15 @@ actor TimelineImageLoader {
         if let transfer = transfers[key] { return await transfer.value }
         let task = Task<Data?, Never> {
             if let snapshotKey, let data = ImageSnapshotCache.load(snapshotKey) { return data }
+            // Images come from the host (or a local file on the Mac); remote http(s) images are never fetched.
             var data: Data?
-            if let u = URL(string: url), u.scheme == "http" || u.scheme == "https" {
-                if let (body, response) = try? await URLSession.shared.data(from: u),
-                   let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) { data = body }
-            } else {
-                #if os(macOS)
-                if let u = URL(string: url), u.isFileURL { data = try? Data(contentsOf: u) }
-                #endif
-                if data == nil, let reader {
-                    let path = URL(string: url).flatMap { $0.isFileURL ? $0.path : nil } ?? url
-                    data = await reader.read(path)
-                }
+            if let scheme = URL(string: url)?.scheme, scheme == "http" || scheme == "https" { return nil }
+            #if os(macOS)
+            if let u = URL(string: url), u.isFileURL { data = try? Data(contentsOf: u) }
+            #endif
+            if data == nil, let reader {
+                let path = URL(string: url).flatMap { $0.isFileURL ? $0.path : nil } ?? url
+                data = await reader.read(path)
             }
             if let data, let snapshotKey { ImageSnapshotCache.save(data, key: snapshotKey) }
             return data

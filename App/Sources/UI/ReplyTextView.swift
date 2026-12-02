@@ -20,8 +20,7 @@ struct ReplyTextSection: Identifiable {
         for (index, block) in blocks.enumerated() {
             let isText: Bool
             switch block {
-            case .heading, .paragraph, .list, .quote, .rule: isText = true
-            case .code(let language, _): isText = language?.lowercased() != "mermaid"
+            case .heading, .paragraph, .list, .quote, .rule, .code: isText = true
             default: isText = false
             }
             if isText, result.last?.isText == true { result[result.count - 1].blocks.append(block) }
