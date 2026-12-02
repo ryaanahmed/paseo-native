@@ -113,8 +113,6 @@ targets:
         CFBundleURLTypes:
           - CFBundleURLName: $(PRODUCT_BUNDLE_IDENTIFIER).activity
             CFBundleURLSchemes: [paseonative]
-        # Mac 版检查更新的 GitHub 仓库，见 Config/Paseo.xcconfig。
-        PaseoReleasesRepo: $(PASEO_RELEASES_REPO)
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true
     entitlements:

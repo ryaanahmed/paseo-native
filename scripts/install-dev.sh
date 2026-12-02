@@ -26,7 +26,7 @@ info = app / 'Contents/Info.plist'
 with info.open('rb') as f:
     data = plistlib.load(f)
 data.update(CFBundleName='Paseo Native DEV', CFBundleDisplayName='Paseo Native DEV',
-            PaseoDevBuild=True, PaseoDevSeedBundleID=sys.argv[2], PaseoReleasesRepo='')
+            PaseoDevBuild=True, PaseoDevSeedBundleID=sys.argv[2])
 # Keep production deep links owned by production.
 for entry in data.get('CFBundleURLTypes', []):
     entry['CFBundleURLSchemes'] = ['paseonative-dev']

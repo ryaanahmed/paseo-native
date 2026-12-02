@@ -36,15 +36,11 @@ struct PaseoApp: App {
                     #endif
                     #if os(macOS)
                     appDelegate.model = model
-                    UpdateChecker.shared.startAutomaticChecks()
                     #endif
                     model.start()
                 }
                 .onChange(of: scenePhase) { _, phase in
                     model.setAppVisible(phase == .active)
-                    #if os(macOS)
-                    if phase == .active { UpdateChecker.shared.checkOnActivation() }
-                    #endif
                 }
                 // paseonative:// links from notifications, copied session links, or `open` in a terminal.
                 .onOpenURL { url in
@@ -111,11 +107,6 @@ struct AppCommands: Commands {
         CommandGroup(replacing: .newItem) {
             Button("新聊天") { model.destination = .newChat }.keyboardShortcut("n", modifiers: .command)
         }
-        #if os(macOS)
-        CommandGroup(after: .appInfo) {
-            Button("检查更新…") { Task { await UpdateChecker.shared.check(manual: true) } }
-        }
-        #endif
         CommandGroup(replacing: .appSettings) {
             Button("设置…") { post(.openSettings) }.keyboardShortcut(",", modifiers: .command)
         }

@@ -727,9 +727,6 @@ struct PreferencesView: View {
                 Section {
                     LabeledContent("Paseo 原生客户端", value: (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?")
                                    + " (" + (Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "?") + ")")
-                    #if os(macOS)
-                    UpdateSettingsRows()
-                    #endif
                     LabeledContent("对齐官方版本", value: "v0.15.2")
                     ForEach(model.hosts) { h in
                         LabeledContent(h.label, value: h.serverInfo?.version.map { "daemon v" + $0 } ?? String(localized: "未连接"))
