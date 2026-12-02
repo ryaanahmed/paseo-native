@@ -55,6 +55,12 @@ struct SidebarView: View {
     }
 
     var body: some View {
+        dialogs(sidebarContent)
+            .navigationSplitViewColumnWidth(min: 240, ideal: 300, max: 420)
+    }
+
+    /// The session list with its toolbar and the macOS key and debug hooks.
+    @ViewBuilder private var sidebarContent: some View {
         @Bindable var model = model
         let groups = model.groups
         ScrollView {
@@ -145,6 +151,11 @@ struct SidebarView: View {
             #endif
         }
         #endif
+    }
+
+    /// Rename, archive and project dialogs, attached separately so each part of the view type-checks on its own.
+    private func dialogs(_ content: some View) -> some View {
+        content
         .workspaceDialogs(renaming: $renamingWorkspace, archiving: $archivingWorkspace, labeling: $labelingWorkspace)
         .alert("重命名会话", isPresented: Binding(get: { renamingAgent != nil }, set: { if !$0 { renamingAgent = nil } })) {
             TextField("名字", text: $newName)
@@ -183,7 +194,6 @@ struct SidebarView: View {
         .alert("移除项目失败", isPresented: Binding(get: { removeError != nil }, set: { if !$0 { removeError = nil } })) {
             Button("好") {}
         } message: { Text(removeError ?? "") }
-        .navigationSplitViewColumnWidth(min: 240, ideal: 300, max: 420)
     }
 
     // MARK: Filter bar
