@@ -21,40 +21,6 @@ struct RootView: View {
     @AppStorage("fontStep", store: AppDefaults.store) private var fontStep = 0
     @AppStorage("contentWidth", store: AppDefaults.store) private var contentWidth = 820
     @AppStorage("dockBadge", store: AppDefaults.store) private var dockBadge = true
-    /// Machines already asked about companion plugins (comma-separated server ids).
-    @AppStorage("companions.asked", store: AppDefaults.store) private var companionsAsked = ""
-    @State private var companionPrompt: CompanionPrompt?
-
-    private var companionKey: String {
-        model.hosts.map { "\($0.id):\($0.state == .connected):\($0.pluginsLoaded)" }.joined(separator: ",")
-    }
-
-    /// First connection to a machine without the companion plugins: offer them once.
-    private func checkCompanions() {
-        guard companionPrompt == nil else { return }
-        #if DEBUG
-        // PASEO_OPEN=<page>:companions previews the prompt with every companion listed.
-        if model.debugSheet == "companions", let h = model.hosts.first(where: { $0.pluginsLoaded }) {
-            model.debugSheet = nil
-            companionPrompt = CompanionPrompt(host: h, plugins: CompanionPlugins.all)
-            return
-        }
-        #endif
-        var asked = Set(companionsAsked.split(separator: ",").map(String.init))
-        for h in model.hosts where !asked.contains(h.id) && h.pluginsLoaded && h.state == .connected {
-            asked.insert(h.id)
-            companionsAsked = asked.sorted().joined(separator: ",")
-            let missing = CompanionPlugins.missing(on: h)
-            // Only recommended plugins are worth interrupting for; optional ones wait on the plugin page.
-            if missing.contains(where: \.recommended) { companionPrompt = CompanionPrompt(host: h, plugins: missing); return }
-        }
-    }
-
-    struct CompanionPrompt: Identifiable {
-        let host: HostStore
-        let plugins: [CompanionPlugin]
-        var id: String { host.id }
-    }
 
     var body: some View {
         NavigationSplitView(columnVisibility: $columns, preferredCompactColumn: $compactColumn) {
@@ -115,7 +81,6 @@ struct RootView: View {
         .onReceive(NotificationCenter.default.publisher(for: .openCommandPalette)) { _ in showPalette = true }
         .onReceive(NotificationCenter.default.publisher(for: .showShortcuts)) { _ in showShortcuts = true }
         .sheet(isPresented: $showShortcuts) { ShortcutsHelpView() }
-        .modifier(CompanionPromptModifier(prompt: $companionPrompt, key: companionKey, check: checkCompanions))
         .task {
             #if DEBUG && os(macOS)
             await runSwitchBenchmarkIfRequested(model)
@@ -247,9 +212,6 @@ struct RootView: View {
             UsageView()
         case .overview:
             SessionOverview()
-        case .board:
-            BoardView(workspace: model.boardWorkspace, agent: model.boardAgent)
-                .id("\(model.boardWorkspace.map { $0.serverId + $0.workspaceId } ?? "")|\(model.boardAgent?.agentId ?? "")")
         case nil:
             missing
         }
@@ -272,18 +234,6 @@ struct RootView: View {
             Text("⌘K 命令面板 · ⌘/ 快捷键").font(.system(size: 12)).foregroundStyle(Theme.extraMuted)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-    }
-}
-
-private struct CompanionPromptModifier: ViewModifier {
-    @Binding var prompt: RootView.CompanionPrompt?
-    let key: String
-    let check: () -> Void
-
-    func body(content: Content) -> some View {
-        content
-            .sheet(item: $prompt) { CompanionPluginsSheet(host: $0.host, plugins: $0.plugins) }
-            .onChange(of: key, initial: true) { check() }
     }
 }
 

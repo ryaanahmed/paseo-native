@@ -84,7 +84,6 @@ struct AgentView: View {
     private var agent: Agent? { host.agents[agentId] }
     private var timeline: AgentTimeline? { host.timelines[agentId] }
 
-    private var pluginContext: PluginRowContext { PluginRowContext(host: host, agentId: agentId) }
 
     private var lastUserMessageId: String? {
         timeline?.rows.last { if case .userMessage = $0.item { true } else { false } }?.id
@@ -486,7 +485,6 @@ struct AgentView: View {
                     .environment(\.messageSender, env?.messageSender)
                     .environment(\.foldedCompletions, displayCache.foldedCompletions)
                     .environment(\.peerServers, displayCache.peerServers)
-                    .environment(\.pluginContext, pluginContext)
                     if hasNewerHistoryRows, let id = reading.historyWindow?.rows.last?.id {
                         Button("加载更多") { showMessage(id, preferLatest: true) }.frame(maxWidth: .infinity)
                     }

@@ -490,18 +490,13 @@ if let ep = env["PASEO_DIRECT"], !ep.isEmpty {
     await c.close()
 }
 
-// PASEO_PLUGINS=1: plugin list, settings, RPC, plugin timeline rows.
+// PASEO_PLUGINS=1: plugin list and plugin timeline rows.
 if env["PASEO_PLUGINS"] == "1" {
     let store = HostStore(offer: offer, label: "probe", clientId: hello.clientId, appVersion: "paseo-native-probe/0.1")
     store.start()
     while store.state != .connected { try? await Task.sleep(for: .milliseconds(100)) }
     try? await Task.sleep(for: .milliseconds(500))
     for p in store.plugins { print("plugin \(p.id) \(p.status) \(p.error.map { String($0.prefix(60)) } ?? "")") }
-    if let s = try? await store.readPluginSettings("title-style", "title-style") { print("title-style settings: \(s.values.keys.sorted()) rev=\(s.revision.prefix(8))") }
-    if let s = try? await store.readPluginSettings("next-input", "preferences") { print("next-input settings: \(s.values)") }
-    if let s = try? await store.readPluginSettings("usage-reset", "sidebar") { print("usage-reset settings: \(s.values)") }
-    do { print("board.locate: \(try await store.invokePlugin("agent-taskboard", "board.locate", ["paths": [.string(FileManager.default.currentDirectoryPath)]]))") }
-    catch { print("board error \(error)") }
     if let a = store.agents.values.first(where: { $0.id.hasPrefix("61d44d45") }) {
         await store.loadFullTimeline(a.id)
         let pluginRows = (store.timelines[a.id]?.rows ?? []).compactMap { r -> String? in

@@ -213,7 +213,6 @@ struct SidebarView: View {
             if !hiddenNav.contains("history") { navIcon("clock.arrow.circlepath", String(localized: "会话历史"), .history) }
             if !hiddenNav.contains("schedules") { navIcon("calendar", String(localized: "计划任务"), .schedules) }
             navIcon("square.grid.2x2", String(localized: "会话总览"), .overview)
-            if model.hasBoardPlugin && !hiddenNav.contains("board") { navIcon("rectangle.split.3x1", String(localized: "看板"), .board) }
             Menu {
                 Picker("分组", selection: Binding(get: { model.grouping }, set: { model.grouping = $0 })) {
                     ForEach(SidebarGrouping.allCases, id: \.self) { Text($0.label).tag($0) }
@@ -224,7 +223,7 @@ struct SidebarView: View {
                 }
                 .pickerStyle(.inline)
                 Menu("侧栏显示") {
-                    ForEach([("history", String(localized: "会话历史")), ("schedules", String(localized: "计划任务")), ("board", String(localized: "看板"))], id: \.0) { id, title in
+                    ForEach([("history", String(localized: "会话历史")), ("schedules", String(localized: "计划任务"))], id: \.0) { id, title in
                         Button { toggleNav(id) } label: { check(title, !hiddenNav.contains(id)) }
                     }
                 }
@@ -251,7 +250,7 @@ struct SidebarView: View {
         .padding(.trailing, 10)
     }
 
-    /// History, schedules and board as icons beside the filter (they used to be three full rows).
+    /// History, schedules and the overview as icons beside the filter.
     private func navIcon(_ icon: String, _ title: String, _ destination: Destination) -> some View {
         #if os(iOS)
         // 手机返回的是导航入口，保留的详情页不代表当前仍在该页面；iPad 分栏才显示选中项。
@@ -260,11 +259,6 @@ struct SidebarView: View {
         let selected = model.destination == destination
         #endif
         return Button {
-            // 打开看板时记下当前所在的工作区（会话页和工作区里的终端 / 改动等标签页都算），看板直接定位到那个项目
-            if destination == .board {
-                if let ws = model.currentWorkspace { model.boardWorkspace = ws; model.boardAgent = nil }
-                else if case .agent(let r) = model.destination { model.boardAgent = r; model.boardWorkspace = nil }
-            }
             model.destination = destination
             // 返回侧栏后再次点同一入口，destination 不变，也要重新展开详情。
             model.revealDetail += 1
@@ -712,9 +706,7 @@ struct SidebarView: View {
             HStack {
                 HStack(spacing: 2) {
                     footerButton("folder.badge.plus", help: String(localized: "添加项目")) { NotificationCenter.default.post(name: .addProject, object: nil) }
-                    UsageFooterButton { model.destination = .usage } fallback: {
-                        footerButton("gauge.with.dots.needle.50percent", help: String(localized: "用量"), selected: model.destination == .usage) { model.destination = .usage }
-                    }
+                    footerButton("gauge.with.dots.needle.50percent", help: String(localized: "用量"), selected: model.destination == .usage) { model.destination = .usage }
                     machinesMenu
                 }
                 .padding(4)

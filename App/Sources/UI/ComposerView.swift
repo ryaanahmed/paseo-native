@@ -68,7 +68,6 @@ struct ComposerView: View {
     @State private var error: String?
     @State private var uploads: [UploadItem] = []
     @State private var autocomplete = AutocompleteModel()
-    @State private var suggestion: NextInputSuggestion?
     #if os(iOS)
     @Environment(\.horizontalSizeClass) private var sizeClass
     /// iPhone width: subagents move up to the chip row and the context ring drops its text.
@@ -85,13 +84,11 @@ struct ComposerView: View {
     var body: some View {
         VStack(spacing: 0) {
             if !queued.isEmpty { queueTrack }
-            NextInputSource(host: host, agentId: agentId, suggestion: $suggestion)
             ComposerShell(text: $text, images: $images, focused: $focused, error: error, placeholder: placeholder,
                           autocomplete: autocomplete, onPick: pick, uploads: $uploads,
                           onFiles: { uploadFiles($0, to: host, into: $uploads) },
                           onTextAttachment: { uploadPastedText($0, to: host, into: $uploads) },
                           onAlternateSubmit: { send(alternate: true) }, onRecall: recall, onCycleMode: cycleMode,
-                          onTabEmpty: { if let s = suggestion { text = s.text; return true }; return false },
                           searchForge: workspace?.isGit == true ? { [host, dir = workspace!.directory] q in try await host.forgeSearch(cwd: dir, query: q) } : nil) {
                 chips
             } controls: {
@@ -99,12 +96,9 @@ struct ComposerView: View {
                                                           agent?.thinkingOptionId ?? agent?.effectiveThinkingOptionId)) { controls }
             } trailing: {
                 if !compact { ComposerSubagents(host: host, agentId: agentId) }
-                if let usage = agent?.lastUsage { ContextRing(usage: usage, quota: (host, agentId, agent?.model), compact: compact) }
+                if let usage = agent?.lastUsage { ContextRing(usage: usage, compact: compact) }
                 if hasContent {
                     RoundButton(systemImage: "arrow.up", busy: sending, help: running ? behavior.label : String(localized: "发送")) { send() }
-                } else if let s = suggestion, !running, !s.needsEditing {
-                    // One tap sends the suggested next message; accent and a paper plane so it never reads as "send nothing".
-                    RoundButton(systemImage: "paperplane.fill", busy: sending, help: String(localized: "发送建议：\(s.text)"), fill: Theme.accent) { sendSuggestion(s) }
                 } else if running {
                     RoundButton(systemImage: "stop.fill", busy: false, help: String(localized: "中断（Esc）")) { Task { try? await host.cancel(agentId) } }
                 }
@@ -142,30 +136,11 @@ struct ComposerView: View {
         }
     }
 
-    private func sendSuggestion(_ s: NextInputSuggestion) {
-        sending = true
-        // 先收起占位文字，不等消息进了会话才消失（见 send）。
-        suggestion = nil
-        Task {
-            do { try await NextInputSource.send(s, host: host, agentId: agentId) }
-            catch {
-                self.error = String(localized: "发送建议失败：\(error)")
-                if suggestion == nil { suggestion = s }
-            }
-            sending = false
-        }
-    }
-
     private var hasContent: Bool {
         !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !images.isEmpty || uploads.contains { $0.done }
     }
 
     private var placeholder: String {
-        #if os(macOS)
-        if let s = suggestion { return String(localized: "\(s.text)　（Tab 采用）") }
-        #else
-        if let s = suggestion { return s.text }
-        #endif
         guard running else { return String(localized: "发送消息") }
         switch behavior {
         case .steer: return String(localized: "插话，引导当前回合")
@@ -175,20 +150,6 @@ struct ComposerView: View {
     }
 
     @ViewBuilder private var chips: some View {
-        #if os(iOS)
-        // No Tab on a phone: the suggestion is taken only from this chip (tapping the box used to take it, even when
-        // you meant to type something else). The paper-plane button still sends it as is.
-        if text.isEmpty, let s = suggestion {
-            Button { text = s.text } label: {
-                Chip {
-                    Image(systemName: "text.insert")
-                    Text("用这句")
-                }
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(String(localized: "把建议填进输入框：\(s.text)"))
-        }
-        #endif
         ComposerTaskChips(host: host, agentId: agentId)
         let branchMarker = BranchMarker(agent: agent, workspace: workspace, host: host)
         if branchMarker.showsChip { BranchChip(marker: branchMarker) }
@@ -330,8 +291,6 @@ struct ComposerView: View {
         do { _ = try ComposerMediaPayload(images: attached, files: files, uploads: sentUploads) }
         catch { self.error = error.localizedDescription; return }
         text = ""
-        // 和文字一起清掉：否则清空后到消息进会话之间，上一轮的建议会作为占位文字在输入框里闪一下。
-        suggestion = nil
         images = []
         uploads = []
         if running && behavior == .queue && (agent?.pendingPermissions.isEmpty ?? true) {
@@ -1406,8 +1365,6 @@ struct ComposerShell<Chips: View, Controls: View, Trailing: View>: View {
     var onRecall: (() -> Void)? = nil
     /// ⇧Tab: next permission mode.
     var onCycleMode: (() -> Void)? = nil
-    /// Tab in an empty box (e.g. accept the suggested next message); true when handled.
-    var onTabEmpty: (() -> Bool)? = nil
     /// Issue / PR search on the workspace's forge; picks become attachments in `uploads`.
     var searchForge: ((String) async throws -> [ForgeItem])? = nil
     @ViewBuilder let chips: Chips
@@ -1445,13 +1402,12 @@ struct ComposerShell<Chips: View, Controls: View, Trailing: View>: View {
         return true
     }
 
-    /// Same keys as the Mac's onKeyPress: completion list, ↑ recall, ⇧Tab mode, Tab in an empty box.
+    /// Same keys as the Mac's onKeyPress: completion list, ↑ recall, ⇧Tab mode.
     private func hardwareKey(_ key: ComposerKey) -> Bool {
         guard let a = autocomplete, a.isActive else {
             switch key {
             case .up: if text.isEmpty, let onRecall { onRecall(); return true }
             case .shiftTab: if let onCycleMode { onCycleMode(); return true }
-            case .tab: if text.isEmpty, onTabEmpty?() == true { return true }
             default: break
             }
             return false

@@ -29,7 +29,6 @@ enum Destination: Hashable, Codable, Sendable {
     case history
     case schedules
     case usage
-    case board
     case overview
 }
 
@@ -201,11 +200,6 @@ final class AppModel {
 
     /// Pending fork: the next new chat carries this context and copies the source agent's config.
     var forkDraft: ForkDraft?
-    /// Workspace the board opens for (nil = board home).
-    var boardWorkspace: WorkspaceRef?
-    /// 打开看板时所在的会话没有关联工作区（老会话），就用它的目录定位项目。
-    var boardAgent: AgentRef?
-    var hasBoardPlugin: Bool { hosts.contains { $0.isPluginRunning("agent-taskboard") } }
 
     struct ForkDraft {
         let title: String
@@ -777,20 +771,10 @@ final class AppModel {
         try? await host.unarchive(ref.agentId)
         for _ in 0..<20 where host.agents[ref.agentId] == nil { try? await Task.sleep(for: .milliseconds(150)) }
         let ws = host.agents[ref.agentId]?.workspaceId
-        #if DEBUG
-        boardDebug("unarchive agent present=\(host.agents[ref.agentId] != nil) ws=\(ws ?? "-") inList=\(ws.map { host.workspaces[$0] != nil } ?? false)")
-        #endif
         if let ws, host.workspaces[ws] == nil {
             let state = try? await host.inspectWorkspaceRecovery(ws)
-            #if DEBUG
-            boardDebug("inspect -> \(state.map { "\($0)" } ?? "nil")")
-            #endif
             if state?["kind"]?.stringValue == "recoverable" {
-                do { try await host.restoreWorkspace(ws) } catch {
-                    #if DEBUG
-                    boardDebug("restore error \(error)")
-                    #endif
-                }
+                try? await host.restoreWorkspace(ws)
             }
         }
         if open { self.open(ref) }
@@ -949,33 +933,13 @@ final class AppModel {
         if let spec = ProcessInfo.processInfo.environment["PASEO_OPEN"], !spec.isEmpty {
             let parts = spec.split(separator: ":").map(String.init)
             let pages: [String: Destination] = ["newChat": .newChat, "projects": .projects, "history": .history,
-                                                "schedules": .schedules, "usage": .usage, "board": .board]
+                                                "schedules": .schedules, "usage": .usage]
             // unarchive:<会话完整 id>：测试「取消归档并恢复工作区」（已归档会话不在会话列表里，要写完整 id）
             if parts[0] == "unarchive", parts.count > 1 {
                 Task {
                     for _ in 0..<600 {
                         if let h = hosts.first(where: { $0.state == .connected }) {
                             await unarchiveAndRestore(AgentRef(serverId: h.id, agentId: parts[1]), open: true)
-                            return
-                        }
-                        try? await Task.sleep(for: .milliseconds(100))
-                    }
-                }
-                return
-            }
-            // board:<工作区 id 或会话 id 前缀>：先认出那个会话所在的工作区再打开看板，测试「从项目里打开看板」
-            if parts[0] == "board", parts.count > 1 {
-                Task {
-                    for _ in 0..<600 {
-                        if let h = hosts.first(where: { $0.workspaces[parts[1]] != nil }) {
-                            boardWorkspace = WorkspaceRef(serverId: h.id, workspaceId: parts[1])
-                            destination = .board
-                            return
-                        }
-                        if let (h, a) = hosts.lazy.compactMap({ h in h.agents.values.first { $0.id.hasPrefix(parts[1]) }.map { (h, $0) } }).first {
-                            if let ws = a.workspaceId { boardWorkspace = WorkspaceRef(serverId: h.id, workspaceId: ws); boardAgent = nil }
-                            else { boardAgent = AgentRef(serverId: h.id, agentId: a.id); boardWorkspace = nil }
-                            destination = .board
                             return
                         }
                         try? await Task.sleep(for: .milliseconds(100))

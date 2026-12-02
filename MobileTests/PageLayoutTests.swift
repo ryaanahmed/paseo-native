@@ -45,7 +45,6 @@ import Testing
         let model = try SidebarTestFixture.model(projects: 2)
         let host = try #require(model.hosts.first)
         host.label = "用于检查长名字布局的开发机器"
-        host.plugins = [try #require(PluginInfo(["id": "agent-taskboard", "status": "running", "enabled": true]))]
         let other = HostStore(offer: .direct(serverId: "layout-second", endpoint: "localhost:1", useTls: false, password: nil),
                               label: "第二台开发机器", clientId: "layout", appVersion: "test")
         let multi = AppModel(testHosts: [host, other])
@@ -71,7 +70,6 @@ import Testing
             ("hosts", AnyView(HostsView(showAddHost: .constant(false), tabPicker: .constant(1)))),
             ("host-detail", AnyView(NavigationStack { HostDetailView(host: host) })),
             ("daemon-settings", AnyView(NavigationStack { DaemonSettingsView(host: host) })),
-            ("push-key", AnyView(APNsKeySheet(host: host, perEnvironment: true, onSaved: {}))),
             ("permission", AnyView(ScrollView { PermissionCard(host: host, agentId: "layout-agent", request: permission).padding() })),
             ("add-host", AnyView(AddHostView())),
             ("add-project", AnyView(AddProjectView())),
@@ -90,7 +88,6 @@ import Testing
             ("subagent", AnyView(ProviderSubagentTab(host: host, workspace: workspace, parentAgentId: "p0-w0-s0", subagentId: "layout-child"))),
             ("select-text", AnyView(SelectTextSheet(text: String(repeating: "用于检查窄屏下的文字选择和复制按钮。\n\n", count: 20)))),
             ("report", AnyView(TextReportSheet(title: "诊断报告", text: "用于检查诊断报告的复制和完成按钮。"))),
-            ("board", AnyView(NavigationStack { BoardView(workspace: nil) })),
             ("tools", AnyView(ToolDetailsPanel(rows: [], selectedID: .constant(nil))))
         ]
         for (name, page) in pages {
@@ -152,11 +149,6 @@ import Testing
         let target = button.sizeThatFits(in: CGSize(width: 390, height: 100))
         #expect(target.width >= 44)
         #expect(target.height >= 44)
-        let model = try SidebarTestFixture.model(projects: 0)
-        let host = try #require(model.hosts.first)
-        let sheet = UIHostingController(rootView: APNsKeySheet(host: host, perEnvironment: true, onSaved: {}))
-        let sheetSize = sheet.sizeThatFits(in: CGSize(width: 375, height: 812))
-        #expect(sheetSize.width <= 375, "配置弹窗不能沿用桌面的最小宽度")
     }
 
     private func capture<V: View>(_ content: V, name: String, scroll: Bool, waitForRows: Bool = false, waitForSpinner: Bool = false) async throws {

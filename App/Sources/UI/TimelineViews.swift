@@ -58,7 +58,7 @@ indirect enum DisplayItem: Identifiable {
                 }
             } } ?? false
             if (isLast && lastTurnActive) || !collapse || !worthFolding {
-                // A finished turn's reply gets the footer even when plugin rows (turn-speed, next-input) follow it.
+                // A finished turn's reply gets the footer even when plugin rows follow it.
                 items = groupOps(body, finalIndex: isLast && lastTurnActive ? nil : finalIndex, separateReasoning: separateReasoning)
             } else {
                 let finalIndex = finalIndex!
@@ -100,7 +100,7 @@ indirect enum DisplayItem: Identifiable {
                 let start = head?.timestamp ?? body.first?.timestamp
                 let duration = zip(start, r.timestamp).map { $1.timeIntervalSince($0) }
                 let text = body.compactMap { if case .assistantMessage(let t, _) = $0.item { t } else { nil } }.joined(separator: "\n\n")
-                items[k] = .row(r, footer: true, turn: TurnInfo(duration: duration, text: text, speed: TurnSpeed(rows: body)))
+                items[k] = .row(r, footer: true, turn: TurnInfo(duration: duration, text: text))
             }
             out += items
         }
@@ -793,8 +793,6 @@ struct TurnInfo {
     let duration: TimeInterval?
     /// All assistant text of the turn, for "复制整轮回复".
     let text: String
-    /// turn-speed plugin stats for this turn, shown after the duration.
-    var speed: TurnSpeed? = nil
 }
 
 private struct RowView: View {
@@ -847,18 +845,7 @@ private struct RowView: View {
             VStack(alignment: .leading, spacing: 8) {
                 MarkdownView(text: text, continuousSelection: true)
                 if footer {
-                    // One line when it fits; otherwise the speed moves to a second line. A footer wider than the column
-                    // widened the whole timeline on iPhone, pushing every reply against the left edge until the next layout.
-                    ViewThatFits(in: .horizontal) {
-                        HStack(spacing: 14) {
-                            footerActions(text: text, messageId: messageId)
-                            if let speed = turn?.speed { Text(speed.short).monospacedDigit().lineLimit(1).help(speed.full) }
-                        }
-                        VStack(alignment: .leading, spacing: 4) {
-                            HStack(spacing: 14) { footerActions(text: text, messageId: messageId) }
-                            if let speed = turn?.speed { Text(speed.short).monospacedDigit().help(speed.full) }
-                        }
-                    }
+                    HStack(spacing: 14) { footerActions(text: text, messageId: messageId) }
                     .font(.system(size: 12))
                     .foregroundStyle(Theme.extraMuted)
                 }

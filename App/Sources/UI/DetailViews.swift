@@ -696,7 +696,6 @@ struct PreferencesView: View {
                 } footer: {
                     Text("「折叠做完的回合」只留下你的消息和最后的回复，中间的思考和操作收成一行「用时 …」，点开可看；看过的图片仍显示缩略图。")
                 }
-                NextInputPreferencesSection()
                 Section("通知") {
                     Toggle("会话完成、需要批准或出错时通知我", isOn: $notifications)
                     Toggle("通知时播放声音", isOn: $notificationSound).disabled(!notifications)

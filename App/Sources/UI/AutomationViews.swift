@@ -664,8 +664,6 @@ private struct UsageCard: View {
 /// Context window ring for the composer (from `lastUsage`). Official: components/context-window-meter.tsx.
 struct ContextRing: View {
     let usage: Usage
-    /// 有值时弹出面板下面附上这个会话的限额（usage-reset 插件在跑时）。
-    var quota: (host: HostStore, agentId: String, model: String?)? = nil
     /// Ring only (narrow screens); the popover still has the numbers.
     var compact = false
     @State private var showing = false
@@ -692,10 +690,6 @@ struct ContextRing: View {
             if let v = usage.outputTokens { row(String(localized: "本轮输出"), Int(v).formatted() + " tokens") }
             if let c = usage.totalCostUsd, c > 0 { row(String(localized: "累计花费"), c < 0.01 ? String(format: "$%.4f", c) : String(format: "$%.2f", c)) }
             if pct >= 70 { Text("快满时可以发 /compact 压缩上下文").font(.system(size: 11)).foregroundStyle(Theme.muted) }
-            if let quota, AgentQuotaSection.available(quota.host) {
-                Divider().padding(.vertical, 4)
-                AgentQuotaSection(host: quota.host, agentId: quota.agentId, model: quota.model)
-            }
         }
         .padding(14)
         .frame(width: 300)
@@ -777,4 +771,19 @@ enum CronPreview {
         }
         return out
     }
+}
+
+private func hhmm(_ d: Date) -> String {
+    let c = Calendar.current.dateComponents([.hour, .minute], from: d)
+    return String(format: "%02d:%02d", c.hour ?? 0, c.minute ?? 0)
+}
+
+/// 今天 18:50 / 明天 09:00 / 周一 11/2 14:15, next to a usage window's countdown.
+func formatWhen(_ date: Date) -> String {
+    let cal = Calendar.current
+    let days = cal.dateComponents([.day], from: cal.startOfDay(for: Date()), to: cal.startOfDay(for: date)).day ?? 0
+    if days == 0 { return String(localized: "今天 \(hhmm(date))") }
+    if days == 1 { return String(localized: "明天 \(hhmm(date))") }
+    let weekday = [String(localized: "周日"), String(localized: "周一"), String(localized: "周二"), String(localized: "周三"), String(localized: "周四"), String(localized: "周五"), String(localized: "周六")][cal.component(.weekday, from: date) - 1]
+    return "\(weekday) \(cal.component(.month, from: date))/\(cal.component(.day, from: date)) " + hhmm(date)
 }

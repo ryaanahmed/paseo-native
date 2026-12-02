@@ -131,9 +131,6 @@ extension HostStore {
             switch p["status"]?.stringValue {
             case "daemon_config_changed": daemonConfig = p["config"]
             case "plugin_catalog_changed": Task { await loadPlugins() }
-            case "plugin_settings_changed":
-                let key = (p["pluginId"]?.stringValue ?? "") + "/" + (p["settingsId"]?.stringValue ?? "")
-                pluginSettingsRevision[key, default: 0] += 1
             default: break
             }
         case "agent.provider_subagents.update":
@@ -840,53 +837,13 @@ public struct PluginInfo: Sendable, Identifiable, Hashable {
     }
 }
 
-public struct PluginSettings: Sendable {
-    public let revision: String
-    public let values: [String: JSONValue]
-}
-
 extension HostStore {
-    public func isPluginRunning(_ id: String) -> Bool { plugins.contains { $0.id == id && $0.isRunning } }
-
     /// The daemon's global plugin switch. Unset counts as off (new daemons), so only `true` runs plugins.
     public var pluginsGloballyEnabled: Bool { daemonConfig?["pluginsEnabled"]?.boolValue == true }
 
     func loadPlugins() async {
         guard let r = try? await connection?.request("plugin.list.request") else { return }
         plugins = (r["payload"]?["plugins"]?.arrayValue ?? []).compactMap(PluginInfo.init)
-        pluginsLoaded = true
-    }
-
-    /// Calls a plugin's server RPC; failures arrive as rpc_error (thrown).
-    public func invokePlugin(_ pluginId: String, _ method: String, _ input: JSONValue = [:], timeout: Duration = .seconds(45)) async throws -> JSONValue {
-        let r = try await conn().request("plugin.rpc.invoke.request", ["pluginId": .string(pluginId), "method": .string(method), "input": input], timeout: timeout)
-        return r["payload"]?["output"] ?? .null
-    }
-
-    public func readPluginSettings(_ pluginId: String, _ settingsId: String) async throws -> PluginSettings {
-        let out = try await invokePlugin(pluginId, "settings.\(settingsId).read")
-        guard out["status"]?.stringValue == "ready" else { throw ActionError.rejected(out["error"]?.stringValue ?? String(localized: "设置无效", bundle: .module)) }
-        return PluginSettings(revision: out["revision"]?.stringValue ?? "missing", values: out["values"]?.objectValue ?? [:])
-    }
-
-    /// Writes the whole values object; a stale revision returns a conflict.
-    public func writePluginSettings(_ pluginId: String, _ settingsId: String, revision: String, values: [String: JSONValue]) async throws -> PluginSettings {
-        let out = try await invokePlugin(pluginId, "settings.\(settingsId).write", ["revision": .string(revision), "values": .object(values)])
-        switch out["status"]?.stringValue {
-        case "saved": return PluginSettings(revision: out["revision"]?.stringValue ?? revision, values: out["values"]?.objectValue ?? values)
-        case "conflict": throw ActionError.rejected(String(localized: "设置已在其他设备上修改，请重新打开再改", bundle: .module))
-        default: throw ActionError.rejected(out["error"]?.stringValue ?? String(localized: "保存失败", bundle: .module))
-        }
-    }
-
-    /// Installs a plugin from a git URL or a local directory on the host.
-    public func installPlugin(source: String, ref: String?) async throws {
-        let isPath = source.hasPrefix("/") || source.hasPrefix("~")
-        var p: [String: JSONValue] = isPath ? ["path": .string(source)] : ["source": .string(source)]
-        if !isPath, let ref, !ref.isEmpty { p["ref"] = .string(ref) }
-        let r = try await conn().request(isPath ? "plugin.directory.install.request" : "plugin.source.install.request", p, timeout: .seconds(300))
-        if r["payload"]?["plugin"] == nil { throw ActionError.rejected(r["payload"]?["error"]?.stringValue ?? String(localized: "安装失败", bundle: .module)) }
-        await loadPlugins()
     }
 
     // MARK: Worktree setup
@@ -949,16 +906,6 @@ extension HostStore {
         return SkillsStatus(try await conn().request("agent.skills.save_selection.request", p, timeout: .seconds(120))["payload"])
     }
 
-    public func reloadPlugin(_ id: String) async throws {
-        _ = try await conn().request("plugin.reload.request", ["pluginId": .string(id)], timeout: .seconds(60))
-        await loadPlugins()
-    }
-
-    public func removePlugin(_ id: String) async throws {
-        _ = try await conn().request("plugin.remove.request", ["pluginId": .string(id)], timeout: .seconds(60))
-        await loadPlugins()
-    }
-
     // MARK: Import provider sessions
 
     public struct RecentSession: Sendable, Identifiable, Hashable {
@@ -997,11 +944,6 @@ extension HostStore {
         if let a = p?["agent"].flatMap(Agent.init) { agents[a.id] = a }
         guard let id = p?["agentId"]?.stringValue else { throw ActionError.rejected(String(localized: "导入失败", bundle: .module)) }
         return id
-    }
-
-    public func setPluginEnabled(_ pluginId: String, _ enabled: Bool) async throws {
-        _ = try await conn().request(enabled ? "plugin.enable.request" : "plugin.disable.request", ["pluginId": .string(pluginId)])
-        await loadPlugins()
     }
 
     public func pluginLogs(_ pluginId: String) async -> [String] {

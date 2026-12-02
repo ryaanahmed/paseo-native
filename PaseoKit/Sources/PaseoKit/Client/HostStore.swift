@@ -88,11 +88,8 @@ public final class HostStore: Identifiable {
     public internal(set) var providerSubagentTimelineErrors: [String: String] = [:]
     /// Project icons by projectId: image bytes (nil = the project has none) and the revision they belong to.
     public internal(set) var projectIcons: [String: (revision: String?, data: Data?)] = [:]
-    /// Installed plugins and a per-settings change counter (bumped by status.plugin_settings_changed).
+    /// Plugins installed on the daemon (read-only here).
     public internal(set) var plugins: [PluginInfo] = []
-    public internal(set) var pluginSettingsRevision: [String: Int] = [:]
-    /// True once the plugin list has been read from this daemon (so an empty list really means none installed).
-    public internal(set) var pluginsLoaded = false
 
     @ObservationIgnored var fileTransfers: [String: FileTransfer] = [:]
     @ObservationIgnored var terminalSlots: [Int: String] = [:]
@@ -422,7 +419,7 @@ public final class HostStore: Identifiable {
             "events": .array(["agent_permission_request", "agent_permission_resolved", "agent_attention_required", "project.update",
                        "checkout_status_update", "script_status_update", "terminal_attention_required", "workspace_setup_progress",
                        "status.daemon_config_changed",
-                       "status.plugin_catalog_changed", "status.plugin_settings_changed",
+                       "status.plugin_catalog_changed",
                        // Model lists arrive after the daemon finishes probing providers; without this the composer
                        // kept showing raw model ids ("claude-opus-5-5") from an early, model-less snapshot.
                        "providers_snapshot_update"] + backgroundWorkEvents),
