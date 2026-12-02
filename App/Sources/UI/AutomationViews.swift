@@ -116,8 +116,6 @@ struct SchedulesView: View {
             }
         }
         .onDisappear { loader.cancel() }
-        .onChange(of: model.pendingScheduleNotification, initial: true) { _, _ in openNotificationHistory() }
-        .onChange(of: model.hosts.map(\.id)) { _, _ in openNotificationHistory() }
         .sheet(item: $editing) { target in ScheduleForm(target: target) { refresh += 1 } }
         .sheet(isPresented: Binding(get: { detail != nil }, set: { if !$0 { detail = nil } })) {
             if let (h, id) = detail { ScheduleDetail(host: h, scheduleId: id).id(h.id + ":" + id) }
@@ -127,13 +125,6 @@ struct SchedulesView: View {
                 if let (h, s) = confirmDelete { act(h, s, "delete") }
             }
         } message: { Text("删除后无法恢复。") }
-    }
-
-    private func openNotificationHistory() {
-        guard let route = model.pendingScheduleNotification, let host = model.host(route.serverId) else { return }
-        editing = nil
-        detail = (host, route.scheduleId)
-        model.pendingScheduleNotification = nil
     }
 
     private var statusPicker: some View {
@@ -297,14 +288,6 @@ struct ScheduleForm: View {
     @State private var thinkingId = ""
     @State private var isolation = "local"
     @State private var archiveOnFinish = true
-    @State private var notifyResults = false
-    @State private var notificationPreference: ScheduleNotificationPreference?
-    @State private var notificationLoading = false
-    @State private var notificationProblem: String?
-    @State private var notificationHostID: String?
-    @State private var notificationLoadID = UUID()
-    @State private var configuringBark = false
-    @State private var editorSave = ScheduleEditorSave()
     @State private var maxRuns = ""
     @State private var error: String?
     @State private var saving = false
@@ -332,7 +315,7 @@ struct ScheduleForm: View {
                                 }
                             }
                         }
-                        .disabled(editing != nil || editorSave.createdID != nil)
+                        .disabled(editing != nil)
                         if let host {
                             Picker("Provider", selection: $provider) {
                                 ForEach(host.providers.compactMap { $0["provider"]?.stringValue }, id: \.self) { Text($0).tag($0) }
@@ -361,18 +344,6 @@ struct ScheduleForm: View {
                         }
                         Picker("隔离", selection: $isolation) { Text("直接在目录里").tag("local"); Text("新建 worktree").tag("worktree") }
                         Toggle("跑完自动归档", isOn: $archiveOnFinish)
-                        Toggle("通知任务结果", isOn: $notifyResults)
-                            .disabled(notificationLoading || notificationPreference == nil
-                                      || (notificationPreference?.ready == false && notificationPreference?.enabled != true))
-                        Text("每次运行结束后，向手机通知结果或失败原因；自动归档不影响通知。")
-                            .font(.caption).foregroundStyle(Theme.muted)
-                        if host != nil { Button("配置 Bark 推送…") { configuringBark = true } }
-                        if notificationLoading {
-                            ProgressView().controlSize(.small)
-                        } else if let notificationProblem {
-                            Text(notificationProblem).font(.caption).foregroundStyle(Theme.dotWarning)
-                            if host != nil { Button("重新检查通知设置") { Task { await loadNotificationPreference() } } }
-                        }
                     }
                     Section("内容") {
                         TextField("名字（可选）", text: $name)
@@ -406,22 +377,14 @@ struct ScheduleForm: View {
             .navigationTitle(editing == nil ? "新建计划任务" : "编辑")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() }.disabled(saving) }
-                ToolbarItem(placement: .confirmationAction) { Button("保存") { save() }.disabled(saving || notificationLoading || !valid) }
+                ToolbarItem(placement: .confirmationAction) { Button("保存") { save() }.disabled(saving || !valid) }
             }
             .task(id: workspace) {
                 if let host, host.providers.isEmpty { await host.loadProviders(cwd: workspace.flatMap { model.workspace($0)?.directory }) }
             }
-            .task(id: host.map { $0.id + ":" + String(describing: $0.state) }) {
-                await loadNotificationPreference()
-            }
             .onAppear(perform: fill)
         }
         .macOnly { $0.frame(minWidth: 520, minHeight: 560) }
-        .sheet(isPresented: $configuringBark, onDismiss: {
-            Task { await loadNotificationPreference() }
-        }) {
-            if let host { BarkConfigurationSheet(host: host) }
-        }
     }
 
     private var valid: Bool {
@@ -452,84 +415,34 @@ struct ScheduleForm: View {
 
     private func save() {
         guard !saving, let h = host else { return }
-        let preference = notificationPreference
-        let requestedNotifications = notifyResults
         saving = true
         error = nil
         let cadence: JSONValue = ["type": "cron", "expression": .string(cron.trimmingCharacters(in: .whitespaces)),
                                   "timezone": .string(TimeZone.current.identifier)]
         Task {
             do {
-                let changedNotification = !isHeartbeat && preference.map { $0.enabled != requestedNotifications } == true
-                if changedNotification && requestedNotifications {
-                    // Recheck delivery readiness before creating a schedule.
-                    let latest = try await h.scheduleNotificationPreference(editing?.1.id ?? editorSave.createdID)
-                    guard latest.ready else {
-                        throw HostStore.ActionError.rejected(String(localized: "请先在任务所在主机配置手机推送，并在手机上开启通知。"))
+                if let (_, schedule) = editing {
+                    var update: [String: JSONValue] = ["cadence": cadence]
+                    if !isHeartbeat {
+                        update["name"] = name.isEmpty ? .null : .string(name)
+                        update["prompt"] = .string(prompt)
+                        update["maxRuns"] = Int(maxRuns).map { .number(Double($0)) } ?? .null
+                        update["newAgentConfig"] = config()
                     }
+                    try await h.updateSchedule(schedule.id, update)
+                } else {
+                    var create: [String: JSONValue] = ["prompt": .string(prompt), "cadence": cadence, "target": ["type": "new-agent", "config": config()]]
+                    if !name.isEmpty { create["name"] = .string(name) }
+                    if let n = Int(maxRuns) { create["maxRuns"] = .number(Double(n)) }
+                    _ = try await h.createSchedule(create)
                 }
-                var update: [String: JSONValue] = ["cadence": cadence]
-                if !isHeartbeat {
-                    update["name"] = name.isEmpty ? .null : .string(name)
-                    update["prompt"] = .string(prompt)
-                    update["maxRuns"] = Int(maxRuns).map { .number(Double($0)) } ?? .null
-                    update["newAgentConfig"] = config()
-                }
-                var create: [String: JSONValue] = ["prompt": .string(prompt), "cadence": cadence, "target": ["type": "new-agent", "config": config()]]
-                if !name.isEmpty { create["name"] = .string(name) }
-                if let n = Int(maxRuns) { create["maxRuns"] = .number(Double(n)) }
-                let saveNotification: (@MainActor (String) async throws -> Void)?
-                if changedNotification, let preference {
-                    saveNotification = { id in
-                        notificationPreference = try await h.setScheduleNotifications(id, enabled: requestedNotifications,
-                                                                                     expectedRevision: preference.revision)
-                    }
-                } else { saveNotification = nil }
-                try await editorSave.save(existingID: editing?.1.id,
-                    create: { try await h.createSchedule(create).id },
-                    update: { try await h.updateSchedule($0, update) }, saveNotification: saveNotification)
                 onDone()
                 dismiss()
-            } catch ScheduleEditorSave.Failure.notification(let underlying) {
-                self.error = String(localized: "任务已保存，但通知设置未保存。请重试或重新打开任务确认。") + "\n\(underlying)"
-                onDone()
             } catch {
                 self.error = "\(error)"
             }
             saving = false
         }
-    }
-
-    @MainActor private func loadNotificationPreference() async {
-        let loadID = UUID()
-        notificationLoadID = loadID
-        guard !isHeartbeat, let h = host else {
-            notificationLoading = false
-            notificationPreference = nil
-            notifyResults = false
-            return
-        }
-        notificationLoading = true
-        notificationProblem = nil
-        let previous = notificationHostID == h.id ? notificationPreference : nil
-        if notificationHostID != h.id { notifyResults = false }
-        notificationHostID = h.id
-        let desired = notifyResults
-        notificationPreference = nil
-        do {
-            let preference = try await h.scheduleNotificationPreference(editing?.1.id ?? editorSave.createdID)
-            guard !Task.isCancelled, notificationLoadID == loadID, host?.id == h.id else { return }
-            notificationPreference = preference
-            notifyResults = previous.map { $0.enabled != desired } == true ? desired : preference.enabled
-            if !preference.ready {
-                notificationProblem = String(localized: "请先配置 Bark 推送，或配置 APNs 并在手机上开启通知。")
-            }
-        } catch {
-            guard !Task.isCancelled, notificationLoadID == loadID, host?.id == h.id else { return }
-            notificationPreference = previous
-            notificationProblem = String(localized: "无法读取通知设置。请确认任务所在主机已安装并启用最新推送插件。")
-        }
-        notificationLoading = false
     }
 
     private func config() -> JSONValue {

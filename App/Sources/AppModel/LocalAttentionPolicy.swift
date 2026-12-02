@@ -1,15 +1,8 @@
 import PaseoKit
 
 enum LocalAttentionPolicy {
-    /// Only iOS supplies a Bark lookup. Mac keeps its original local notifications.
-    @MainActor static func shouldPost(
-        _ event: AttentionEvent,
-        isViewing: @MainActor () -> Bool,
-        barkEnabled: (@MainActor () async -> Bool)? = nil
-    ) async -> Bool {
-        guard event.shouldNotify, !isViewing() else { return false }
-        if event.reason == "finished", let barkEnabled, await barkEnabled() { return false }
-        // Navigation may change while the host answers the preference RPC.
-        return !Task.isCancelled && !isViewing()
+    /// Post a local notification unless the daemon chose another client or the user is looking at that session.
+    @MainActor static func shouldPost(_ event: AttentionEvent, isViewing: @MainActor () -> Bool) -> Bool {
+        event.shouldNotify && !isViewing()
     }
 }

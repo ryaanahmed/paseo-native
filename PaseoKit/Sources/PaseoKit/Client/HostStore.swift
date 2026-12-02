@@ -93,9 +93,6 @@ public final class HostStore: Identifiable {
     public internal(set) var pluginSettingsRevision: [String: Int] = [:]
     /// True once the plugin list has been read from this daemon (so an empty list really means none installed).
     public internal(set) var pluginsLoaded = false
-    /// Last confirmed preference for this execution host, without Bark credentials.
-    @ObservationIgnored var barkCompletionEnabled: Bool?
-    @ObservationIgnored var barkPreferenceRevision = 0
 
     @ObservationIgnored var fileTransfers: [String: FileTransfer] = [:]
     @ObservationIgnored var terminalSlots: [Int: String] = [:]
@@ -120,8 +117,6 @@ public final class HostStore: Identifiable {
 
     /// Called for `agent_attention_required`; the app decides whether to show a local notification.
     @ObservationIgnored public var onAttention: (@MainActor (AttentionEvent) -> Void)?
-    /// 用户刚操作过（发消息、回到 App）：App 据此马上上报在用状态，不等下一次定时上报。
-    @ObservationIgnored public var onUserActivity: (@MainActor () -> Void)?
     @ObservationIgnored public var onReconnectStateChange: (@MainActor (Bool, HostReconnectProgress?) -> Void)?
 
     @ObservationIgnored private let clientId: String
@@ -1181,25 +1176,6 @@ public final class HostStore: Identifiable {
         try check(try await conn().request("schedule/update", p))
     }
 
-    public func scheduleNotificationPreference(_ id: String? = nil) async throws -> ScheduleNotificationPreference {
-        let input: JSONValue = id.map { ["scheduleId": .string($0)] } ?? [:]
-        let value = try await invokePlugin("live-activity", "schedule.notifications.read", input, timeout: .seconds(15))
-        guard let preference = ScheduleNotificationPreference(value) else {
-            throw ActionError.rejected(String(localized: "请更新任务所在主机的推送插件", bundle: .module))
-        }
-        return preference
-    }
-
-    public func setScheduleNotifications(_ id: String, enabled: Bool, expectedRevision: String) async throws -> ScheduleNotificationPreference {
-        let value = try await invokePlugin("live-activity", "schedule.notifications.write", [
-            "scheduleId": .string(id), "enabled": .bool(enabled), "expectedRevision": .string(expectedRevision)
-        ])
-        guard let preference = ScheduleNotificationPreference(value) else {
-            throw ActionError.rejected(String(localized: "未收到通知设置的保存结果，请重新打开任务确认", bundle: .module))
-        }
-        return preference
-    }
-
     // MARK: Usage
 
     /// Streams usage reports (`usage.list_reports.update`) and returns them all once the response arrives.
@@ -1313,7 +1289,7 @@ public final class HostStore: Identifiable {
         guard visible != appVisible else { return }
         appVisible = visible
         visibilityChangedAt = Date()
-        if visible { lastActivityAt = Date(); onUserActivity?() }
+        if visible { lastActivityAt = Date() }
         sendHeartbeat()
         if visible {
             if state == .connected, let c = connection {
@@ -1323,10 +1299,7 @@ public final class HostStore: Identifiable {
         }
     }
 
-    public func noteActivity() { lastActivityAt = Date(); onUserActivity?() }
-
-    /// 上次操作的时间（同心跳里的 lastActivityAt）。
-    public var userActivityAt: Date { lastActivityAt }
+    public func noteActivity() { lastActivityAt = Date() }
 
     /// Mac：App 是否在最前面（NSApp.isActive）。切进切出都算用户刚在这台电脑上操作过。
     public func setFrontmost(_ value: Bool) {
@@ -1334,7 +1307,6 @@ public final class HostStore: Identifiable {
         frontmost = value
         visibilityChangedAt = Date()
         lastActivityAt = Date()
-        onUserActivity?()
         sendHeartbeat()
     }
 

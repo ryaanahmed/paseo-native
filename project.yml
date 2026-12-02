@@ -48,7 +48,6 @@ targets:
     sources:
       - AppTests/SidebarTestFixture.swift
       - AppTests/ScheduledSidebarTests.swift
-      - AppTests/ScheduleNotificationNavigationTests.swift
       - AppTests/LocalAttentionPolicyTests.swift
       - AppTests/VisualizationTests.swift
       - AppTests/ReplyTextTests.swift

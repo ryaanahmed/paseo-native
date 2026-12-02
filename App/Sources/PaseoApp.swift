@@ -48,9 +48,7 @@ struct PaseoApp: App {
                 }
                 // paseonative:// links from notifications, copied session links, or `open` in a terminal.
                 .onOpenURL { url in
-                    if let route = ScheduleNotificationRoute(url: url) {
-                        model.openScheduleNotification(route)
-                    } else if let (s, a) = SessionLink.parse(url) {
+                    if let (s, a) = SessionLink.parse(url) {
                         model.revealDetail += 1
                         model.open(AgentRef(serverId: s, agentId: a))
                     }

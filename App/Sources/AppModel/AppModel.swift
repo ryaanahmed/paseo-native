@@ -139,13 +139,6 @@ final class AppModel {
     var labelFilter: Set<String> = []
     /// Bumped when a sidebar row is tapped; on iPhone it shows the content page even if the destination did not change.
     var revealDetail = 0
-    var pendingScheduleNotification: ScheduleNotificationRoute?
-
-    func openScheduleNotification(_ route: ScheduleNotificationRoute) {
-        pendingScheduleNotification = route
-        destination = .schedules
-        revealDetail += 1
-    }
     /// Projects merged by hand across machines when their names differ ("Acme web app" on one machine is
     /// "web-app" on another): "serverId|project name" → the sidebar group it joins. Local to this app.
     var projectAliases: [String: String] = (AppDefaults.store.dictionary(forKey: "projectAliases") as? [String: String]) ?? [:] {
@@ -930,14 +923,11 @@ final class AppModel {
         #endif
         NotificationManager.shared.setUp()
         NotificationManager.shared.onOpen = { [weak self] ref in self?.open(ref) }
-        NotificationManager.shared.onOpenSchedule = { [weak self] route in self?.openScheduleNotification(route) }
         NotificationManager.shared.onAction = { [weak self] ref, action in await self?.handleNotification(action, ref: ref) }
-        NotificationManager.shared.isHostConnected = { [weak self] id in self?.host(id)?.state == .connected }
         hosts.forEach { $0.start() }
         hosts.filter { $0.label == Self.unnamedHost }.forEach { adoptHostname($0) }
-        PresenceReporter.shared.start(model: self)
         #if os(macOS)
-        // 在窗口里点、敲键盘、滚动都算在用：坐在 Mac 前看会话时，daemon 和推送插件都不该把通知推到手机。
+        // 在窗口里点、敲键盘、滚动都算在用：坐在 Mac 前看会话时，daemon 不该把通知推到手机。
         _ = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .leftMouseDown, .rightMouseDown, .scrollWheel]) { [weak self] event in
             MainActor.assumeIsolated { self?.noteUserInput() }
             return event
@@ -1235,20 +1225,15 @@ final class AppModel {
         store.onReconnectStateChange = { paused, progress in
             Self.persistReconnectState(serverId: offer.serverId, paused: paused, progress: progress)
         }
-        store.onUserActivity = { PresenceReporter.shared.reportSoon() }
         #if os(macOS)
         store.setFrontmost(NSApp?.isActive ?? true)
         #endif
         store.onAttention = { [weak self, weak store] e in
             Task { [weak self, weak store] in
                 guard let self, let store else { return }
-                var barkEnabled: (@MainActor () async -> Bool)?
-                #if os(iOS)
-                barkEnabled = { await store.barkHandlesCompletions() }
-                #endif
-                guard await LocalAttentionPolicy.shouldPost(e, isViewing: {
+                guard LocalAttentionPolicy.shouldPost(e, isViewing: {
                     self.isFrontmost && self.destination == .agent(AgentRef(serverId: e.serverId, agentId: e.agentId))
-                }, barkEnabled: barkEnabled), self.hosts.contains(where: { $0 === store }) else { return }
+                }), self.hosts.contains(where: { $0 === store }) else { return }
                 // 需要批准且只有一个请求时，把它的 id 带进通知，按钮只处理这一个。
                 let pending = store.agents[e.agentId]?.pendingPermissions ?? []
                 let requestId = e.reason == "permission" && pending.count == 1 ? pending.first?.id : nil
