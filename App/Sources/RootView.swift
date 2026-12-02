@@ -81,87 +81,7 @@ struct RootView: View {
         .onReceive(NotificationCenter.default.publisher(for: .openCommandPalette)) { _ in showPalette = true }
         .onReceive(NotificationCenter.default.publisher(for: .showShortcuts)) { _ in showShortcuts = true }
         .sheet(isPresented: $showShortcuts) { ShortcutsHelpView() }
-        .task {
-            #if DEBUG && os(iOS)
-            // PASEO_QR_IMAGE=<png>: run the photo QR reader on that file and log whether it is a pairing link.
-            if let path = ProcessInfo.processInfo.environment["PASEO_QR_IMAGE"], let data = FileManager.default.contents(atPath: path) {
-                let codes = await QRScannerSheet.qrCodes(in: data)
-                print("PASEO_QR_IMAGE codes:", codes.count, "pairing:", codes.contains { (try? PairingOffer.parse($0)) != nil })
-            }
-            // PASEO_ORIENTATION=landscape: rotate the simulator's window (its rotation is only in the Simulator menu).
-            if ProcessInfo.processInfo.environment["PASEO_ORIENTATION"] == "landscape" {
-                try? await Task.sleep(for: .seconds(1))
-                if let scene = UIApplication.shared.connectedScenes.first as? UIWindowScene {
-                    scene.requestGeometryUpdate(.iOS(interfaceOrientations: .landscapeRight)) { print("PASEO_ORIENTATION failed:", $0) }
-                }
-            }
-            #endif
-            #if DEBUG && os(macOS)
-            // Development: PASEO_RENDER_MD=<file.md> renders that Markdown to <file.md>.png at reply width and quits.
-            if let path = ProcessInfo.processInfo.environment["PASEO_RENDER_MD"],
-               let text = try? String(contentsOfFile: path, encoding: .utf8) {
-                let renderer = ImageRenderer(content: MarkdownView(text: text).frame(width: 760).padding(20).background(Theme.surface0)
-                    .environment(\.findQuery, ProcessInfo.processInfo.environment["PASEO_FIND"] ?? ""))
-                renderer.scale = 2
-                if let image = renderer.nsImage, let tiff = image.tiffRepresentation,
-                   let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]) {
-                    try? png.write(to: URL(fileURLWithPath: path + ".png"))
-                }
-                exit(0)
-            }
-            // PASEO_RENDER_QUESTION=<request.json> [PASEO_RENDER_WIDTH=402]: renders a permission / question card to
-            // <request.json>.png at that width (phone by default) and quits; needs a saved machine for the card's host.
-            if let path = ProcessInfo.processInfo.environment["PASEO_RENDER_QUESTION"], let host = model.hosts.first {
-                renderQuestionCard(path, host: host)
-            }
-            if let path = ProcessInfo.processInfo.environment["PASEO_RENDER_LEGEND"] {
-                let renderer = ImageRenderer(content: MarkerLegend())
-                renderer.scale = 2
-                if let image = renderer.nsImage, let tiff = image.tiffRepresentation,
-                   let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]) {
-                    try? png.write(to: URL(fileURLWithPath: path))
-                }
-                exit(0)
-            }
-            // PASEO_RENDER_MENUBAR=<png> renders the menu bar panel once the hosts have loaded, then quits.
-            if let path = ProcessInfo.processInfo.environment["PASEO_RENDER_MENUBAR"] {
-                try? await Task.sleep(for: .seconds(6))
-                let renderer = ImageRenderer(content: MenuBarContent().environment(model).padding(8)
-                    .background(Color(nsColor: .windowBackgroundColor)).environment(\.colorScheme, .dark))
-                renderer.scale = 2
-                if let image = renderer.nsImage, let tiff = image.tiffRepresentation,
-                   let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]) {
-                    try? png.write(to: URL(fileURLWithPath: path))
-                }
-                exit(0)
-            }
-            // PASEO_DUMP_PROVIDERS=<file>: after 15 s writes each host's provider entries, then quits.
-            if let path = ProcessInfo.processInfo.environment["PASEO_DUMP_PROVIDERS"] { await model.dumpProviders(to: path) }
-            // PASEO_DUMP_DOCK_MENU=<file> writes the Dock menu's items (asked through NSApp.delegate), then quits.
-            if let path = ProcessInfo.processInfo.environment["PASEO_DUMP_DOCK_MENU"] { await AppDelegate.dumpDockMenu(to: path) }
-            // PASEO_WINDOW_WIDTH=<points> resizes the window, to check layouts at other widths.
-            if let w = ProcessInfo.processInfo.environment["PASEO_WINDOW_WIDTH"].flatMap(Double.init) {
-                try? await Task.sleep(for: .seconds(1))
-                if let win = NSApp.windows.first(where: { $0.isVisible && $0.frame.width > 400 }) {
-                    var f = win.frame
-                    f.size.width = w
-                    win.setFrame(f, display: true)
-                }
-            }
-            #endif
-            try? await Task.sleep(for: .seconds(2))
-            if model.debugPane == "palette" { showPalette = true }
-            if model.debugPane == "fileSearch" { showFileSearch = true }
-            switch model.debugSheet {
-            case "settings": showSettings = true
-            case "hosts": model.settingsTab = 1; showSettings = true
-            case "palette": showPalette = true
-            case "addHost": showAddHost = true
-            case "shortcuts": showShortcuts = true
-            case "addProject": addingProject = true
-            default: break
-            }
-        }
+        .task { await runStartupHooks() }
         .onReceive(NotificationCenter.default.publisher(for: .openSettings)) { _ in showSettings = true }
         .onReceive(NotificationCenter.default.publisher(for: .toggleSidebar)) { _ in
             withAnimation { columns = columns == .detailOnly ? .all : .detailOnly }
@@ -169,6 +89,89 @@ struct RootView: View {
         #if os(macOS)
         .frame(minWidth: 900, minHeight: 600)
         #endif
+    }
+
+    /// Development hooks driven by environment variables, then the debug sheet or pane to open.
+    private func runStartupHooks() async {
+        #if DEBUG && os(iOS)
+        // PASEO_QR_IMAGE=<png>: run the photo QR reader on that file and log whether it is a pairing link.
+        if let path = ProcessInfo.processInfo.environment["PASEO_QR_IMAGE"], let data = FileManager.default.contents(atPath: path) {
+            let codes = await QRScannerSheet.qrCodes(in: data)
+            print("PASEO_QR_IMAGE codes:", codes.count, "pairing:", codes.contains { (try? PairingOffer.parse($0)) != nil })
+        }
+        // PASEO_ORIENTATION=landscape: rotate the simulator's window (its rotation is only in the Simulator menu).
+        if ProcessInfo.processInfo.environment["PASEO_ORIENTATION"] == "landscape" {
+            try? await Task.sleep(for: .seconds(1))
+            if let scene = UIApplication.shared.connectedScenes.first as? UIWindowScene {
+                scene.requestGeometryUpdate(.iOS(interfaceOrientations: .landscapeRight)) { print("PASEO_ORIENTATION failed:", $0) }
+            }
+        }
+        #endif
+        #if DEBUG && os(macOS)
+        // Development: PASEO_RENDER_MD=<file.md> renders that Markdown to <file.md>.png at reply width and quits.
+        if let path = ProcessInfo.processInfo.environment["PASEO_RENDER_MD"],
+           let text = try? String(contentsOfFile: path, encoding: .utf8) {
+            let renderer = ImageRenderer(content: MarkdownView(text: text).frame(width: 760).padding(20).background(Theme.surface0)
+                .environment(\.findQuery, ProcessInfo.processInfo.environment["PASEO_FIND"] ?? ""))
+            renderer.scale = 2
+            if let image = renderer.nsImage, let tiff = image.tiffRepresentation,
+               let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]) {
+                try? png.write(to: URL(fileURLWithPath: path + ".png"))
+            }
+            exit(0)
+        }
+        // PASEO_RENDER_QUESTION=<request.json> [PASEO_RENDER_WIDTH=402]: renders a permission / question card to
+        // <request.json>.png at that width (phone by default) and quits; needs a saved machine for the card's host.
+        if let path = ProcessInfo.processInfo.environment["PASEO_RENDER_QUESTION"], let host = model.hosts.first {
+            renderQuestionCard(path, host: host)
+        }
+        if let path = ProcessInfo.processInfo.environment["PASEO_RENDER_LEGEND"] {
+            let renderer = ImageRenderer(content: MarkerLegend())
+            renderer.scale = 2
+            if let image = renderer.nsImage, let tiff = image.tiffRepresentation,
+               let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]) {
+                try? png.write(to: URL(fileURLWithPath: path))
+            }
+            exit(0)
+        }
+        // PASEO_RENDER_MENUBAR=<png> renders the menu bar panel once the hosts have loaded, then quits.
+        if let path = ProcessInfo.processInfo.environment["PASEO_RENDER_MENUBAR"] {
+            try? await Task.sleep(for: .seconds(6))
+            let renderer = ImageRenderer(content: MenuBarContent().environment(model).padding(8)
+                .background(Color(nsColor: .windowBackgroundColor)).environment(\.colorScheme, .dark))
+            renderer.scale = 2
+            if let image = renderer.nsImage, let tiff = image.tiffRepresentation,
+               let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]) {
+                try? png.write(to: URL(fileURLWithPath: path))
+            }
+            exit(0)
+        }
+        // PASEO_DUMP_PROVIDERS=<file>: after 15 s writes each host's provider entries, then quits.
+        if let path = ProcessInfo.processInfo.environment["PASEO_DUMP_PROVIDERS"] { await model.dumpProviders(to: path) }
+        // PASEO_DUMP_DOCK_MENU=<file> writes the Dock menu's items (asked through NSApp.delegate), then quits.
+        if let path = ProcessInfo.processInfo.environment["PASEO_DUMP_DOCK_MENU"] { await AppDelegate.dumpDockMenu(to: path) }
+        // PASEO_WINDOW_WIDTH=<points> resizes the window, to check layouts at other widths.
+        if let w = ProcessInfo.processInfo.environment["PASEO_WINDOW_WIDTH"].flatMap(Double.init) {
+            try? await Task.sleep(for: .seconds(1))
+            if let win = NSApp.windows.first(where: { $0.isVisible && $0.frame.width > 400 }) {
+                var f = win.frame
+                f.size.width = w
+                win.setFrame(f, display: true)
+            }
+        }
+        #endif
+        try? await Task.sleep(for: .seconds(2))
+        if model.debugPane == "palette" { showPalette = true }
+        if model.debugPane == "fileSearch" { showFileSearch = true }
+        switch model.debugSheet {
+        case "settings": showSettings = true
+        case "hosts": model.settingsTab = 1; showSettings = true
+        case "palette": showPalette = true
+        case "addHost": showAddHost = true
+        case "shortcuts": showShortcuts = true
+        case "addProject": addingProject = true
+        default: break
+        }
     }
 
     /// Sessions waiting on the user (needs input, failed, finished unread).
