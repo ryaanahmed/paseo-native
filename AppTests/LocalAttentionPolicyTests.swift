@@ -10,12 +10,14 @@ import Testing
     }
 
     @Test func daemonSelectedAnotherClientSuppressesLocalDelivery() {
-        #expect(!LocalAttentionPolicy.shouldPost(event(shouldNotify: false), isViewing: { false }))
+        let local = LocalAttentionPolicy.shouldPost(event(shouldNotify: false), isViewing: { false })
+        #expect(!local)
     }
 
     @Test(arguments: ["permission", "error"])
     func otherAttentionReasonsPost(reason: String) {
-        #expect(LocalAttentionPolicy.shouldPost(event(reason: reason), isViewing: { false }))
+        let local = LocalAttentionPolicy.shouldPost(event(reason: reason), isViewing: { false })
+        #expect(local)
     }
 
     private func event(reason: String = "finished", shouldNotify: Bool = true) -> AttentionEvent {
