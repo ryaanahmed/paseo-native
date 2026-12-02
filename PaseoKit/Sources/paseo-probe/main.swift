@@ -1,8 +1,10 @@
-// Connects to a daemon through the relay and runs a few read-only requests.
+// Connects to a daemon and runs a few read-only requests.
 //
 //   PASEO_PAIRING='<pairing link>' [PASEO_PASSWORD=…] swift run paseo-probe
+//   PASEO_DIRECT=localhost:6767 [PASEO_PASSWORD=…] swift run paseo-probe
 //
 // The pairing link and password come from the environment so they never show up in argv or output.
+// PASEO_DIRECT reaches a daemon by address over plain WebSocket, the way the app's "direct address" hosts do.
 
 import Foundation
 import PaseoKit
@@ -13,11 +15,20 @@ func fail(_ message: String) -> Never {
 }
 
 let env = ProcessInfo.processInfo.environment
-guard let link = env["PASEO_PAIRING"], !link.isEmpty else { fail("set PASEO_PAIRING to a pairing link") }
 var offer: PairingOffer
-do { offer = try PairingOffer.parse(link) } catch { fail("pairing link: \(error)") }
+if let endpoint = env["PASEO_DIRECT"], !endpoint.isEmpty {
+    // An empty server id accepts whichever daemon answers; it is filled in from server_info below.
+    offer = .direct(serverId: "", endpoint: endpoint, useTls: false, password: nil)
+} else {
+    guard let link = env["PASEO_PAIRING"], !link.isEmpty else { fail("set PASEO_PAIRING to a pairing link or PASEO_DIRECT to host:port") }
+    do { offer = try PairingOffer.parse(link) } catch { fail("pairing link: \(error)") }
+}
 if let pw = env["PASEO_PASSWORD"], !pw.isEmpty { offer.password = pw }
-print("relay   \(offer.relayEndpoint) tls=\(offer.useTls) offerPinsProtected=\(offer.requireProtected) password=\(offer.password != nil)")
+if let endpoint = offer.directEndpoint {
+    print("direct  \(endpoint) tls=\(offer.useTls) password=\(offer.password != nil)")
+} else {
+    print("relay   \(offer.relayEndpoint) tls=\(offer.useTls) offerPinsProtected=\(offer.requireProtected) password=\(offer.password != nil)")
+}
 
 let hello = HelloOptions(clientId: "cid_probe" + UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased(),
                          password: offer.password, appVersion: "paseo-native-probe/0.1")
@@ -31,6 +42,8 @@ do {
     fail("connect: \(error)")
 }
 let info = await connection.serverInfo!
+// Later HostStore connections must reach the same daemon.
+if offer.isDirect { offer.serverId = info.serverId }
 print(String(format: "connected in %.0f ms → %@ (paseo %@)", Date().timeIntervalSince(started) * 1000,
              info.hostname ?? "?", info.version ?? "?"))
 print("features \(info.features.filter { $0.value.boolValue == true }.keys.sorted().joined(separator: " "))")
@@ -338,12 +351,6 @@ if let raw = env["PASEO_RAW"], !raw.isEmpty {
         let d = item["detail"]
         if item["type"]?.stringValue == "plugin" {
             print("PLUGIN", String(describing: item).prefix(300))
-            // PASEO_PREDICT=1: ask next-input for this row's suggestion, as the app does when it shows it.
-            if env["PASEO_PREDICT"] == "1", item["pluginId"]?.stringValue == "next-input", let token = item["data"]?["token"] {
-                let out = try? await c.request("plugin.rpc.invoke.request", ["pluginId": "next-input", "method": "suggestions.predict",
-                                                                            "input": ["agentId": .string(id), "token": token]], timeout: .seconds(45))
-                print("PREDICT", String(describing: out?["payload"] ?? .null).prefix(400))
-            }
         }
         print((e["timestamp"]?.stringValue ?? "-") + " | " + (item["type"]?.stringValue ?? "?") + " | " + (item["name"]?.stringValue ?? "") + " | " + (d?["type"]?.stringValue ?? "") + " | "
               + String((t.isEmpty ? (d?["label"]?.stringValue ?? d?["text"]?.stringValue ?? "") : t).prefix(60)).replacingOccurrences(of: "\n", with: " "))
