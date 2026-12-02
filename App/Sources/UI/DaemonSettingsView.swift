@@ -11,7 +11,6 @@ struct DaemonSettingsView: View {
     @State private var resumePrompt = ""
     @State private var editingProfile: ProfileDraft?
     @State private var editingAgentProfile: AgentProfileDraft?
-    @State private var confirmRestart = false
     @State private var confirmRelayOff = false
     @State private var error: String?
 
@@ -37,7 +36,7 @@ struct DaemonSettingsView: View {
                         }
                     }
                 }
-                // 0.15: host-wide switch for provider usage queries (the usage ring and page stop asking).
+                // 0.15: host-wide switch for provider usage queries (the usage page stops asking).
                 if host.serverInfo?.hasFeature("usageSetting") == true {
                     toggle(String(localized: "查询 Provider 用量"), on: config?["usage"]?["enabled"]?.boolValue != false) { ["usage": ["enabled": .bool($0)]] }
                 }
@@ -146,12 +145,6 @@ struct DaemonSettingsView: View {
                         set: { v in if v { patch(["relay": ["enabled": true]]) } else { confirmRelayOff = true } }))
                 }
             }
-
-            Section {
-                Button("重启 daemon", role: .destructive) { confirmRestart = true }
-            } footer: {
-                Text("重启期间这台机器上正在跑的会话会中断，几秒后自动重连。")
-            }
         }
         .sheet(isPresented: Binding(get: { diagnostic != nil }, set: { if !$0 { diagnostic = nil } })) {
             TextReportSheet(title: String(localized: "Provider 诊断 · \(diagnostic?.0 ?? "")"), text: diagnostic?.1 ?? "")
@@ -167,18 +160,6 @@ struct DaemonSettingsView: View {
         .onChange(of: config?["resumePrompt"]?.stringValue) { _, v in resumePrompt = v ?? "" }
         .sheet(item: $editingProfile) { draft in TerminalProfileEditor(draft: draft) { saveProfile($0) } }
         .sheet(item: $editingAgentProfile) { draft in AgentProfileEditor(host: host, draft: draft) { saveAgentProfile($0) } }
-        .confirmationDialog("重启这台机器的 daemon？", isPresented: $confirmRestart) {
-            if host.terminalsSurviveRestart {
-                Button("重启（终端继续运行）") { Task { try? await host.restartDaemon() } }
-                Button("重启并关闭所有终端", role: .destructive) { Task { try? await host.restartDaemon(killTerminals: true) } }
-            } else {
-                Button("重启", role: .destructive) { Task { try? await host.restartDaemon() } }
-            }
-        } message: {
-            Text(host.terminalsSurviveRestart
-                 ? "正在运行的会话会中断，要手动继续（目前「重启后恢复」只对崩溃、断电生效）；终端里的程序可以保留。"
-                 : "正在运行的会话会中断，终端也会被关闭。这台 daemon 升级到 0.15 后，重启可以保留终端。")
-        }
         .confirmationDialog("关闭中继？", isPresented: $confirmRelayOff) {
             Button("关闭", role: .destructive) { patch(["relay": ["enabled": false]]) }
         } message: {

@@ -1,6 +1,5 @@
 // 「导出诊断信息」: one text file a colleague can send when something is off — versions, each machine's connection,
-// providers (with their diagnostics), plugins and their logs, this Mac's daemon log, the app's own log, and the shape
-// of the session being viewed. No chat text; pairing links, passwords and keys are masked.
+// providers (with their diagnostics), plugins and their logs, the app's own log, and the shape of the session being viewed. No chat text; pairing links, passwords and keys are masked.
 
 import Foundation
 import PaseoKit
@@ -19,10 +18,6 @@ enum DiagnosticsReport {
             out.append("")
             out += await hostSection(host)
         }
-        #if os(macOS)
-        out.append("")
-        out += localDaemonSection()
-        #endif
         out.append("")
         out += currentSessionSection(model: model)
         out.append("")
@@ -72,21 +67,6 @@ enum DiagnosticsReport {
         }
         return out
     }
-
-    #if os(macOS)
-    private static func localDaemonSection() -> [String] {
-        let d = LocalDaemon.shared
-        var out = ["## 本机 daemon"]
-        if let s = d.status {
-            out.append("运行者：" + String(describing: s.owner) + " · 版本 " + (s.version ?? "?") + " · 监听 " + (s.listen ?? "?"))
-        }
-        out.append("App 安装的命令行版本：" + (d.installedVersion ?? "未安装"))
-        out.append("")
-        out.append("### daemon 日志（最近 300 行，不含每 30 秒一次的性能统计）")
-        out += d.logTail(lines: 3000).split(separator: "\n").filter { !$0.contains("\"ws_runtime_metrics\"") }.suffix(300).map(String.init)
-        return out
-    }
-    #endif
 
     /// The session on screen: provider, status, and its last rows by kind and time (never their text).
     private static func currentSessionSection(model: AppModel) -> [String] {

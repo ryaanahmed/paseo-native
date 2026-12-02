@@ -10,7 +10,7 @@ enum AppBuild {
               let source = Bundle.main.object(forInfoDictionaryKey: "PaseoDevSeedBundleID") as? String else { return }
         let defaults = AppDefaults.store
         let values = defaults.persistentDomain(forName: source) ?? [:]
-        for (key, value) in values where key != "clientId" && key != "localDaemon.previousCLILink" && !key.hasPrefix("updates.") {
+        for (key, value) in values where key != "clientId" {
             defaults.set(value, forKey: key)
         }
         defaults.set(false, forKey: "menuBarExtra")

@@ -319,13 +319,6 @@ extension HostStore {
                             startedAt: p?["startedAt"]?.dateValue, listen: p?["listen"]?.stringValue)
     }
 
-    /// Updates the daemon package; returns "old → new". The daemon restarts afterwards and the client reconnects.
-    public func updateDaemon() async throws -> String {
-        let p = try await conn().request("daemon.update.request", timeout: .seconds(600))["payload"]
-        if p?["success"]?.boolValue != true { throw ActionError.rejected(p?["error"]?.stringValue ?? String(localized: "更新失败", bundle: .module)) }
-        return (p?["previousVersion"]?.stringValue ?? "?") + " → " + (p?["newVersion"]?.stringValue ?? "?")
-    }
-
     public func diagnostics() async throws -> String {
         try await conn().request("diagnostics.request", timeout: .seconds(60))["payload"]?["diagnostic"]?.stringValue ?? ""
     }
@@ -557,15 +550,6 @@ extension HostStore {
     public func patchDaemonConfig(_ patch: [String: JSONValue]) async throws {
         let r = try await conn().request("set_daemon_config_request", ["config": .object(patch)])
         if let c = r["payload"]?["config"] { daemonConfig = c }
-    }
-
-    /// Daemons with `terminalsSurviveRestart` (0.15+) keep terminal programs running across a restart
-    /// unless `killTerminals`; older ones always close them.
-    public var terminalsSurviveRestart: Bool { serverInfo?.hasFeature("terminalsSurviveRestart") == true }
-
-    public func restartDaemon(killTerminals: Bool = false) async throws {
-        let params: [String: JSONValue] = killTerminals ? ["killTerminals": true] : [:]
-        _ = try await conn().request("restart_server_request", params, timeout: .seconds(10))
     }
 
     /// Agent profiles from daemon config: named launch bundles `{id, name, provider, model?, modeId?, thinkingOptionId?, featureValues?}`.

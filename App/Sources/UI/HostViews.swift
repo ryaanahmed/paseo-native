@@ -111,9 +111,6 @@ struct HostsView: View {
     var body: some View {
         NavigationStack {
             Form {
-                #if os(macOS)
-                LocalDaemonSection()
-                #endif
                 Section("已添加的机器") {
                     ForEach(model.hosts) { host in
                         NavigationLink {
@@ -210,7 +207,6 @@ struct HostDetailView: View {
     @State private var status: HostStore.DaemonStatus?
     @State private var busy: String?
     @State private var result: String?
-    @State private var confirmUpdate = false
     @State private var report: String?
     @AppStorage private var color: String
 
@@ -256,7 +252,6 @@ struct HostDetailView: View {
                                                      s.startedAt.map { String(localized: "启动于 \(formatTimestamp($0))") }].compactMap { $0 }.joined(separator: " · "))
                 }
                 HStack {
-                    Button("更新 daemon…") { confirmUpdate = true }
                     Button("诊断报告") { run(String(localized: "生成诊断中")) { report = try await host.diagnostics() } }
                     Spacer()
                     if let busy { ProgressView().controlSize(.small); Text(busy).foregroundStyle(Theme.muted) }
@@ -318,9 +313,6 @@ struct HostDetailView: View {
             pairing = nil
             if label != host.label, !label.isEmpty { model.rename(host: host.id, to: label) }
         }
-        .confirmationDialog("更新「\(host.label)」上的 daemon？", isPresented: $confirmUpdate) {
-            Button("更新") { run(String(localized: "更新中，可能要几分钟")) { let v = try await host.updateDaemon(); result = String(localized: "已更新：\(v)，daemon 会自动重启") } }
-        } message: { Text("更新期间这台机器上运行中的会话可能会中断。") }
         .sheet(isPresented: Binding(get: { report != nil }, set: { if !$0 { report = nil } })) {
             TextReportSheet(title: "诊断报告", text: report ?? "")
         }
