@@ -39,31 +39,4 @@ public struct QuestionAnswerTranscript: Codable, Equatable, Sendable {
     public func formatted(questionLabel: String, answerLabel: String) -> String {
         entries.map { "\(questionLabel)\n\($0.question)\n\n\(answerLabel)\n\($0.answer)" }.joined(separator: "\n\n")
     }
-
-    /// Reuse the existing text field on the watch wire, including its size limit.
-    /// The watch interprets this projection with the same parser as the main app.
-    public func messagePreview(limit: Int) -> (text: String, truncated: Bool) {
-        let overhead = Self.header.count + entries.count * 3
-        let preview = limited(to: max(0, limit - overhead))
-        let text = Self.header + "\n\n" + preview.entries.map { "\($0.question)\n\($0.answer)" }.joined(separator: "\n\n")
-        return (String(text.prefix(max(0, limit))), preview != self || text.count > limit)
-    }
-
-    /// Keep both sides visible within the watch bridge's message budget.
-    public func limited(to characterLimit: Int) -> Self {
-        let fields = entries.flatMap { [$0.question, $0.answer] }
-        let lengths = fields.map(\.count)
-        guard lengths.reduce(0, +) > max(0, characterLimit) else { return self }
-        // Short answers leave their unused budget for longer questions (and vice versa).
-        var remaining = max(0, characterLimit)
-        var limits = Array(repeating: 0, count: fields.count)
-        for (offset, index) in lengths.indices.sorted(by: { lengths[$0] < lengths[$1] }).enumerated() {
-            limits[index] = min(lengths[index], remaining / (fields.count - offset))
-            remaining -= limits[index]
-        }
-        return Self(entries: entries.enumerated().map { index, entry in
-            Entry(question: String(entry.question.prefix(limits[index * 2])),
-                  answer: String(entry.answer.prefix(limits[index * 2 + 1])))
-        })
-    }
 }

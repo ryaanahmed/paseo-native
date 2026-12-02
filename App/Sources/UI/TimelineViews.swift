@@ -1,7 +1,6 @@
 // Timeline rows. Official: components/message.tsx, tool-call-details.tsx, agent-stream/view.tsx.
 
 import PaseoKit
-import PaseoWatchBridge
 import SwiftUI
 
 /// Official chat display setting: everything expanded, tool calls folded, or finished turns folded too.
@@ -506,7 +505,7 @@ struct MessageSenderButton: View {
     }
     private var link: URL? {
         guard let ref = source?.ref else { return nil }
-        return PaseoActivityLink.url(serverId: ref.serverId, agentId: ref.agentId)
+        return SessionLink.url(serverId: ref.serverId, agentId: ref.agentId)
     }
 
     var body: some View {
@@ -602,7 +601,7 @@ struct MessageSenderDetails: View {
                             else { lookup?.open(AgentRef(serverId: host.id, agentId: agent.id)) }
                             dismiss()
                         }
-                        if let url = host.flatMap({ PaseoActivityLink.url(serverId: $0.id, agentId: agent.id) }) {
+                        if let url = host.flatMap({ SessionLink.url(serverId: $0.id, agentId: agent.id) }) {
                             Button("复制会话链接", systemImage: "link") { Pasteboard.copy(url.absoluteString) }
                         }
                     } else if !loading && error == nil {

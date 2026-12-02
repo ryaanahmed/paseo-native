@@ -178,8 +178,8 @@ import Testing
         model.destination = .history
         #expect(model.messageReturnPath.isEmpty)
         model.open(origin)
-        let url = try #require(PaseoActivityLink.url(serverId: ref.serverId, agentId: ref.agentId))
-        #expect(PaseoActivityLink.parse(url)?.agentId == ref.agentId)
+        let url = try #require(SessionLink.url(serverId: ref.serverId, agentId: ref.agentId))
+        #expect(SessionLink.parse(url)?.agentId == ref.agentId)
         var windowTarget: AgentRef?
         let windowLookup = MessageSenderLookup(host: host, model: model, navigate: { windowTarget = $0 })
         windowLookup.open(ref)

@@ -627,7 +627,6 @@ struct PreferencesView: View {
     @AppStorage("notifications.sound", store: AppDefaults.store) private var notificationSound = true
     @AppStorage("dockBadge", store: AppDefaults.store) private var dockBadge = true
     @AppStorage("menuBarExtra", store: AppDefaults.store) private var menuBarExtra = true
-    @AppStorage("liveActivity", store: AppDefaults.store) private var liveActivity = true
     @AppStorage("terminal.fontSize", store: AppDefaults.store) private var terminalFontSize = 12.0
     @Environment(AppModel.self) private var model
     @State private var permission = String(localized: "检查中…")
@@ -702,17 +701,10 @@ struct PreferencesView: View {
                 NextInputPreferencesSection()
                 Section("通知") {
                     Toggle("会话完成、需要批准或出错时通知我", isOn: $notifications)
-                        #if os(iOS)
-                        .onChange(of: notifications) { LiveActivityController.shared.sync() }
-                        #endif
                     Toggle("通知时播放声音", isOn: $notificationSound).disabled(!notifications)
                     #if os(macOS)
                     Toggle("Dock 图标显示待处理的会话数", isOn: $dockBadge)
                     Toggle("在菜单栏显示会话状态", isOn: $menuBarExtra)
-                    #endif
-                    #if os(iOS)
-                    Toggle("在灵动岛和锁屏显示运行中的会话", isOn: $liveActivity)
-                        .onChange(of: liveActivity) { LiveActivityController.shared.sync() }
                     #endif
                     HStack {
                         Text("系统通知权限：\(permission)").foregroundStyle(Theme.muted)
@@ -726,7 +718,6 @@ struct PreferencesView: View {
                     }
                 }
                 BarkPushSection(configuringHost: $configuringBarkHost)
-                LiveActivityPushSection()
                 Section {
                     Picker("终端字号", selection: $terminalFontSize) {
                         ForEach([10.0, 11, 12, 13, 14, 16], id: \.self) { Text("\(Int($0))").tag($0) }

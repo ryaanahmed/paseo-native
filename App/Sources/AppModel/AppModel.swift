@@ -1244,11 +1244,6 @@ final class AppModel {
                 guard let self, let store else { return }
                 var barkEnabled: (@MainActor () async -> Bool)?
                 #if os(iOS)
-                // 新插件按官方规则推送（有设备在用就不推，交给 daemon 选中的设备），被选中时后台也要自己弹；
-                // 旧插件不看在用状态、照推，后台就不再弹本地的，免得重复。
-                let liveActivity = LiveActivityController.shared
-                if liveActivity.remoteAlertsReady, !LiveActivityController.isForeground,
-                   !liveActivity.remoteAlertsFollowOfficialPolicy { return }
                 barkEnabled = { await store.barkHandlesCompletions() }
                 #endif
                 guard await LocalAttentionPolicy.shouldPost(e, isViewing: {

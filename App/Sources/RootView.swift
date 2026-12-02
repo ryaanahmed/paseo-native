@@ -134,40 +134,6 @@ struct RootView: View {
                     scene.requestGeometryUpdate(.iOS(interfaceOrientations: .landscapeRight)) { print("PASEO_ORIENTATION failed:", $0) }
                 }
             }
-            // PASEO_RENDER_ACTIVITY=<目录>：连上机器后用真实数据渲染灵动岛（收起 / 展开）和锁屏实时活动的大致样子，写成 PNG 后退出。
-            // 模拟器截图不画灵动岛区域，靠它核对排版；圆角黑底只是近似系统外框。
-            if let dir = ProcessInfo.processInfo.environment["PASEO_RENDER_ACTIVITY"] {
-                try? await Task.sleep(for: .seconds(8))
-                let s = ProcessInfo.processInfo.environment["PASEO_ACTIVITY_DEMO"] == "1" ? .preview : LiveActivityController.snapshot(model)
-                let compact = HStack(spacing: 0) {
-                    HStack(spacing: 3) { ActivityStatusIcon(state: s); Text("\(s.running + s.waiting)").monospacedDigit() }
-                    Spacer(minLength: 126)
-                    ActivityCompactTrailing(state: s)
-                }
-                .padding(.horizontal, 14).frame(width: 250, height: 37)
-                .background(Capsule().fill(.black)).foregroundStyle(.white).environment(\.colorScheme, .dark)
-                let expanded = VStack(alignment: .leading, spacing: 8) {
-                    HStack {
-                        Label { Text("Paseo").font(.headline) } icon: { ActivityStatusIcon(state: s) }
-                        Spacer()
-                        ActivitySummary(state: s).font(.subheadline)
-                    }
-                    ActivityRows(state: s, limit: 3)
-                    ActivityFootnote(state: s, isStale: false)
-                }
-                .padding(18).frame(width: 371)
-                .background(RoundedRectangle(cornerRadius: 44).fill(.black)).foregroundStyle(.white).environment(\.colorScheme, .dark)
-                let lock = ActivityLockScreen(state: s, isStale: false).frame(width: 360)
-                    .background(RoundedRectangle(cornerRadius: 22).fill(.ultraThinMaterial)).padding(20)
-                    .background(LinearGradient(colors: [.indigo, .purple], startPoint: .top, endPoint: .bottom))
-                for (name, view) in [("compact", AnyView(compact)), ("expanded", AnyView(expanded)), ("lock", AnyView(lock))] {
-                    let r = ImageRenderer(content: view.padding(10))
-                    r.scale = 3
-                    try? r.uiImage?.pngData()?.write(to: URL(fileURLWithPath: dir + "/activity-" + name + ".png"))
-                }
-                print("PASEO_RENDER_ACTIVITY", s.running, s.waiting, s.failed, s.rows.map(\.title))
-                exit(0)
-            }
             #endif
             #if DEBUG && os(macOS)
             // Development: PASEO_RENDER_MD=<file.md> renders that Markdown to <file.md>.png at reply width and quits.

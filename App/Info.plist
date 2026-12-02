@@ -53,14 +53,8 @@
 	<string>把会话里的图片存到相册</string>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>选择图片或视频发给会话</string>
-	<key>NSSupportsLiveActivities</key>
-	<true/>
-	<key>NSSupportsLiveActivitiesFrequentUpdates</key>
-	<true/>
 	<key>PaseoReleasesRepo</key>
 	<string>$(PASEO_RELEASES_REPO)</string>
-	<key>PaseoTeamID</key>
-	<string>$(DEVELOPMENT_TEAM)</string>
 	<key>UILaunchScreen</key>
 	<dict/>
 	<key>UISupportedInterfaceOrientations~ipad</key>

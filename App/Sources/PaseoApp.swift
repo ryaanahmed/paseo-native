@@ -8,8 +8,6 @@ struct PaseoApp: App {
     #if os(macOS)
     @AppStorage("menuBarExtra", store: AppDefaults.store) private var menuBarExtra = true
     @NSApplicationDelegateAdaptor private var appDelegate: AppDelegate
-    #else
-    @UIApplicationDelegateAdaptor private var pushDelegate: PushDelegate
     #endif
 
     static let mainWindowId = "main"
@@ -18,12 +16,6 @@ struct PaseoApp: App {
         AppBuild.prepareDevelopmentPreferences()
         let model = AppModel()
         _model = State(initialValue: model)
-        #if os(iOS)
-        // 在这里而不是窗口出现后启动：实时活动的推送令牌可能在后台把 App 唤醒，要能马上交给插件。
-        LiveActivityController.shared.start(model: model)
-        // WCSession can launch the app in the background before a scene becomes visible.
-        WatchCompanion.shared.start(model: model)
-        #endif
     }
 
     var body: some Scene {
@@ -53,15 +45,12 @@ struct PaseoApp: App {
                     #if os(macOS)
                     if phase == .active { UpdateChecker.shared.checkOnActivation() }
                     #endif
-                    #if os(iOS)
-                    if phase == .active { LiveActivityController.shared.sync() }
-                    #endif
                 }
-                // 点灵动岛 / 锁屏实时活动里的会话；Mac 上从终端或别的 App 打开 paseonative:// 链接也走这里。
+                // paseonative:// links from notifications, copied session links, or `open` in a terminal.
                 .onOpenURL { url in
                     if let route = ScheduleNotificationRoute(url: url) {
                         model.openScheduleNotification(route)
-                    } else if let (s, a) = PaseoActivityLink.parse(url) {
+                    } else if let (s, a) = SessionLink.parse(url) {
                         model.revealDetail += 1
                         model.open(AgentRef(serverId: s, agentId: a))
                     }
@@ -187,24 +176,6 @@ struct AppCommands: Commands {
         }
     }
 }
-
-#if os(iOS)
-/// 普通推送（完成 / 需要批准 / 出错）的设备令牌：交给 live-activity 插件，App 被挂起后由它经 APNs 发通知。
-final class PushDelegate: NSObject, UIApplicationDelegate {
-    func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
-        application.registerForRemoteNotifications()
-        return true
-    }
-
-    func application(_ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) {
-        LiveActivityController.shared.setAlertToken(LiveActivityController.hex(deviceToken))
-    }
-
-    func application(_ application: UIApplication, didFailToRegisterForRemoteNotificationsWithError error: Error) {
-        print("remote notifications register failed:", error)
-    }
-}
-#endif
 
 #if os(macOS)
 private struct MessageSessionWindow: View {

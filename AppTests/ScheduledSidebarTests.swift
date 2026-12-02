@@ -2,9 +2,6 @@ import Foundation
 import Testing
 @testable import PaseoKit
 @testable import Paseo
-#if os(iOS)
-import PaseoWatchBridge
-#endif
 
 @Suite(.serialized) @MainActor struct ScheduledSidebarTests {
     private func agent(_ id: String, workspace: String, time: Int = 10, status: String = "idle",
@@ -90,30 +87,4 @@ import PaseoWatchBridge
         #expect(model.sidebarSessionIndex()[host.id + "|A"]?.map(\.id) == ["定时任务讨论"])
         #expect(model.sidebarUnreadIndex().values.flatMap { $0 } == [AgentRef(serverId: host.id, agentId: "unread")])
     }
-
-    #if os(iOS)
-    @Test func watchSnapshotsAndRefreshesExcludeRunsAndReplaceCachedRows() throws {
-        let (_, host) = fixture()
-        let chat = try agent("chat", workspace: "A")
-        let heartbeat = try agent("heartbeat", workspace: "B", status: "running")
-        host.agents[chat.id] = chat
-        host.agents[heartbeat.id] = heartbeat
-        host.agents["archived"] = try agent("archived", workspace: "A", archived: true)
-        host.agents["child"] = try agent("child", workspace: "A", labels: ["paseo.parent-agent-id": .string(chat.id)])
-        for state in ["initializing", "running", "idle", "error"] {
-            host.agents["scheduled"] = try agent("scheduled", workspace: "A", status: state, labels: ["paseo.schedule-id": "schedule"])
-            let passive = WatchCompanion.sessionSummaries(host.agents.values, host: host)
-            let refreshed = WatchCompanion.sessionSummaries(Array(host.agents.values), host: host)
-            #expect(passive == refreshed)
-            #expect(refreshed.map(\.ref.agentID) == ["heartbeat", "chat"])
-
-            var cached = WatchOverview(pages: [WatchSessionPage(hostID: host.id, refreshedAt: Date(timeIntervalSince1970: 1), sessions: [
-                WatchSessionSummary(ref: .init(hostID: host.id, agentID: "scheduled"), title: "scheduled",
-                                    hostName: host.label, status: .running, updatedAt: nil, startedAt: nil)
-            ])])
-            cached.merge(WatchSessionPage(hostID: host.id, refreshedAt: Date(timeIntervalSince1970: 2), sessions: refreshed))
-            #expect(cached.sessions(hostID: host.id).map(\.ref.agentID) == ["heartbeat", "chat"])
-        }
-    }
-    #endif
 }
