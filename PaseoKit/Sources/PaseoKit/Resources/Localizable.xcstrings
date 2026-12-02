@@ -141,16 +141,6 @@
         }
       }
     },
-    "保存失败": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Save failed"
-          }
-        }
-      }
-    },
     "克隆失败": {
       "localizations": {
         "en": {
@@ -221,16 +211,6 @@
         }
       }
     },
-    "删除": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Delete"
-          }
-        }
-      }
-    },
     "加载历史失败": {
       "localizations": {
         "en": {
@@ -267,16 +247,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Subagent"
-          }
-        }
-      }
-    },
-    "安装失败": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Installation Failed"
           }
         }
       }
@@ -387,26 +357,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Can’t attach to terminal"
-          }
-        }
-      }
-    },
-    "更新": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Update"
-          }
-        }
-      }
-    },
-    "更新失败": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Update failed"
           }
         }
       }
@@ -537,16 +487,6 @@
         }
       }
     },
-    "添加": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Add"
-          }
-        }
-      }
-    },
     "添加项目失败": {
       "localizations": {
         "en": {
@@ -643,26 +583,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Fetch Failed"
-          }
-        }
-      }
-    },
-    "设置已在其他设备上修改，请重新打开再改": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Settings were changed on another device. Reopen them and try again."
-          }
-        }
-      }
-    },
-    "设置无效": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Invalid settings"
           }
         }
       }
@@ -819,38 +739,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "未收到已创建的计划任务"
-          }
-        }
-      }
-    },
-    "未收到通知设置的保存结果，请重新打开任务确认": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "The notification setting was not confirmed. Reopen the task to check it."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "未收到通知设置的保存结果，请重新打开任务确认"
-          }
-        }
-      }
-    },
-    "请更新任务所在主机的推送插件": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Update the push plugin on the execution host"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "请更新任务所在主机的推送插件"
           }
         }
       }

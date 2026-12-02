@@ -21,178 +21,6 @@
         }
       }
     },
-    "Bark 通知": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Bark notifications"
-          }
-        }
-      }
-    },
-    "Bark 推送地址": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Bark push URL"
-          }
-        }
-      }
-    },
-    "Bark 服务器": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Bark server"
-          }
-        }
-      }
-    },
-    "从 Bark 首页复制推送地址并粘贴到这里，例如 https://api.day.app/设备密钥。地址只保存在执行主机上，保存后不再显示设备密钥。": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Copy the HTTPS push URL from Bark and paste it here, for example https://api.day.app/device-key. It is stored only on the execution host. The device key is not shown after saving."
-          }
-        }
-      }
-    },
-    "任务已保存，但通知设置未保存。请重试或重新打开任务确认。": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "The task was saved, but its notification setting was not. Retry or reopen the task to confirm."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "任务已保存，但通知设置未保存。请重试或重新打开任务确认。"
-          }
-        }
-      }
-    },
-    "任务所在主机": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Execution host"
-          }
-        }
-      }
-    },
-    "保存失败，请检查主机连接，并粘贴 Bark 首页完整的 HTTPS 推送地址。": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Could not save. Check the host connection and paste the full HTTPS push URL from Bark."
-          }
-        }
-      }
-    },
-    "保存推送地址": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Save push URL"
-          }
-        }
-      }
-    },
-    "发送 Bark 测试通知": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Send Bark test notification"
-          }
-        }
-      }
-    },
-    "已保存，请发送测试通知并检查手机。": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Saved. Send a test notification and check your phone."
-          }
-        }
-      }
-    },
-    "已移除 Bark 配置。": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Bark configuration removed."
-          }
-        }
-      }
-    },
-    "手机安装 Bark 后可接收会话完成和计划任务结果通知，无需配置 APNs 密钥。请在各执行主机分别配置。": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Install Bark on your phone to receive conversation completion and scheduled task results without APNs credentials. Configure each execution host separately."
-          }
-        }
-      }
-    },
-    "无法读取 Bark 设置，请确认主机已连接并安装最新推送插件。": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Cannot read Bark settings. Check that the host is connected and has the latest push plugin."
-          }
-        }
-      }
-    },
-    "无法读取通知设置。请确认任务所在主机已安装并启用最新推送插件。": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Unable to read notification settings. Install and enable the latest push plugin on the execution host."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "无法读取通知设置。请确认任务所在主机已安装并启用最新推送插件。"
-          }
-        }
-      }
-    },
-    "最近一次请求失败，请检查地址和主机网络": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "The last request failed. Check the URL and host network."
-          }
-        }
-      }
-    },
-    "最近一次请求已被 Bark 接受": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "The last request was accepted by Bark"
-          }
-        }
-      }
-    },
     "正在等待主机连接…": {
       "localizations": {
         "en": {
@@ -209,62 +37,6 @@
         }
       }
     },
-    "每次运行结束后，向手机通知结果或失败原因；自动归档不影响通知。": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Notify your phone of the result or failure after each run, even when it is automatically archived."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "每次运行结束后，向手机通知结果或失败原因；自动归档不影响通知。"
-          }
-        }
-      }
-    },
-    "测试发送失败，请检查 Bark 地址和主机网络后重试。": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Could not send the test. Check the Bark URL and host network, then retry."
-          }
-        }
-      }
-    },
-    "测试请求已被 Bark 接受，请检查手机锁屏通知。": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Bark accepted the test request. Check your phone for a Lock Screen notification."
-          }
-        }
-      }
-    },
-    "移除 Bark 配置": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Remove Bark configuration"
-          }
-        }
-      }
-    },
-    "移除失败，请检查主机连接后重试。": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Could not remove the configuration. Check the host connection and retry."
-          }
-        }
-      }
-    },
     "计划任务已删除或不存在。": {
       "localizations": {
         "en": {
@@ -277,154 +49,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "计划任务已删除或不存在。"
-          }
-        }
-      }
-    },
-    "请允许 Bark 的锁屏通知。测试收到后，在计划任务中开启“通知任务结果”并保存。": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Allow Lock Screen notifications for Bark. After receiving the test, enable Notify task results in your scheduled task and save."
-          }
-        }
-      }
-    },
-    "请先在任务所在主机配置手机推送，并在手机上开启通知。": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Set up push notifications on the execution host and enable notifications on your phone first."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "请先在任务所在主机配置手机推送，并在手机上开启通知。"
-          }
-        }
-      }
-    },
-    "请先配置 Bark 推送，或配置 APNs 并在手机上开启通知。": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Configure Bark, or configure APNs and enable notifications on your phone first."
-          }
-        }
-      }
-    },
-    "请连接会话或任务所在主机，并在该主机安装和启用最新的推送插件。": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Connect to the host running the conversation or task and install and enable the latest push plugin there."
-          }
-        }
-      }
-    },
-    "通知任务结果": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Notify task results"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "通知任务结果"
-          }
-        }
-      }
-    },
-    "配置 Bark 推送…": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Configure Bark…"
-          }
-        }
-      }
-    },
-    "已开启的通知会将会话标题与回复摘要，或任务名称与结果摘要发送到所填的 Bark 服务器。点击通知可打开 Paseo 的对应会话或任务记录。": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Enabled notifications send conversation titles and reply previews, or task names and result summaries, to the specified Bark server. Tap a notification to open the corresponding conversation or task history in Paseo."
-          }
-        }
-      }
-    },
-    "重新检查通知设置": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Check notification settings again"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "重新检查通知设置"
-          }
-        }
-      }
-    },
-    "已配置": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Configured"
-          }
-        }
-      }
-    },
-    "通知所在主机": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Notification host"
-          }
-        }
-      }
-    },
-    "会话完成通知": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Conversation completion notifications"
-          }
-        }
-      }
-    },
-    "普通会话每次回复完成后推送到手机，点击可打开对应会话。Mac 正在使用时也会推送，Mac 系统通知照常保留。计划任务仍使用各任务的“通知任务结果”开关。": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Push each completed conversation reply to your phone. Tap to open the conversation. Notifications also arrive while the Mac is active; Mac system notifications remain enabled. Scheduled tasks use their own Notify task results switch."
-          }
-        }
-      }
-    },
-    "会话通知设置保存失败，请检查主机连接后重试。": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Could not save conversation notification settings. Check the host connection and retry."
           }
         }
       }
@@ -510,68 +134,6 @@
           "stringUnit": {
             "state": "new",
             "value": "%1$@ 上的「%2$@」…"
-          }
-        }
-      }
-    },
-    "%@ 刷新 · %@": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Refreshes %1$@ · %2$@"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "new",
-            "value": "%1$@ 刷新 · %2$@"
-          }
-        }
-      }
-    },
-    "%@ 失败：%@": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%1$@ failed: %2$@"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "new",
-            "value": "%1$@ 失败：%2$@"
-          }
-        }
-      }
-    },
-    "%@ 成功": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@ succeeded"
-          }
-        }
-      }
-    },
-    "%@ 秒": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@ s"
-          }
-        }
-      }
-    },
-    "%@　（Tab 采用）": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@  (Tab to accept)"
           }
         }
       }
@@ -786,32 +348,6 @@
         }
       }
     },
-    "%lld 出错": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%lld error"
-          }
-        }
-      }
-    },
-    "%lld 分 %lld 秒": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%1$lld min %2$lld s"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "new",
-            "value": "%1$lld 分 %2$lld 秒"
-          }
-        }
-      }
-    },
     "%lld 分钟": {
       "localizations": {
         "en": {
@@ -854,16 +390,6 @@
         }
       }
     },
-    "%lld 待处理": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%lld pending"
-          }
-        }
-      }
-    },
     "%lld 条审查意见": {
       "localizations": {
         "en": {
@@ -898,16 +424,6 @@
           "stringUnit": {
             "state": "new",
             "value": "%1$lld 行 · %2$@"
-          }
-        }
-      }
-    },
-    "%lld 运行中": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%lld running"
           }
         }
       }
@@ -1045,32 +561,12 @@
     },
     "+": {},
     "+%lld": {},
-    "5 小时": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "5 hours"
-          }
-        }
-      }
-    },
     "5 小时窗口": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
             "value": "5-hour window"
-          }
-        }
-      }
-    },
-    "APNs 密钥": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "APNs Key"
           }
         }
       }
@@ -1136,80 +632,6 @@
         }
       }
     },
-    "App 不在前台时也更新 iPhone 灵动岛和锁屏；装一台就够，装完在设置 → 通知里配置 APNs 密钥": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Keeps the iPhone Dynamic Island and Lock Screen updated when the app is in the background. One host is enough; after installing, configure the APNs key in Settings → Notifications."
-          }
-        }
-      }
-    },
-    "App 不在前台时，由推送机器经 Apple 推送更新灵动岛和锁屏，它会把已关联机器上的会话一起算进来。密钥在 Apple 开发者后台 → Keys 创建（勾选 Apple Push Notifications service，Key Restriction 选 Topic Specific → %@），Sandbox 和 Production 各建一个，只保存在那台机器上。": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "When the app is in the background, the push host updates the Dynamic Island and Lock Screen through Apple push, counting sessions on all linked hosts. Create the key in the Apple Developer portal under Keys (enable Apple Push Notifications service, set Key Restriction to Topic Specific → %@). Create one each for Sandbox and Production; they are stored only on that host."
-          }
-        }
-      }
-    },
-    "Claude": {},
-    "Claude CLI": {},
-    "Claude 模型": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Claude Model"
-          }
-        }
-      }
-    },
-    "Claude 模型 ID": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Claude Model ID"
-          }
-        }
-      }
-    },
-    "Codex": {},
-    "Codex CLI": {},
-    "Codex 模型": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Codex Model"
-          }
-        }
-      }
-    },
-    "Codex 用 Fast 模式": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Use Fast Mode for Codex"
-          }
-        }
-      }
-    },
-    "Codex 默认": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Codex Default"
-          }
-        }
-      }
-    },
     "Dock 图标显示待处理的会话数": {
       "localizations": {
         "en": {
@@ -1221,16 +643,6 @@
       }
     },
     "Enter": {},
-    "GitHub 返回 %lld": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "GitHub returned %lld"
-          }
-        }
-      }
-    },
     "Git：从 base 合并": {
       "localizations": {
         "en": {
@@ -1271,28 +683,6 @@
         }
       }
     },
-    "Haiku（快、省）": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Haiku (fast, economical)"
-          }
-        }
-      }
-    },
-    "Key ID": {},
-    "Node 安装包校验失败": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Node installer verification failed"
-          }
-        }
-      }
-    },
-    "Opus": {},
     "PR": {},
     "PR 合并后自动归档工作区": {
       "localizations": {
@@ -1324,18 +714,7 @@
         }
       }
     },
-    "Paseo": {},
     "Paseo Native": {},
-    "Paseo Native %@ 可以更新了": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Paseo Native %@ Is Available"
-          }
-        }
-      }
-    },
     "Paseo 原生客户端": {
       "localizations": {
         "en": {
@@ -1378,26 +757,6 @@
         }
       }
     },
-    "Production 密钥（TestFlight）": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Production Key (TestFlight)"
-          }
-        }
-      }
-    },
-    "Production（TestFlight 等）": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Production (TestFlight, etc.)"
-          }
-        }
-      }
-    },
     "Provider": {},
     "Provider 诊断 · %@": {
       "localizations": {
@@ -1421,27 +780,6 @@
       }
     },
     "Resume working.": {},
-    "Sandbox 密钥（Xcode 直装）": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Sandbox Key (Direct Xcode Install)"
-          }
-        }
-      }
-    },
-    "Sandbox（Xcode 直装）": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Sandbox (Direct Xcode Install)"
-          }
-        }
-      }
-    },
-    "Sonnet": {},
     "Squash 合并": {
       "localizations": {
         "en": {
@@ -1452,7 +790,6 @@
         }
       }
     },
-    "Team ID": {},
     "cron（分 时 日 月 周）": {
       "localizations": {
         "en": {
@@ -1484,36 +821,6 @@
         }
       }
     },
-    "daemon 已停止，开机也不会再启动，直到你点「启动」。": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "The daemon is stopped and won’t start at login until you click “Start”."
-          }
-        }
-      }
-    },
-    "daemon 日志": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Daemon Log"
-          }
-        }
-      }
-    },
-    "daemon 没有在 90 秒内启动，看看日志：%@": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "The daemon didn’t start within 90 seconds. Check the log: %@"
-          }
-        }
-      }
-    },
     "daemon 设置": {
       "localizations": {
         "en": {
@@ -1540,36 +847,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Diff Options"
-          }
-        }
-      }
-    },
-    "git 地址，或主机上的插件目录（/ 开头）": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Git URL, or a plugin directory on the host (starting with /)"
-          }
-        }
-      }
-    },
-    "nodejs.org 的校验文件里没有 %@": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@ is not listed in the checksum file from nodejs.org"
-          }
-        }
-      }
-    },
-    "npm 安装失败：%@": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "npm install failed: %@"
           }
         }
       }
@@ -1630,26 +907,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Worktree setup was blocked. Confirm and run it manually."
-          }
-        }
-      }
-    },
-    "~/.local/bin/paseo 会指回原来的命令行。": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "~/.local/bin/paseo will point back to the original command line."
-          }
-        }
-      }
-    },
-    "~/.local/bin/paseo 会改为指向本 App 安装的命令行（原来指向官方 App）。": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "~/.local/bin/paseo will point to the command line installed by this app (it currently points to the official app)."
           }
         }
       }
@@ -1904,22 +1161,6 @@
         }
       }
     },
-    "上一轮：%@ tok/s · 输出 %@ tokens · 生成 %@ · %lld 次请求": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Last turn: %1$@ tok/s · %2$@ output tokens · %3$@ generating · %4$lld requests"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "new",
-            "value": "上一轮：%1$@ tok/s · 输出 %2$@ tokens · 生成 %3$@ · %4$lld 次请求"
-          }
-        }
-      }
-    },
     "上下文 %@ / %@ tokens": {
       "localizations": {
         "en": {
@@ -1966,16 +1207,6 @@
         }
       }
     },
-    "上次推送": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Last Push"
-          }
-        }
-      }
-    },
     "上移": {
       "localizations": {
         "en": {
@@ -2012,16 +1243,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Next Result"
-          }
-        }
-      }
-    },
-    "下一句建议": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Next Prompt Suggestions"
           }
         }
       }
@@ -2076,62 +1297,12 @@
         }
       }
     },
-    "下载": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Download"
-          }
-        }
-      }
-    },
-    "下载 Node %@": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Download Node %@"
-          }
-        }
-      }
-    },
     "下载到本机": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
             "value": "Download to This Mac"
-          }
-        }
-      }
-    },
-    "下载新版本": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Download New Version"
-          }
-        }
-      }
-    },
-    "不在侧边栏显示": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Hide from Sidebar"
-          }
-        }
-      }
-    },
-    "不支持的操作": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Unsupported action."
           }
         }
       }
@@ -2148,16 +1319,6 @@
           "stringUnit": {
             "state": "new",
             "value": "与 %1$@ 的连接断开，%2$@后重试"
-          }
-        }
-      }
-    },
-    "与主机的连接已中断，正在恢复，请稍后刷新": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "The host connection was interrupted and is recovering. Refresh again shortly."
           }
         }
       }
@@ -2198,16 +1359,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Discard Changes to This File…"
-          }
-        }
-      }
-    },
-    "两个都用": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Use Both"
           }
         }
       }
@@ -2262,16 +1413,6 @@
         }
       }
     },
-    "为 %@ 安装配套插件": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Install Companion Plugins for %@"
-          }
-        }
-      }
-    },
     "主机": {
       "localizations": {
         "en": {
@@ -2292,32 +1433,12 @@
         }
       }
     },
-    "主机响应超时，请稍后刷新": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "The host did not respond in time. Refresh again shortly."
-          }
-        }
-      }
-    },
     "主机版本太旧": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
             "value": "Host version is too old"
-          }
-        }
-      }
-    },
-    "主机连接超时，请稍后刷新": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "The host connection timed out. Refresh again shortly."
           }
         }
       }
@@ -2452,16 +1573,6 @@
         }
       }
     },
-    "从文件选择图片…": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Choose Image from Files…"
-          }
-        }
-      }
-    },
     "从照片识别": {
       "localizations": {
         "en": {
@@ -2478,26 +1589,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Choose from Photos…"
-          }
-        }
-      }
-    },
-    "仓库地址无效": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Invalid repository URL"
-          }
-        }
-      }
-    },
-    "以后再说": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Not Now"
           }
         }
       }
@@ -2562,62 +1653,6 @@
         }
       }
     },
-    "会从 ~/.agents、~/.claude、~/.codex 移除所有 Paseo 编排 skills。": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Removes all Paseo orchestration skills from ~/.agents, ~/.claude, ~/.codex on this host."
-          }
-        }
-      }
-    },
-    "会从这台机器上卸载这个插件。": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "This plugin will be uninstalled from this host."
-          }
-        }
-      }
-    },
-    "会停掉本 App 的 daemon、取消它的开机启动，再打开官方 Paseo App，由它用同一个 ~/.paseo 运行 daemon，机器 ID 和配对不变。%@本 App 装的命令行留着，以后可以再切回来。%@": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "This stops this app’s daemon and removes it from login items, then opens the official Paseo app, which runs the daemon with the same ~/.paseo. The host ID and pairing stay the same. %@The command line installed by this app is kept, so you can switch back later. %@"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "new",
-            "value": "会停掉本 App 的 daemon、取消它的开机启动，再打开官方 Paseo App，由它用同一个 ~/.paseo 运行 daemon，机器 ID 和配对不变。%1$@本 App 装的命令行留着，以后可以再切回来。%2$@"
-          }
-        }
-      }
-    },
-    "会安装 Paseo 命令行 %@，约 1–2 分钟，然后开机自动运行 daemon，并把这台 Mac 加到机器列表。": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "This installs the Paseo command line %@ (about 1–2 minutes), runs the daemon automatically at login, and adds This Mac to the host list."
-          }
-        }
-      }
-    },
-    "会安装官方的 Paseo 命令行（机器上没有 Node 20+ 时一并下载 Node），约 600 MB，用开机启动项保持运行。": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "This installs the official Paseo command line (and downloads Node if the host doesn’t have Node 20+), about 600 MB, and keeps it running with a login item."
-          }
-        }
-      }
-    },
     "会话": {
       "localizations": {
         "en": {
@@ -2668,16 +1703,6 @@
         }
       }
     },
-    "会话已关闭，消息未发送": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "The session is closed. Your message was not sent."
-          }
-        }
-      }
-    },
     "会话操作": {
       "localizations": {
         "en": {
@@ -2718,32 +1743,6 @@
         }
       }
     },
-    "会退出官方 Paseo App、停掉它的 daemon，再用同一个 ~/.paseo 启动本 App 管理的 daemon，机器 ID 和配对不变。%@%@": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "This quits the official Paseo app, stops its daemon, then starts this app's daemon using the same ~/.paseo. Host ID and pairing stay the same.%@%@"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "new",
-            "value": "会退出官方 Paseo App、停掉它的 daemon，再用同一个 ~/.paseo 启动本 App 管理的 daemon，机器 ID 和配对不变。%1$@%2$@"
-          }
-        }
-      }
-    },
-    "你现在用的是 %@。下载 dmg 后打开，把 Paseo Native 拖进「应用程序」替换旧版即可，设置和机器列表都会保留。": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "You're currently on %@. Download the dmg, open it, and drag Paseo Native into Applications to replace the old version. Your settings and host list are kept."
-          }
-        }
-      }
-    },
     "使用 TLS（wss）": {
       "localizations": {
         "en": {
@@ -2760,16 +1759,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Use Automatic Icon"
-          }
-        }
-      }
-    },
-    "侧栏底部的用量环和各限额的刷新时间": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Usage ring at the bottom of the sidebar and reset times for each limit"
           }
         }
       }
@@ -2874,62 +1863,12 @@
         }
       }
     },
-    "停止 daemon": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Stop Daemon"
-          }
-        }
-      }
-    },
-    "停止 daemon？": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Stop Daemon?"
-          }
-        }
-      }
-    },
-    "停止官方 App 的 daemon": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Stop Official App's Daemon"
-          }
-        }
-      }
-    },
-    "停止本 App 的 daemon": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Stop This App's Daemon"
-          }
-        }
-      }
-    },
     "允许": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
             "value": "Allow"
-          }
-        }
-      }
-    },
-    "允许本次": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Allow Once"
           }
         }
       }
@@ -3014,16 +1953,6 @@
         }
       }
     },
-    "全部 skills（包括以后新增的）": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "All skills (including future ones)"
-          }
-        }
-      }
-    },
     "全部主机": {
       "localizations": {
         "en": {
@@ -3040,16 +1969,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Copy All"
-          }
-        }
-      }
-    },
-    "全部完成": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "All Done"
           }
         }
       }
@@ -3286,16 +2205,6 @@
         }
       }
     },
-    "内容过多，请在 iPhone 上查看": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "There is too much content. View it on your iPhone."
-          }
-        }
-      }
-    },
     "最后回复": {
       "localizations": {
         "en": {
@@ -3322,26 +2231,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Write to %@"
-          }
-        }
-      }
-    },
-    "准备 Node": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Preparing Node"
-          }
-        }
-      }
-    },
-    "出错": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Error"
           }
         }
       }
@@ -3406,16 +2295,6 @@
         }
       }
     },
-    "分支或标签（可选）": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Branch or tag (optional)"
-          }
-        }
-      }
-    },
     "分组": {
       "localizations": {
         "en": {
@@ -3452,36 +2331,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Group Actions"
-          }
-        }
-      }
-    },
-    "切回官方 App": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Switch Back to Official App"
-          }
-        }
-      }
-    },
-    "切回官方 App…": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Switch Back to Official App…"
-          }
-        }
-      }
-    },
-    "切回官方 Paseo App？": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Switch Back to Official Paseo App?"
           }
         }
       }
@@ -3746,16 +2595,6 @@
         }
       }
     },
-    "剩余 ": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Remaining"
-          }
-        }
-      }
-    },
     "加载中…": {
       "localizations": {
         "en": {
@@ -3812,52 +2651,12 @@
         }
       }
     },
-    "卸载": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Uninstall"
-          }
-        }
-      }
-    },
-    "卸载 Paseo skills？": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Uninstall Paseo skills?"
-          }
-        }
-      }
-    },
     "参数（空格分隔，可用 {{{prompt}}}）": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
             "value": "Arguments (space-separated, {{{prompt}}} supported)"
-          }
-        }
-      }
-    },
-    "发布信息格式不对": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Release info is malformed"
-          }
-        }
-      }
-    },
-    "发现新版本 %@": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "New version %@ available"
           }
         }
       }
@@ -3918,16 +2717,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Couldn't send: %@"
-          }
-        }
-      }
-    },
-    "发送建议：%@": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Send suggestion: %@"
           }
         }
       }
@@ -4032,22 +2821,6 @@
         }
       }
     },
-    "只升级 daemon（%@ → %@），完成后会重启。%@": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Upgrades the daemon only (%@ → %@) and restarts when done.%@"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "new",
-            "value": "只升级 daemon（%1$@ → %2$@），完成后会重启。%3$@"
-          }
-        }
-      }
-    },
     "只是不再在 Paseo 里显示，磁盘上的文件不会删除。": {
       "localizations": {
         "en": {
@@ -4074,26 +2847,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Tap the top right to scan the QR code from a photo"
-          }
-        }
-      }
-    },
-    "可能不是最新：机器连不上或很久没有更新": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "May be out of date: host is unreachable or hasn't updated in a while"
-          }
-        }
-      }
-    },
-    "可选": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Optional"
           }
         }
       }
@@ -4248,32 +3001,12 @@
         }
       }
     },
-    "启动 daemon": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Start Daemon"
-          }
-        }
-      }
-    },
     "启动于 %@": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
             "value": "Started %@"
-          }
-        }
-      }
-    },
-    "启用": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Enable"
           }
         }
       }
@@ -4358,26 +3091,6 @@
         }
       }
     },
-    "周限额": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Weekly Limit"
-          }
-        }
-      }
-    },
-    "命令行和 daemon 装在「应用程序支持/Paseo Native」里，~/.local/bin/paseo 指向它。更新只升级 daemon；官方客户端的新功能要等本 App 跟进。不要同时打开官方 App，它会再起一个 daemon 抢同一个 ~/.paseo；想换回去用「切回官方 App」。": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "The CLI and daemon are installed in “Application Support/Paseo Native”, and ~/.local/bin/paseo points to it. Updates only upgrade the daemon; new features in the official client have to wait for this app to catch up. Don't open the official app at the same time — it would start another daemon competing for the same ~/.paseo. To switch back, use “Switch Back to Official App”."
-          }
-        }
-      }
-    },
     "命令面板": {
       "localizations": {
         "en": {
@@ -4408,26 +3121,6 @@
         }
       }
     },
-    "命名要求": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Naming Requirements"
-          }
-        }
-      }
-    },
-    "回合速度": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Turn Speed"
-          }
-        }
-      }
-    },
     "回复": {
       "localizations": {
         "en": {
@@ -4444,26 +3137,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Reply to This Session…"
-          }
-        }
-      }
-    },
-    "回答内容无效，请重新选择或输入": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Invalid answer. Choose an option or enter your answer again."
-          }
-        }
-      }
-    },
-    "回答问题": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Answer questions"
           }
         }
       }
@@ -4548,26 +3221,6 @@
         }
       }
     },
-    "在 %@ 上用那里登录的 Claude 或 Codex 账户预测，消耗该账户用量。「跟随会话」时 Codex 会话用 Codex、其他用 Claude，没装的那个会自动换成另一个。改动自动保存，从下一轮开始生效。": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Predictions run on %@ using the Claude or Codex account signed in there, and count against that account's usage. With “Follow Session”, Codex sessions use Codex and others use Claude; if one isn't installed, the other is used automatically. Changes save automatically and take effect from the next turn."
-          }
-        }
-      }
-    },
-    "在 %@ 上用那里登录的 Claude 账户预测，消耗该账户用量。改动自动保存，从下一轮开始生效。": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Predictions run on %@ using the Claude account signed in there, and count against that account's usage. Changes save automatically and take effect from the next turn."
-          }
-        }
-      }
-    },
     "在 Finder 中显示": {
       "localizations": {
         "en": {
@@ -4624,46 +3277,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Used in the sidebar and session titles to tell hosts apart"
-          }
-        }
-      }
-    },
-    "在侧栏底部显示各限额窗口的剩余比例，点开看具体刷新时间和每日可用量。": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Show the remaining share of each limit window at the bottom of the sidebar. Click to see exact reset times and daily allowance."
-          }
-        }
-      }
-    },
-    "在侧栏打开 agent-taskboard 看板；要先在那台机器上装好并启动看板服务": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Open the agent-taskboard board in the sidebar. Install and start the board service on that host first."
-          }
-        }
-      }
-    },
-    "在侧栏打开本机的项目看板（只能在运行 daemon 的那台电脑上打开）。": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Open this Mac's project board in the sidebar (only available on the computer running the daemon)."
-          }
-        }
-      }
-    },
-    "在侧边栏显示": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Show in Sidebar"
           }
         }
       }
@@ -4788,16 +3401,6 @@
         }
       }
     },
-    "在灵动岛和锁屏显示运行中的会话": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Show running sessions in the Dynamic Island and on the Lock Screen"
-          }
-        }
-      }
-    },
     "在电脑上运行 paseo daemon pair，把配对链接粘贴进来。": {
       "localizations": {
         "en": {
@@ -4904,26 +3507,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "New Session in This Workspace (Keep Model and Mode)"
-          }
-        }
-      }
-    },
-    "在这台 Mac 上安装并运行 Paseo…": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Install and Run Paseo on This Mac…"
-          }
-        }
-      }
-    },
-    "在这台 Mac 上安装并运行 Paseo？": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Install and Run Paseo on This Mac?"
           }
         }
       }
@@ -5288,56 +3871,6 @@
         }
       }
     },
-    "安装": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Install"
-          }
-        }
-      }
-    },
-    "安装 Paseo 命令行 %@（约 1–2 分钟）": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Install Paseo CLI %@ (about 1–2 minutes)"
-          }
-        }
-      }
-    },
-    "安装并运行": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Install and Run"
-          }
-        }
-      }
-    },
-    "安装插件…": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Install Plugin…"
-          }
-        }
-      }
-    },
-    "安装配套插件（还差 %lld 个）…": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Install Companion Plugins (%lld remaining)…"
-          }
-        }
-      }
-    },
     "完成": {
       "localizations": {
         "en": {
@@ -5368,32 +3901,12 @@
         }
       }
     },
-    "官方 App 已打开，但 60 秒内没看到它启动 daemon；可以在官方 App 里看看，或稍后回到这里刷新": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "The official app opened, but its daemon didn't start within 60 seconds. Check in the official app, or come back and refresh later."
-          }
-        }
-      }
-    },
     "宽": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
             "value": "Wide"
-          }
-        }
-      }
-    },
-    "密钥会发到「%@」上的插件，由它试签一次确认能用再保存；这台设备不留副本。": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "The key is sent to the plugin on “%@”, which test-signs once to confirm it works before saving. This device keeps no copy."
           }
         }
       }
@@ -5458,16 +3971,6 @@
         }
       }
     },
-    "将从 ~/.agents、~/.claude、~/.codex 中删除 %@，你在这些 skill 文件夹里加的内容也会一并删除。": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@ will be deleted from ~/.agents, ~/.claude, and ~/.codex. Anything you added to those skill folders will be deleted too."
-          }
-        }
-      }
-    },
     "将会%@。": {
       "localizations": {
         "en": {
@@ -5484,36 +3987,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Small"
-          }
-        }
-      }
-    },
-    "尚未收到操作记录，请保持 iPhone 可连接后重试": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "No operation record has arrived yet. Keep your iPhone reachable and try again."
-          }
-        }
-      }
-    },
-    "尚未确认结果，请刷新会话查看": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "The result is unconfirmed. Refresh the session to check."
-          }
-        }
-      }
-    },
-    "尚未确认结果，请查询状态，避免重复发送": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "The result is unconfirmed. Check its status before sending again."
           }
         }
       }
@@ -5728,16 +4201,6 @@
         }
       }
     },
-    "已安装，是最新的": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Installed, up to date"
-          }
-        }
-      }
-    },
     "已完成": {
       "localizations": {
         "en": {
@@ -5898,42 +4361,12 @@
         }
       }
     },
-    "已是最新版本": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "You're up to date"
-          }
-        }
-      }
-    },
-    "已是最新版本（%@）": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "You're up to date (%@)"
-          }
-        }
-      }
-    },
     "已暂停": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
             "value": "Paused"
-          }
-        }
-      }
-    },
-    "已更新：%@，daemon 会自动重启": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Updated: %@. The daemon will restart automatically."
           }
         }
       }
@@ -6018,16 +4451,6 @@
         }
       }
     },
-    "已过刷新时间，点刷新更新": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Past refresh time. Click Refresh to update."
-          }
-        }
-      }
-    },
     "已过时": {
       "localizations": {
         "en": {
@@ -6044,26 +4467,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Expired"
-          }
-        }
-      }
-    },
-    "已选：%@": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Selected: %@"
-          }
-        }
-      }
-    },
-    "已配置（Key ID %@）": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Configured (Key ID %@)"
           }
         }
       }
@@ -6134,16 +4537,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Start"
-          }
-        }
-      }
-    },
-    "开机自动启动": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Launch at Login"
           }
         }
       }
@@ -6340,16 +4733,6 @@
         }
       }
     },
-    "待处理": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Pending"
-          }
-        }
-      }
-    },
     "待查看": {
       "localizations": {
         "en": {
@@ -6510,16 +4893,6 @@
         }
       }
     },
-    "打开官方 Paseo App": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Open Official Paseo App"
-          }
-        }
-      }
-    },
     "打开改动": {
       "localizations": {
         "en": {
@@ -6652,16 +5025,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Merge “%@” Into"
-          }
-        }
-      }
-    },
-    "把建议填进输入框：%@": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Put suggestion in the input box: %@"
           }
         }
       }
@@ -6926,16 +5289,6 @@
         }
       }
     },
-    "推送机器": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Push Host"
-          }
-        }
-      }
-    },
     "推送（没有待推送的提交）": {
       "localizations": {
         "en": {
@@ -7042,16 +5395,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Plugins and Relay"
-          }
-        }
-      }
-    },
-    "插件会在 daemon 里运行代码，只安装你信任的来源。": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Plugins run code inside the daemon. Only install from sources you trust."
           }
         }
       }
@@ -7318,26 +5661,6 @@
         }
       }
     },
-    "操作已发出，尚未确认结果": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "The operation was sent, but its result is not yet confirmed."
-          }
-        }
-      }
-    },
-    "操作已过期，请重新查看后操作": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "This operation expired. Review the request again before acting."
-          }
-        }
-      }
-    },
     "收起": {
       "localizations": {
         "en": {
@@ -7400,62 +5723,12 @@
         }
       }
     },
-    "改由本 App 运行": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Run from This App"
-          }
-        }
-      }
-    },
-    "改由本 App 运行 daemon？": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Run the Daemon from This App?"
-          }
-        }
-      }
-    },
-    "改由本 App 运行…": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Run from This App…"
-          }
-        }
-      }
-    },
-    "改由本 App 运行后，daemon 开机自动启动，不再需要打开官方 App，也可以把它卸载。机器身份、配对、会话和插件都在 ~/.paseo，不会变。": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Once this app runs the daemon, it starts automatically at login, so you no longer need to open the official app and can uninstall it. Host identity, pairing, sessions, and plugins live in ~/.paseo and stay unchanged."
-          }
-        }
-      }
-    },
     "放大": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
             "value": "Zoom in"
-          }
-        }
-      }
-    },
-    "教会 Agent 通过 paseo 命令行编排任务，装在主机的 ~/.agents、~/.claude、~/.codex 里。": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Teaches agents to orchestrate tasks through the paseo CLI. Installed into the host’s ~/.agents, ~/.claude, and ~/.codex."
           }
         }
       }
@@ -7490,16 +5763,6 @@
         }
       }
     },
-    "文件还在上传": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "File is still uploading"
-          }
-        }
-      }
-    },
     "新会话": {
       "localizations": {
         "en": {
@@ -7510,42 +5773,12 @@
         }
       }
     },
-    "新会话创建后，用大模型给工作区起一个中文任务标题。逻辑在 daemon 里，对所有客户端都生效。": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "After a new session is created, an LLM gives the workspace a Chinese task title. The logic runs in the daemon and applies to all clients."
-          }
-        }
-      }
-    },
     "新会话标签": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
             "value": "New Session Tab"
-          }
-        }
-      }
-    },
-    "新会话自动起中文任务标题": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Auto-names new sessions with short Chinese task titles"
-          }
-        }
-      }
-    },
-    "新会话自动起中文标题": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Auto-Name New Sessions in Chinese"
           }
         }
       }
@@ -7730,16 +5963,6 @@
         }
       }
     },
-    "无法安全记录操作，未发送": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "The operation could not be recorded safely and was not sent."
-          }
-        }
-      }
-    },
     "无法连接 %@：%@": {
       "localizations": {
         "en": {
@@ -7772,16 +5995,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "No Results"
-          }
-        }
-      }
-    },
-    "日均可用 %lld%%": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%lld%% daily availability"
           }
         }
       }
@@ -7896,16 +6109,6 @@
         }
       }
     },
-    "显示图": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Show Diagram"
-          }
-        }
-      }
-    },
     "显示已解决": {
       "localizations": {
         "en": {
@@ -7942,16 +6145,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "View As"
-          }
-        }
-      }
-    },
-    "显示源码": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Show Source"
           }
         }
       }
@@ -8006,96 +6199,6 @@
         }
       }
     },
-    "更新": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Update"
-          }
-        }
-      }
-    },
-    "更新 daemon 到 %@？": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Update Daemon to %@?"
-          }
-        }
-      }
-    },
-    "更新 daemon…": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Update Daemon…"
-          }
-        }
-      }
-    },
-    "更新「%@」上的 daemon？": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Update the Daemon on “%@”?"
-          }
-        }
-      }
-    },
-    "更新中，可能要几分钟": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Updating, this may take a few minutes"
-          }
-        }
-      }
-    },
-    "更新于 %@": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Updated %@"
-          }
-        }
-      }
-    },
-    "更新到 %@…": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Update to %@…"
-          }
-        }
-      }
-    },
-    "更新并重启": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Update and Restart"
-          }
-        }
-      }
-    },
-    "更新期间这台机器上运行中的会话可能会中断。": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Running sessions on this host may be interrupted during the update."
-          }
-        }
-      }
-    },
     "更早": {
       "localizations": {
         "en": {
@@ -8136,16 +6239,6 @@
         }
       }
     },
-    "最近日志": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Recent Logs"
-          }
-        }
-      }
-    },
     "最近活动": {
       "localizations": {
         "en": {
@@ -8166,16 +6259,6 @@
         }
       }
     },
-    "月限额": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Monthly Limit"
-          }
-        }
-      }
-    },
     "有冲突": {
       "localizations": {
         "en": {
@@ -8192,16 +6275,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Has conflicts. Resolve them before merging"
-          }
-        }
-      }
-    },
-    "有更新可用": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Update available"
           }
         }
       }
@@ -8236,16 +6309,6 @@
         }
       }
     },
-    "未安装": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Not installed"
-          }
-        }
-      }
-    },
     "未完成": {
       "localizations": {
         "en": {
@@ -8262,16 +6325,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Unarchived"
-          }
-        }
-      }
-    },
-    "未找到": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Not Found"
           }
         }
       }
@@ -8322,16 +6375,6 @@
         }
       }
     },
-    "未知原因": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Unknown reason"
-          }
-        }
-      }
-    },
     "未设置": {
       "localizations": {
         "en": {
@@ -8362,32 +6405,12 @@
         }
       }
     },
-    "未配置": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Not Configured"
-          }
-        }
-      }
-    },
     "本 App 就是经中继连的这台机器，关闭后会立刻断开，要回到那台机器上才能重新打开。": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
             "value": "This app is connected to this host through the relay. Turning it off disconnects immediately, and you’ll need to be at that host to turn it back on."
-          }
-        }
-      }
-    },
-    "本 App 的 daemon 没有停下来，看看日志：%@": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "This app’s daemon didn’t stop. Check the logs: %@"
           }
         }
       }
@@ -8499,16 +6522,6 @@
       },
       "extractionState": "stale"
     },
-    "查不到最新版本": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Can’t Find the Latest Version"
-          }
-        }
-      }
-    },
     "查找": {
       "localizations": {
         "en": {
@@ -8519,32 +6532,12 @@
         }
       }
     },
-    "查看完整用量": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "View Full Usage"
-          }
-        }
-      }
-    },
     "查看日志": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
             "value": "View Logs"
-          }
-        }
-      }
-    },
-    "查看说明": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "View Instructions"
           }
         }
       }
@@ -8629,16 +6622,6 @@
         }
       }
     },
-    "标题风格": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Title Style"
-          }
-        }
-      }
-    },
     "标题（留空用最近一次提交的说明）": {
       "localizations": {
         "en": {
@@ -8679,36 +6662,6 @@
         }
       }
     },
-    "检查失败：%@": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Check failed: %@"
-          }
-        }
-      }
-    },
-    "检查更新": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Check for Updates"
-          }
-        }
-      }
-    },
-    "检查更新…": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Check for Updates…"
-          }
-        }
-      }
-    },
     "检查通过": {
       "localizations": {
         "en": {
@@ -8735,16 +6688,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Model"
-          }
-        }
-      }
-    },
-    "模型（留空跟随自动命名设置，如 claude/claude-haiku-5-5）": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Model (leave blank to follow auto-naming settings, e.g. claude/claude-haiku-5-5)"
           }
         }
       }
@@ -8825,16 +6768,6 @@
         }
       }
     },
-    "正在安装…": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Installing…"
-          }
-        }
-      }
-    },
     "正在新建目录…": {
       "localizations": {
         "en": {
@@ -8865,26 +6798,6 @@
         }
       }
     },
-    "正在读取用量…": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Reading Usage…"
-          }
-        }
-      }
-    },
-    "正在读取限额…": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Reading Limits…"
-          }
-        }
-      }
-    },
     "正在运行的会话会中断（开了「重启后恢复」的会接着做）；终端里的程序可以保留。": {
       "localizations": {
         "en": {
@@ -8895,26 +6808,6 @@
         }
       },
       "extractionState": "stale"
-    },
-    "正在运行的会话会中断，终端也会被关闭。这台 daemon 升级到 0.15 后，重启可以保留终端。": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Running sessions will be interrupted and terminals will be closed. After this daemon is upgraded to 0.15, restarting can keep terminals."
-          }
-        }
-      }
-    },
-    "正在运行的会话会中断，要手动继续（目前「重启后恢复」只对崩溃、断电生效）；终端里的程序可以保留。": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Running sessions will be interrupted and need to be continued by hand (for now, resume after restart only works after a crash or power loss). Programs in terminals can keep running."
-          }
-        }
-      }
     },
     "正在连接 %@…": {
       "localizations": {
@@ -9038,16 +6931,6 @@
         }
       }
     },
-    "每小时可用 %lld%%": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%lld%% available per hour"
-          }
-        }
-      }
-    },
     "每小时第 %@ 分": {
       "localizations": {
         "en": {
@@ -9068,82 +6951,12 @@
         }
       }
     },
-    "每轮回复底部的生成速度和 token 数": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Generation speed and token count at the bottom of each reply"
-          }
-        }
-      }
-    },
-    "每轮结束后提供下一句建议": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Suggest what to say next after each turn"
-          }
-        }
-      }
-    },
-    "每轮结束后用那台机器上的 Claude 预测你下一句可能要说的话，显示在空输入框里：Tab 或点一下填入，纸飞机直接发送。改动自动保存，从下一轮开始生效。": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "After each turn, Claude on that host predicts what you might say next and shows it in the empty input box: press Tab or click to fill it in, or click the paper plane to send it directly. Changes are saved automatically and take effect from the next turn."
-          }
-        }
-      }
-    },
-    "每轮结束后统计生成速度，显示在那一轮回复底部「用时」后面。": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "After each turn, measure generation speed and show it after “Time” at the bottom of that reply."
-          }
-        }
-      }
-    },
-    "每轮结束后预测下一句": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Predict what to say next after each turn"
-          }
-        }
-      }
-    },
-    "没有会话在运行。": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "No sessions running."
-          }
-        }
-      }
-    },
     "没有内容": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
             "value": "No content"
-          }
-        }
-      }
-    },
-    "没有刷新时间": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "No refresh time"
           }
         }
       }
@@ -9268,16 +7081,6 @@
         }
       }
     },
-    "没有机器启用了看板插件": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "No host has the Kanban plugin enabled"
-          }
-        }
-      }
-    },
     "没有用量数据": {
       "localizations": {
         "en": {
@@ -9314,16 +7117,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "No results found"
-          }
-        }
-      }
-    },
-    "没有运行 Paseo": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Paseo isn’t running"
           }
         }
       }
@@ -9418,26 +7211,6 @@
         }
       }
     },
-    "消息为空或过长，请编辑后发送": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Your message is empty or too long. Edit it before sending."
-          }
-        }
-      }
-    },
-    "消息已发送": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Message Sent"
-          }
-        }
-      }
-    },
     "消息操作": {
       "localizations": {
         "en": {
@@ -9494,16 +7267,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Add to chat"
-          }
-        }
-      }
-    },
-    "添加图片或文件": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Add Images or Files"
           }
         }
       }
@@ -9648,16 +7411,6 @@
         }
       }
     },
-    "灵动岛推送": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Live Activity Push"
-          }
-        }
-      }
-    },
     "点击开启": {
       "localizations": {
         "en": {
@@ -9738,28 +7491,6 @@
         }
       }
     },
-    "现在有 %lld 个会话正在运行，会被中断。": {
-      "localizations": {
-        "en": {
-          "variations": {
-            "plural": {
-              "one": {
-                "stringUnit": {
-                  "state": "translated",
-                  "value": "%lld session is running right now and will be interrupted."
-                }
-              },
-              "other": {
-                "stringUnit": {
-                  "state": "translated",
-                  "value": "%lld sessions are running right now and will be interrupted."
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "生成标题用的 provider": {
       "localizations": {
         "en": {
@@ -9810,16 +7541,6 @@
         }
       }
     },
-    "用于": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Used for"
-          }
-        }
-      }
-    },
     "用时 %@": {
       "localizations": {
         "en": {
@@ -9850,16 +7571,6 @@
         }
       }
     },
-    "用这句": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Use This"
-          }
-        }
-      }
-    },
     "用量": {
       "localizations": {
         "en": {
@@ -9870,52 +7581,12 @@
         }
       }
     },
-    "用量（剩余）": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Usage (Remaining)"
-          }
-        }
-      }
-    },
     "由「%@」发送": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
             "value": "Sent by “%@”"
-          }
-        }
-      }
-    },
-    "由其他方式运行（命令行、Docker 等）": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Run another way (command line, Docker, etc.)"
-          }
-        }
-      }
-    },
-    "由官方 Paseo App 运行": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Run by the official Paseo app"
-          }
-        }
-      }
-    },
-    "由本 App 运行": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Run by this app"
           }
         }
       }
@@ -10046,62 +7717,6 @@
         }
       }
     },
-    "看板": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Board"
-          }
-        }
-      }
-    },
-    "看板在 %@ 上（%@），只能在那台电脑上打开。": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "The Kanban board is on %1$@ (%2$@) and can only be opened on that computer."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "new",
-            "value": "看板在 %1$@ 上（%2$@），只能在那台电脑上打开。"
-          }
-        }
-      }
-    },
-    "看板地址无效：%@": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Invalid Kanban address: %@"
-          }
-        }
-      }
-    },
-    "看板打不开": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Can’t Open Kanban"
-          }
-        }
-      }
-    },
-    "看板服务没有响应：%@": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Kanban service isn’t responding: %@"
-          }
-        }
-      }
-    },
     "离线：%@": {
       "localizations": {
         "en": {
@@ -10142,42 +7757,12 @@
         }
       }
     },
-    "移除取消勾选的 skills？": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Remove deselected skills?"
-          }
-        }
-      }
-    },
     "移除图片": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
             "value": "Remove Image"
-          }
-        }
-      }
-    },
-    "移除插件…": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Remove Plugin…"
-          }
-        }
-      }
-    },
-    "移除插件「%@」？": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Remove plugin “%@”?"
           }
         }
       }
@@ -10218,16 +7803,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Recall previous message when the input is empty"
-          }
-        }
-      }
-    },
-    "空输入框里预测你接下来要说的话": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Predict what you’ll say next in the empty input box"
           }
         }
       }
@@ -10364,16 +7939,6 @@
         }
       }
     },
-    "等待官方 App 启动 daemon": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Waiting for the official app to start the daemon"
-          }
-        }
-      }
-    },
     "等待确认": {
       "localizations": {
         "en": {
@@ -10410,16 +7975,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Pink"
-          }
-        }
-      }
-    },
-    "粘贴图片": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Paste image"
           }
         }
       }
@@ -10582,16 +8137,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Green"
-          }
-        }
-      }
-    },
-    "编排 skills": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Orchestration skills"
           }
         }
       }
@@ -10776,26 +8321,6 @@
         }
       }
     },
-    "自动检查更新": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Check for Updates Automatically"
-          }
-        }
-      }
-    },
-    "自动（%@）": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Auto (%@)"
-          }
-        }
-      }
-    },
     "自定义": {
       "localizations": {
         "en": {
@@ -10846,16 +8371,6 @@
         }
       }
     },
-    "要先在机器上装好并启用「下一句建议」插件。": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Install and enable the “Next Prompt Suggestion” plugin on the host first."
-          }
-        }
-      }
-    },
     "要在 App 里处理 · %@": {
       "localizations": {
         "en": {
@@ -10866,32 +8381,12 @@
         }
       }
     },
-    "要在一台机器上装「灵动岛推送」插件（设置 → 机器 → 插件 → 配套插件）。只有一台电脑就装在那台上。": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Install the “Dynamic Island Push” plugin on one host (Settings → Hosts → Plugins → Companion Plugins). If you only have one computer, install it there."
-          }
-        }
-      }
-    },
     "要求修改": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
             "value": "Request Changes"
-          }
-        }
-      }
-    },
-    "解压 Node 失败：%@": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Failed to extract Node: %@"
           }
         }
       }
@@ -10926,16 +8421,6 @@
         }
       }
     },
-    "计划任务已不存在": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "This scheduled task no longer exists."
-          }
-        }
-      }
-    },
     "设置": {
       "localizations": {
         "en": {
@@ -10962,16 +8447,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Updating…"
-          }
-        }
-      }
-    },
-    "设置开机自动启动": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Launch at Login"
           }
         }
       }
@@ -11046,72 +8521,12 @@
         }
       }
     },
-    "请在 iPhone 上打开 Paseo 后重试": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Open Paseo on your iPhone, then try again."
-          }
-        }
-      }
-    },
-    "请在 iPhone 上查看此问答": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "View this question on your iPhone"
-          }
-        }
-      }
-    },
     "请在系统设置中允许 Paseo 使用相机拍照": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
             "value": "Allow Paseo to use the camera in Settings to take photos"
-          }
-        }
-      }
-    },
-    "请更新 iPhone 和手表上的 Paseo 后重试": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Update Paseo on both your iPhone and Apple Watch, then try again."
-          }
-        }
-      }
-    },
-    "请求内容已变化，请刷新后重新查看": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "The request changed. Refresh and review it again."
-          }
-        }
-      }
-    },
-    "请求已处理": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Request Handled"
-          }
-        }
-      }
-    },
-    "请求批准": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Permission Request"
           }
         }
       }
@@ -11198,42 +8613,12 @@
         }
       }
     },
-    "读取中…": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Loading…"
-          }
-        }
-      }
-    },
-    "读取失败：%@": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Failed to read: %@"
-          }
-        }
-      }
-    },
     "跑完自动归档": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
             "value": "Archive When Finished"
-          }
-        }
-      }
-    },
-    "跟随会话": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Follow Session"
           }
         }
       }
@@ -11254,16 +8639,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Skip"
-          }
-        }
-      }
-    },
-    "跳过这个版本": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Skip This Version"
           }
         }
       }
@@ -11294,16 +8669,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Input Field"
-          }
-        }
-      }
-    },
-    "输入预测": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Input Prediction"
           }
         }
       }
@@ -11422,76 +8787,12 @@
         }
       }
     },
-    "还有 %lld 分钟": {
-      "localizations": {
-        "en": {
-          "variations": {
-            "plural": {
-              "one": {
-                "stringUnit": {
-                  "state": "translated",
-                  "value": "%lld minute left"
-                }
-              },
-              "other": {
-                "stringUnit": {
-                  "state": "translated",
-                  "value": "%lld minutes left"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "还有 %lld 天 %lld 小时": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%1$lld d %2$lld hr left"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "new",
-            "value": "还有 %1$lld 天 %2$lld 小时"
-          }
-        }
-      }
-    },
-    "还有 %lld 小时 %lld 分": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%1$lld hr %2$lld min left"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "new",
-            "value": "还有 %1$lld 小时 %2$lld 分"
-          }
-        }
-      }
-    },
     "还没有会话": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
             "value": "No sessions yet"
-          }
-        }
-      }
-    },
-    "还没有发布版本": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "No releases yet"
           }
         }
       }
@@ -11576,16 +8877,6 @@
         }
       }
     },
-    "这个 worktree 还有未提交的改动，归档会删除它。里面的会话也会一起归档。": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "This worktree has uncommitted changes, and archiving will delete it. Sessions inside it will be archived too."
-          }
-        }
-      }
-    },
     "这个会话已归档": {
       "localizations": {
         "en": {
@@ -11626,16 +8917,6 @@
         }
       }
     },
-    "这个文件不像 .p8 密钥": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "This file doesn’t look like a .p8 key"
-          }
-        }
-      }
-    },
     "这个文件没有文本改动": {
       "localizations": {
         "en": {
@@ -11662,76 +8943,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "This expression won’t fire within a year"
-          }
-        }
-      }
-    },
-    "这个请求已处理，请刷新会话": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "This request has already been handled. Refresh the session."
-          }
-        }
-      }
-    },
-    "这个账号没有限额数据": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "No limit data for this account"
-          }
-        }
-      }
-    },
-    "这几项功能要在那台机器上运行，以插件形式装在它的 Paseo 里。装好后对这台机器的所有客户端都生效，随时可以在设置里停用或移除。": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "These features run on that host and are installed as plugins in its Paseo. Once installed, they apply to all clients of that host, and you can disable or remove them in Settings at any time."
-          }
-        }
-      }
-    },
-    "这台 Mac": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "This Mac"
-          }
-        }
-      }
-    },
-    "这台 Mac 上没有找到官方 Paseo App，先装好它再切回去": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "The official Paseo app wasn’t found on this Mac. Install it first, then switch back."
-          }
-        }
-      }
-    },
-    "这台 Mac（测试目录）": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "This Mac (Test Directory)"
-          }
-        }
-      }
-    },
-    "这台主机已从 iPhone 移除": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "This host was removed from your iPhone."
           }
         }
       }
@@ -11826,16 +9037,6 @@
         }
       }
     },
-    "连不上：%@": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Can’t connect: %@"
-          }
-        }
-      }
-    },
     "连接": {
       "localizations": {
         "en": {
@@ -11896,16 +9097,6 @@
         }
       }
     },
-    "退出官方 Paseo App": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Quit Official Paseo App"
-          }
-        }
-      }
-    },
     "退出码 %lld": {
       "localizations": {
         "en": {
@@ -11942,16 +9133,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Copy on Select"
-          }
-        }
-      }
-    },
-    "选择 .p8 文件…": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Choose .p8 File…"
           }
         }
       }
@@ -12107,16 +9288,6 @@
         }
       }
     },
-    "配置 APNs 密钥…": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Configure APNs Key…"
-          }
-        }
-      }
-    },
     "里面的会话会一起归档，正在运行的会被停止。": {
       "localizations": {
         "en": {
@@ -12143,66 +9314,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Restart"
-          }
-        }
-      }
-    },
-    "重启 daemon": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Restart daemon"
-          }
-        }
-      }
-    },
-    "重启 daemon？": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Restart daemon?"
-          }
-        }
-      }
-    },
-    "重启并关闭所有终端": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Restart and Close All Terminals"
-          }
-        }
-      }
-    },
-    "重启期间这台机器上正在跑的会话会中断，几秒后自动重连。": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Sessions running on this host will be interrupted during the restart and will reconnect automatically in a few seconds."
-          }
-        }
-      }
-    },
-    "重启这台机器的 daemon？": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Restart this host’s daemon?"
-          }
-        }
-      }
-    },
-    "重启（终端继续运行）": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Restart (Keep Terminals Running)"
           }
         }
       }
@@ -12357,36 +9468,6 @@
         }
       }
     },
-    "限额": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Limit"
-          }
-        }
-      }
-    },
-    "限额刷新": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Limit Reset"
-          }
-        }
-      }
-    },
-    "限额刷新时间": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Limit Reset Time"
-          }
-        }
-      }
-    },
     "隐藏": {
       "localizations": {
         "en": {
@@ -12517,16 +9598,6 @@
         }
       }
     },
-    "预测工具": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Prediction Tool"
-          }
-        }
-      }
-    },
     "预览": {
       "localizations": {
         "en": {
@@ -12633,26 +9704,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "(Showing last successful data)"
-          }
-        }
-      }
-    },
-    "（还没有日志）": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "(No logs yet)"
-          }
-        }
-      }
-    },
-    "（选了 %lld 个）": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "(%lld selected)"
           }
         }
       }
@@ -13064,16 +10115,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Automatic update checks contact GitHub at launch, when returning to the foreground, and while running, at least 30 minutes apart. Only version info is downloaded and no data is uploaded. When a new version is available you’ll be prompted to download it; nothing is installed automatically.\nIf you run into problems, export diagnostics and send them to the developer. They include the version, each host’s connection, Provider and plugin status, and logs; they don’t include conversation content, and pairing links and passwords are hidden."
-          }
-        }
-      }
-    },
-    "选择「以后再说」将在 24 小时后再次提醒；也可以随时到「设置 → 关于」下载。": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Choose Later to be reminded after 24 hours. You can also download from Settings → About at any time."
           }
         }
       }
