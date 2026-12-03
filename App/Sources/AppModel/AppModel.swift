@@ -113,6 +113,21 @@ final class AppModel {
             if let last = messageReturnPath.last, destination != .agent(last.target) { messageReturnPath.removeAll() }
         }
     }
+    private(set) var usageAgent: AgentRef?
+
+    var zeroSubHosts: [HostStore] { hosts.filter(\.hasZeroSub) }
+
+    func openUsage() {
+        guard !zeroSubHosts.isEmpty else { return }
+        if case .usage = destination { return }
+        if case .agent(let ref) = destination {
+            usageAgent = ref
+        } else {
+            usageAgent = nil
+        }
+        destination = .usage
+    }
+
     /// nil = all hosts.
     var hostFilter: String? {
         didSet { AppDefaults.store.set(hostFilter, forKey: "hostFilter") }

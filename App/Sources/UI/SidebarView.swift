@@ -712,7 +712,11 @@ struct SidebarView: View {
             HStack {
                 HStack(spacing: 2) {
                     footerButton("folder.badge.plus", help: String(localized: "添加项目")) { NotificationCenter.default.post(name: .addProject, object: nil) }
-                    footerButton("gauge.with.dots.needle.50percent", help: String(localized: "用量"), selected: model.destination == .usage) { model.destination = .usage }
+                    if !model.zeroSubHosts.isEmpty {
+                        footerButton("gauge.with.dots.needle.50percent", help: String(localized: "用量"), selected: model.destination == .usage) {
+                            model.openUsage()
+                        }
+                    }
                     machinesMenu
                 }
                 .padding(4)

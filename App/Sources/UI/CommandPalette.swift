@@ -69,7 +69,7 @@ struct CommandPalette: View {
     }
 
     private var globalActions: [Item] {
-        [
+        var items = [
             Item(id: "new", section: String(localized: "操作"), title: String(localized: "新聊天"), subtitle: "⌘N", systemImage: "square.and.pencil") { model.destination = .newChat },
             Item(id: "files", section: String(localized: "操作"), title: String(localized: "搜索文件…"), subtitle: "⌘P", systemImage: "doc.text.magnifyingglass",
                  page: { Page(title: String(localized: "搜索文件"), items: []) }),
@@ -78,7 +78,6 @@ struct CommandPalette: View {
             Item(id: "history", section: String(localized: "操作"), title: String(localized: "会话历史"), subtitle: "⌘Y", systemImage: "clock.arrow.circlepath") { model.destination = .history },
             Item(id: "projects", section: String(localized: "操作"), title: String(localized: "项目"), subtitle: "⌥⌘P", systemImage: "folder") { model.destination = .projects },
             Item(id: "schedules", section: String(localized: "操作"), title: String(localized: "计划任务"), systemImage: "calendar") { model.destination = .schedules },
-            Item(id: "usage", section: String(localized: "操作"), title: String(localized: "用量"), systemImage: "chart.bar") { model.destination = .usage },
             Item(id: "settings", section: String(localized: "操作"), title: String(localized: "设置"), subtitle: "⌘,", systemImage: "gearshape") { showSettings = true },
             Item(id: "sidebar", section: String(localized: "操作"), title: String(localized: "显示/隐藏侧栏"), subtitle: "⌘B", systemImage: "sidebar.left") { post(.toggleSidebar) },
             Item(id: "theme", section: String(localized: "操作"), title: String(localized: "切换主题"), subtitle: "⌥⌘T", systemImage: "circle.lefthalf.filled") { post(.cycleAppearance) },
@@ -86,6 +85,11 @@ struct CommandPalette: View {
             Item(id: "groupProject", section: String(localized: "操作"), title: String(localized: "侧栏按项目分组"), systemImage: "folder") { model.grouping = .project },
             Item(id: "groupStatus", section: String(localized: "操作"), title: String(localized: "侧栏按状态分组"), systemImage: "circle.grid.2x1") { model.grouping = .status },
         ]
+        if !model.zeroSubHosts.isEmpty {
+            items.append(Item(id: "usage", section: String(localized: "操作"), title: String(localized: "用量"),
+                              systemImage: "chart.bar") { model.openUsage() })
+        }
+        return items
     }
 
     private var workspaceActions: [Item] {

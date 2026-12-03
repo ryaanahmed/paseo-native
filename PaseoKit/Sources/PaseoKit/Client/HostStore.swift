@@ -1173,20 +1173,12 @@ public final class HostStore: Identifiable {
         try check(try await conn().request("schedule/update", p))
     }
 
-    // MARK: Usage
+    public var hasZeroSub: Bool {
+        state == .connected && plugins.contains { $0.id == "zerosub" && $0.isRunning }
+    }
 
-    /// Streams usage reports (`usage.list_reports.update`) and returns them all once the response arrives.
-    /// False when the host switched provider usage queries off (daemon config `usage.enabled`, 0.15+).
-    public var usageQueriesEnabled: Bool { daemonConfig?["usage"]?["enabled"]?.boolValue != false }
-
-    public func usageReports(forceRefresh: Bool = false, agentId: String? = nil, onReport: @escaping @MainActor (UsageReport) -> Void) async throws {
-        var params: [String: JSONValue] = ["forceRefresh": .bool(forceRefresh)]
-        if let agentId { params["agentId"] = .string(agentId) }
-        let r = try await conn().request("usage.list_reports.request", params, timeout: .seconds(90)) { update in
-            guard let report = update["payload"]?["report"].flatMap(UsageReport.init) else { return }
-            Task { @MainActor in onReport(report) }
-        }
-        if let e = r["payload"]?["error"]?.stringValue { throw ActionError.rejected(e) }
+    public func zeroSubUsage(agentId: String?, refreshUsage: Bool) async throws -> ZeroSubUsage {
+        try await conn().zeroSubUsage(agentId: agentId, refreshUsage: refreshUsage)
     }
 
     public func setModel(_ agentId: String, modelId: String?) async throws {
