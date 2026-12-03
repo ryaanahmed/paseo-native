@@ -42,6 +42,9 @@ public struct AgentTimeline: Sendable {
     public private(set) var hasOlder = false
     /// 后台命令的结束通知，按原命令的调用 id 和任务 id 各存一份，供 `backgroundTasks` 配对。
     public private(set) var backgroundTaskEnds: [String: BackgroundTaskEnd] = [:]
+    // Composer projections can outlive text-only changes to the timeline.
+    private(set) var todosRevision = 0
+    private(set) var backgroundTasksRevision = 0
 
     public enum StreamResult: Equatable, Sendable {
         case applied, stale, noSeq
@@ -89,6 +92,10 @@ public struct AgentTimeline: Sendable {
 
     /// Installs a `fetch_agent_timeline_response` payload. `tail` (or `reset`) replaces everything.
     public mutating func applyPage(_ payload: JSONValue) {
+        defer {
+            todosRevision = Self.nextRevision.add(1, ordering: .relaxed).newValue
+            backgroundTasksRevision = todosRevision
+        }
         let direction = payload["direction"]?.stringValue ?? "tail"
         let reset = payload["reset"]?.boolValue == true
         let pageEpoch = payload["epoch"]?.stringValue
@@ -161,8 +168,14 @@ public struct AgentTimeline: Sendable {
         }
         if event["type"]?.stringValue == "timeline", let item = event["item"] {
             noteBackgroundTaskEnd(item)
-            reduce(TimelineItem(item), turnId: event["turnId"]?.stringValue, timestamp: payload["timestamp"]?.dateValue,
+            let decoded = TimelineItem(item)
+            reduce(decoded, turnId: event["turnId"]?.stringValue, timestamp: payload["timestamp"]?.dateValue,
                    fallbackId: seq.map { "seq-\($0)" }, merging: true)
+            switch decoded {
+            case .todo, .userMessage: todosRevision = revision
+            case .toolCall: backgroundTasksRevision = revision
+            default: break
+            }
         } else {
             finishStreamingReasoning()
         }
@@ -172,17 +185,33 @@ public struct AgentTimeline: Sendable {
     // MARK: Optimistic sends
 
     public mutating func appendPendingUserMessage(text: String, messageId: String) {
+        appendPendingUserMessage(text: text, messageId: messageId, timestamp: Date())
+    }
+
+    mutating func appendPendingUserMessage(text: String, messageId: String, timestamp: Date) {
         finishStreamingReasoning()
-        rows.append(TimelineRow(id: messageId, turnId: nil, timestamp: Date(),
+        rows.append(TimelineRow(id: messageId, turnId: nil, timestamp: timestamp,
                                 item: .userMessage(text: text, messageId: messageId), isStreaming: false, isPending: true))
+        todosRevision = revision
     }
 
     public mutating func dropPendingUserMessage(_ messageId: String) {
+        let count = rows.count
         rows.removeAll { $0.id == messageId && $0.isPending }
+        if rows.count != count { todosRevision = revision }
     }
 
     private func claims(_ messageId: String) -> Bool {
         rows.contains { $0.id == messageId && !$0.isPending }
+    }
+
+    func pendingOnly() -> AgentTimeline? {
+        let pending = rows.filter(\.isPending)
+        guard !pending.isEmpty else { return nil }
+        var timeline = AgentTimeline()
+        timeline.rows = pending
+        timeline.todosRevision = timeline.revision
+        return timeline
     }
 
     // MARK: Reduction rules (official: packages/app/src/types/stream.ts)

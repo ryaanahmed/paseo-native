@@ -107,8 +107,8 @@ import Testing
         await transport.abort()
         await load.value
         #expect(await connection.isClosed)
-        #expect(host.timelineErrors["agent"] == nil)
-        #expect(!host.timelineLoading.contains("agent"))
+        #expect(host.timelines.loadError("agent") == nil)
+        #expect(!host.timelines.isLoading("agent"))
         #expect(host.timelines["agent"] == nil)
     }
 
@@ -127,13 +127,13 @@ import Testing
         let request = try #require(await transport.nextSent("fetch_agent_timeline_request"))
         await oldTransport.reply(to: oldRequest, type: "rpc_error", payload: ["error": "旧连接请求失败"])
         await oldLoad.value
-        #expect(host.timelineErrors["agent"] == nil)
+        #expect(host.timelines.loadError("agent") == nil)
         await transport.reply(to: request, type: "fetch_agent_timeline_response", payload: [
             "direction": "tail", "epoch": "new", "entries": [], "hasOlder": false, "hasNewer": false,
         ])
         await load.value
         #expect(host.timelines["agent"]?.epoch == "new")
-        #expect(host.timelineErrors["agent"] == nil)
+        #expect(host.timelines.loadError("agent") == nil)
         await old.close()
         await current.close()
     }
@@ -147,15 +147,157 @@ import Testing
         let request = try #require(await transport.nextSent("fetch_agent_timeline_request"))
         await transport.reply(to: request, type: "rpc_error", payload: ["error": "历史读取失败"])
         await load.value
-        #expect(host.timelineErrors["agent"]?.contains("历史读取失败") == true)
+        #expect(host.timelines.loadError("agent")?.contains("历史读取失败") == true)
 
         let retry = Task { await host.catchUp("agent", connection) }
         let retryRequest = try #require(await transport.nextSent("fetch_agent_timeline_request"))
         await transport.reply(to: retryRequest, type: "fetch_agent_timeline_response", payload: ["epoch": "ok", "entries": []])
         await retry.value
-        #expect(host.timelineErrors["agent"] == nil)
+        #expect(host.timelines.loadError("agent") == nil)
         #expect(host.timelines["agent"]?.isLoaded == true)
         await connection.close()
+    }
+
+    @Test @MainActor func timelineBatchesMatchSingleFramesAcrossRecovery() async throws {
+        let single = try await timelineThroughRecovery(batched: false)
+        let batched = try await timelineThroughRecovery(batched: true)
+        try #require(batched.count == single.count)
+        for (batch, reference) in zip(batched, single) {
+            #expect(batch.startCursor == reference.startCursor)
+            #expect(batch.endCursor == reference.endCursor)
+            #expect(batch.hasOlder == reference.hasOlder)
+            #expect(batch.backgroundTaskEnds == reference.backgroundTaskEnds)
+            #expect(batch.rows.map(\.id) == reference.rows.map(\.id))
+            #expect(batch.rows.map(\.turnId) == reference.rows.map(\.turnId))
+            #expect(batch.rows.map(\.isStreaming) == reference.rows.map(\.isStreaming))
+            #expect(batch.rows.map(\.isPending) == reference.rows.map(\.isPending))
+            #expect(batch.rows.map { String(reflecting: $0.item) } == reference.rows.map { String(reflecting: $0.item) })
+        }
+    }
+
+    @Test func timelineBarrierDeliversReceivedFramesBeforeOptimisticEdit() async throws {
+        let transport = RecoveryTransport()
+        let connection = try await connected(transport)
+        await connection.batchTimelineEvents()
+        let ping = Task { try await connection.request("ping", timeout: .seconds(2)) }
+        let request = try #require(await transport.nextSent("ping"))
+        await transport.deliver(["type": "session", "message": [
+            "type": "agent_stream", "payload": ["agentId": "agent", "seq": 1],
+        ]])
+        await transport.reply(to: request, type: "pong")
+        _ = try await ping.value
+
+        let drain = Task { await connection.drainTimelineEvents() }
+        var events = connection.events.makeAsyncIterator()
+        let batch = try #require(await events.next()?.arrayValue)
+        #expect(batch.map { $0["seq"] } == [1])
+        let barrier = try #require(await events.next()?.stringValue)
+        await connection.acknowledgeTimelineBarrier(barrier)
+        await drain.value
+        await connection.close()
+    }
+
+    @MainActor private func timelineThroughRecovery(batched: Bool) async throws -> [AgentTimeline] {
+        let transport = RecoveryTransport()
+        let connection = try await connected(transport)
+        let host = makeHost()
+        host.connection = connection
+        host.openTimeline("agent")
+        let user: JSONValue = ["type": "user_message", "messageId": "first", "text": "prompt"]
+        let tool: JSONValue = ["type": "tool_call", "callId": "lookup", "status": "completed"]
+        func text(_ body: String) -> JSONValue { ["type": "assistant_message", "text": .string(body)] }
+        func frame(_ seq: Int, _ item: JSONValue, epoch: String = "old") -> JSONValue {
+            ["agentId": "agent", "seq": .number(Double(seq)), "epoch": .string(epoch),
+             "event": ["type": "timeline", "turnId": "turn", "item": item]]
+        }
+        func entry(_ seq: Int, _ item: JSONValue) -> JSONValue {
+            ["seqStart": .number(Double(seq)), "seqEnd": .number(Double(seq)), "turnId": "turn", "item": item]
+        }
+        func page(_ epoch: String, _ direction: String, _ end: Int, _ entries: [JSONValue]) -> [String: JSONValue] {
+            ["direction": .string(direction), "epoch": .string(epoch), "startCursor": ["seq": 1],
+             "endCursor": ["seq": .number(Double(end))], "entries": .array(entries)]
+        }
+        var initial = AgentTimeline()
+        initial.applyPage(.object(page("old", "tail", 1, [entry(1, user)])))
+        host.timelines["agent"] = initial
+        func deliver(_ frames: [JSONValue]) async {
+            if batched { await host.handleTimelineEvents(frames) }
+            else { for frame in frames { await host.handleTimelineEvents([frame]) } }
+        }
+        await deliver([frame(2, text("before ")), frame(3, text("gap")), frame(5, tool), frame(6, text("after tool"))])
+        let gap = try #require(await transport.nextSent("fetch_agent_timeline_request"))
+        #expect(gap["cursor"]?["seq"] == 3)
+        await transport.reply(to: gap, type: "fetch_agent_timeline_response", payload: page("old", "after", 4, [entry(4, text("missing"))]))
+        try await waitForTimeline(host, epoch: "old", seq: 6)
+        let gapRecovered = try #require(host.timelines["agent"])
+        #expect(gapRecovered.rows.map(\.id) == ["first", "seq-2", "seq-4", "tool-lookup", "seq-6"])
+
+        // A rewind invalidates the old history. A send while its tail request is blocked
+        // must retain its optimistic row until the streamed echo confirms it.
+        host.reloadTimeline("agent")
+        let replacement = try #require(await transport.nextSent("fetch_agent_timeline_request"))
+        #expect(replacement["direction"] == "tail")
+        let send = Task { try await host.send("pending", to: "agent", steer: true, messageID: "pending") }
+        let request = try #require(await transport.nextSent("send_agent_message_request"))
+        await transport.reply(to: request, type: "send_agent_message_response", payload: ["accepted": true])
+        try await send.value
+        let echo: JSONValue = ["type": "user_message", "messageId": "pending", "text": "pending"]
+        await deliver([frame(2, echo, epoch: "replacement"), frame(3, text("new "), epoch: "replacement")])
+        await transport.reply(to: replacement, type: "fetch_agent_timeline_response",
+                              payload: page("replacement", "tail", 1, [entry(1, user)]))
+        try await waitForTimeline(host, epoch: "replacement", seq: 3)
+        let replaced = try #require(host.timelines["agent"])
+        #expect(replaced.rows.map(\.isPending) == [false, false, false])
+
+        // The old socket ends with stream frames queued, before another push can flush them.
+        // The reconnect response overlaps them, then appends the missed tool update.
+        if batched { await connection.batchTimelineEvents() }
+        await transport.deliverThenAbort([
+            frame(4, text("reply"), epoch: "replacement"),
+            frame(5, tool, epoch: "replacement"),
+        ])
+        for await message in connection.events {
+            await host.handleTimelineEvents(message.arrayValue ?? message["payload"].map { [$0] } ?? [])
+        }
+        let disconnected = try #require(host.timelines["agent"])
+        #expect(disconnected.endSeq == 5)
+        let nextTransport = RecoveryTransport()
+        let next = try await connected(nextTransport)
+        host.connection = next
+        let reconnect = Task { await host.catchUp("agent", next) }
+        let resume = try #require(await nextTransport.nextSent("fetch_agent_timeline_request"))
+        #expect(resume["cursor"]?["seq"] == 5)
+        let updatedTool: JSONValue = ["type": "tool_call", "callId": "lookup", "status": "failed"]
+        await deliver([frame(5, tool, epoch: "replacement"), frame(7, text(" final"), epoch: "replacement")])
+        await nextTransport.reply(to: resume, type: "fetch_agent_timeline_response",
+                                  payload: page("replacement", "after", 6, [entry(5, tool), entry(6, updatedTool)]))
+        await reconnect.value
+        try await waitForTimeline(host, epoch: "replacement", seq: 7)
+        let reconnected = try #require(host.timelines["agent"])
+
+        // A new epoch also forces recovery inside a batch. The frame that detected
+        // the changed epoch is superseded by the fresh tail, and the suffix replays.
+        await deliver([frame(8, text(" obsolete"), epoch: "replacement"),
+                       frame(2, text("reset "), epoch: "new"), frame(3, text("reply"), epoch: "new")])
+        let epochChange = try #require(await nextTransport.nextSent("fetch_agent_timeline_request"))
+        #expect(epochChange["direction"] == "tail")
+        await nextTransport.reply(to: epochChange, type: "fetch_agent_timeline_response",
+                                  payload: page("new", "tail", 2, [entry(1, user), entry(2, text("reset "))]))
+        try await waitForTimeline(host, epoch: "new", seq: 3)
+        let final = try #require(host.timelines["agent"])
+        #expect(final.rows.map(\.id) == ["first", "seq-2"])
+        if case .assistantMessage(let reply, _) = final.rows.last?.item { #expect(reply == "reset reply") }
+        else { Issue.record("Expected the replayed assistant row") }
+        await next.close()
+        return [gapRecovered, replaced, disconnected, reconnected, final]
+    }
+
+    @MainActor private func waitForTimeline(_ host: HostStore, epoch: String, seq: Int) async throws {
+        let deadline = ContinuousClock.now + .seconds(2)
+        while host.timelines["agent"]?.epoch != epoch || host.timelines["agent"]?.endSeq != seq {
+            try #require(.now < deadline)
+            try await Task.sleep(for: .milliseconds(1))
+        }
     }
 
     private func connected(_ transport: RecoveryTransport) async throws -> DaemonConnection {
@@ -209,6 +351,13 @@ private actor RecoveryTransport: FrameTransport {
         receiver?.resume(throwing: NSError(domain: NSPOSIXErrorDomain, code: 53))
         receiver = nil
         sentSink.finish()
+    }
+
+    func deliverThenAbort(_ payloads: [JSONValue]) {
+        for payload in payloads {
+            deliver(["type": "session", "message": ["type": "agent_stream", "payload": payload]])
+        }
+        abort()
     }
 
     func deliver(_ message: JSONValue) {

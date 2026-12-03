@@ -511,17 +511,13 @@ private struct ComposerTaskChips: View {
     }
     /// The current turn's task list (official composer task pill).
     private var latestTodos: [TodoItem]? {
-        for r in (host.timelines[agentId]?.rows ?? []).reversed() {
-            if case .todo(let items) = r.item { return items }
-            if case .userMessage = r.item { return nil }
-        }
-        return nil
+        host.timelines.latestTodos(agentId)
     }
 
     /// Claude 在后台跑的命令（Bash 的 run_in_background）。daemon 不提供这个列表，由时间线推出来（`backgroundTasks`）。
     private var backgroundTasks: [AgentBackgroundTask] {
         let ended = agent.map { $0.status == .closed || $0.status == .error } ?? false
-        return host.timelines[agentId]?.backgroundTasks(sessionEnded: ended) ?? []
+        return host.timelines.backgroundTasks(agentId, sessionEnded: ended)
     }
 
     /// 有后台命令在跑时显示；点开列出这个会话的后台命令（在跑的在前），点一条跳到时间线里那条命令。
