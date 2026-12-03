@@ -129,6 +129,9 @@ struct AppCommands: Commands {
             Button("搜索文件…") { post(.searchFiles) }.keyboardShortcut("p", modifiers: .command)
             Button("会话历史") { model.destination = .history }.keyboardShortcut("y", modifiers: .command)
             Button("项目") { model.destination = .projects }.keyboardShortcut("p", modifiers: [.command, .option])
+            #if os(macOS)
+            Button("Inbox") { model.openInbox() }.keyboardShortcut("i", modifiers: .command).disabled(!model.inbox.isShown)
+            #endif
             Divider()
             Button("上一个会话") { model.step(-1) }.keyboardShortcut("[", modifiers: .command)
             Button("下一个会话") { model.step(1) }.keyboardShortcut("]", modifiers: .command)

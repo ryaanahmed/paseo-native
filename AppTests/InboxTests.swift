@@ -1,0 +1,383 @@
+import Foundation
+import Testing
+@testable import PaseoKit
+@testable import PaseoUI
+
+/// A stand-in for the `sa-inbox` plugin: records each call and answers from a table, or fails.
+actor FakeInboxPlugin: InboxTransport {
+    struct Call: Equatable {
+        let method: String
+        let input: [String: JSONValue]
+    }
+
+    private(set) var calls: [Call] = []
+    private var outputs: [String: JSONValue]
+    private var failing = false
+
+    init(_ outputs: [String: JSONValue]) { self.outputs = outputs }
+
+    func setFailing(_ value: Bool) { failing = value }
+
+    func invoke(_ method: String, _ input: [String: JSONValue]) async throws -> JSONValue {
+        calls.append(Call(method: method, input: input))
+        if failing { throw HostStore.ActionError.rejected("plugin sa-inbox not found") }
+        guard let output = outputs[method] else { throw HostStore.ActionError.rejected("no method " + method) }
+        return output
+    }
+}
+
+@Suite struct InboxRecordTests {
+    static let card = """
+    { "id": "w-7", "kind": "card", "subject": "Skip week: what happens to the missed sessions?", "seat": "App",
+      "seatAgentId": "app-1", "state": "waiting_on_you", "createdAt": "2026-12-03T13:40:00.000Z",
+      "updatedAt": "2026-12-03T13:40:00Z", "snippet": "An athlete skips a whole week",
+      "messages": [
+        { "id": "m-1", "from": "App", "at": "2026-12-03T13:40:00.000Z", "text": "An athlete skips a whole week.",
+          "files": ["docs/plans/skip-week/QUESTIONS.md"],
+          "options": [ { "n": 1, "text": "Drop them" }, { "n": 2, "text": "Carry them" }, { "n": 3, "text": "Ask each time" } ],
+          "recommendation": "2: athletes expect a block to keep its length." }
+      ] }
+    """
+
+    @Test func decodesAConversationWithACardQuestion() throws {
+        let c = try #require(InboxConversation(try JSONValue.parse(Self.card)))
+        #expect(c.id == "w-7")
+        #expect(c.kind == .card)
+        #expect(c.subject == "Skip week: what happens to the missed sessions?")
+        #expect(c.seat == "App")
+        #expect(c.seatAgentId == "app-1")
+        #expect(c.state == .waitingOnYou)
+        #expect(c.createdAt == Date(timeIntervalSince1970: 1_796_305_200))
+        #expect(c.updatedAt == Date(timeIntervalSince1970: 1_796_305_200))
+        #expect(c.snippet == "An athlete skips a whole week")
+        let m = try #require(c.messages.first)
+        #expect(m.id == "m-1")
+        #expect(m.from == "App")
+        #expect(!m.isFromOwner)
+        #expect(m.files == ["docs/plans/skip-week/QUESTIONS.md"])
+        #expect(m.options == [InboxOption(n: 1, text: "Drop them"), InboxOption(n: 2, text: "Carry them"),
+                              InboxOption(n: 3, text: "Ask each time")])
+        #expect(m.recommendation == "2: athletes expect a block to keep its length.")
+        #expect(m.delivery == nil)
+        #expect(m.answer == nil)
+    }
+
+    @Test func decodesHisMessagesWithDeliveryAndAnswer() throws {
+        let m = try #require(InboxMessage(try JSONValue.parse("""
+        { "id": "m-2", "from": "ryaan", "at": "2026-12-03T14:02:00Z", "text": "Carry them.", "files": [],
+          "delivery": "interrupt", "answer": 2 }
+        """)))
+        #expect(m.isFromOwner)
+        #expect(m.delivery == .interrupt)
+        #expect(m.answer == 2)
+        #expect(m.options.isEmpty)
+        for (raw, delivery) in [("queue", InboxDelivery.queue), ("steer", .steer), ("interrupt", .interrupt)] {
+            let v = try JSONValue.parse(#"{"id":"m","from":"ryaan","text":"x","delivery":"\#(raw)"}"#)
+            #expect(InboxMessage(v)?.delivery == delivery)
+        }
+    }
+
+    @Test func decodesEveryStateAndRejectsAConversationWithoutOne() throws {
+        for (raw, state) in [("waiting_on_you", InboxConversation.State.waitingOnYou), ("waiting_on_seat", .waitingOnSeat),
+                             ("closed", .closed)] {
+            let v = try JSONValue.parse(#"{"id":"w-1","kind":"mail","subject":"s","seat":"Engine","state":"\#(raw)"}"#)
+            let c = try #require(InboxConversation(v))
+            #expect(c.state == state)
+            #expect(c.kind == .mail)
+            #expect(c.messages.isEmpty)
+        }
+        #expect(InboxConversation(try JSONValue.parse(#"{"id":"w-1","seat":"Engine"}"#)) == nil)
+        #expect(InboxConversation(try JSONValue.parse(#"{"id":"w-1","state":"archived"}"#)) == nil)
+        #expect(InboxConversation(try JSONValue.parse(#"{"state":"closed"}"#)) == nil)
+    }
+
+    @Test func decodesTheListWithSeats() throws {
+        let list = try #require(InboxList(try JSONValue.parse("""
+        { "conversations": [
+            { "id": "w-2", "kind": "mail", "subject": "b", "seat": "Ustad", "seatAgentId": "u", "state": "waiting_on_seat",
+              "createdAt": "2026-12-03T14:20:00Z", "updatedAt": "2026-12-03T14:20:00Z", "snippet": "Which morning?" },
+            { "id": "w-1", "kind": "mail", "subject": "a", "seat": "Engine", "seatAgentId": "e", "state": "waiting_on_you",
+              "createdAt": "2026-12-03T14:02:00Z", "updatedAt": "2026-12-03T14:16:00Z", "snippet": "Opening the Lift page" } ],
+          "seats": [ { "name": "Engine", "agentId": "e" }, { "name": "App", "agentId": "a" }, { "name": "Ustad", "agentId": "u" } ] }
+        """)))
+        #expect(list.conversations.map(\.id) == ["w-2", "w-1"])
+        #expect(list.seats == [InboxSeat(name: "Engine", agentId: "e"), InboxSeat(name: "App", agentId: "a"),
+                               InboxSeat(name: "Ustad", agentId: "u")])
+        #expect(InboxList(try JSONValue.parse(#"{"seats":[]}"#)) == nil)
+    }
+
+    @Test func decodesTheDiscussionOpening() throws {
+        let opening = try #require(InboxDiscussPrompt(try JSONValue.parse("""
+        { "title": "Discuss: Skip week", "prompt": "You are discussing…", "cwd": "/home/ryaan/dev/strengtharchitect",
+          "labels": { "sa.inbox.conversation": "w-7" } }
+        """)))
+        #expect(opening.title == "Discuss: Skip week")
+        #expect(opening.prompt == "You are discussing…")
+        #expect(opening.cwd == "/home/ryaan/dev/strengtharchitect")
+        #expect(opening.labels == [SAInbox.conversationLabel: "w-7"])
+        #expect(InboxDiscussPrompt(try JSONValue.parse(#"{"title":"t","prompt":"p"}"#)) == nil)
+    }
+
+    @Test func callsThePluginMethodsWithTheirInputs() async throws {
+        let conversation = try JSONValue.parse(Self.card)
+        let plugin = FakeInboxPlugin([
+            "list": try JSONValue.parse(#"{"conversations":[],"seats":[]}"#),
+            "get": conversation, "send": conversation, "answer": conversation, "close": conversation,
+            "discuss_prompt": try JSONValue.parse(#"{"title":"Discuss: x","prompt":"p","cwd":"/w","labels":{"sa.inbox.conversation":""}}"#),
+        ])
+        let client = InboxClient(transport: plugin)
+        _ = try await client.list()
+        _ = try await client.get("w-7")
+        _ = try await client.send("w-7", text: "hi", delivery: .steer)
+        _ = try await client.write(seat: "Engine", subject: "Latency", text: "where are we?", delivery: .queue)
+        _ = try await client.answer("w-7", option: 2, note: "and tell Engine", delivery: .queue)
+        _ = try await client.answer("w-7", option: 1, note: nil, delivery: .interrupt)
+        _ = try await client.close("w-7")
+        _ = try await client.discussPrompt(conversation: "w-7")
+        _ = try await client.discussPrompt(subject: "Skip week", seat: nil)
+        let calls = await plugin.calls
+        #expect(calls == [
+            .init(method: "list", input: [:]),
+            .init(method: "get", input: ["id": "w-7"]),
+            .init(method: "send", input: ["id": "w-7", "text": "hi", "delivery": "steer"]),
+            .init(method: "send", input: ["seat": "Engine", "subject": "Latency", "text": "where are we?", "delivery": "queue"]),
+            .init(method: "answer", input: ["id": "w-7", "option": 2, "text": "and tell Engine", "delivery": "queue"]),
+            .init(method: "answer", input: ["id": "w-7", "option": 1, "delivery": "interrupt"]),
+            .init(method: "close", input: ["id": "w-7"]),
+            .init(method: "discuss_prompt", input: ["id": "w-7"]),
+            .init(method: "discuss_prompt", input: ["subject": "Skip week"]),
+        ])
+    }
+}
+
+@MainActor @Suite struct InboxModelTests {
+    static func conversation(_ id: String, _ state: String, seat: String = "Engine", seatAgentId: String? = "engine",
+                             updated: String = "2026-12-03T14:16:00Z") -> InboxConversation {
+        var raw: [String: JSONValue] = ["id": .string(id), "kind": "mail", "subject": .string("Subject " + id),
+                                        "seat": .string(seat), "state": .string(state), "updatedAt": .string(updated)]
+        if let seatAgentId { raw["seatAgentId"] = .string(seatAgentId) }
+        return InboxConversation(.object(raw))!
+    }
+
+    static func session(_ id: String, _ extra: [String: JSONValue] = [:]) -> Agent {
+        var raw: [String: JSONValue] = ["id": .string(id), "status": "idle", "title": .string("Session " + id)]
+        raw.merge(extra) { _, new in new }
+        return Agent(.object(raw))!
+    }
+
+    static func listJSON(_ rows: [(String, String)]) -> JSONValue {
+        .object([
+            "conversations": .array(rows.map { id, state in
+                .object(["id": .string(id), "kind": "mail", "subject": "s", "seat": "Engine", "state": .string(state)])
+            }),
+            "seats": [["name": "Engine", "agentId": "engine"]],
+        ])
+    }
+
+    static let cardWithAnswer = """
+    { "id": "w-7", "kind": "card", "subject": "Skip week", "seat": "App", "state": "waiting_on_seat",
+      "messages": [
+        { "id": "m-1", "from": "App", "text": "q", "options": [ { "n": 1, "text": "Drop" }, { "n": 2, "text": "Carry" } ] },
+        { "id": "m-2", "from": "ryaan", "text": "", "answer": 2, "delivery": "queue" } ] }
+    """
+
+    @Test func groupsConversationsByStateAndKeepsTheirOrder() {
+        let groups = InboxGroups.make(conversations: [
+            Self.conversation("w-5", "waiting_on_seat"),
+            Self.conversation("w-4", "waiting_on_you"),
+            Self.conversation("w-3", "closed"),
+            Self.conversation("w-2", "waiting_on_you"),
+            Self.conversation("w-1", "waiting_on_seat"),
+        ], prompts: [], discussions: [])
+        #expect(groups.waitingOnYou.map(\.id) == ["w-4", "w-2"])
+        #expect(groups.waitingOnSeats.map(\.id) == ["w-5", "w-1"])
+        #expect(groups.closed.map(\.id) == ["w-3"])
+        #expect(groups.waitingCount == 2)
+    }
+
+    @Test func theSidebarCountIsTheConversationsWaitingOnHim() async throws {
+        let inbox = InboxModel()
+        let plugin = FakeInboxPlugin(["list": Self.listJSON([("w-3", "waiting_on_you"), ("w-2", "waiting_on_seat"),
+                                                             ("w-1", "waiting_on_you"), ("w-0", "closed")])])
+        await inbox.refresh(target: "winbox", client: InboxClient(transport: plugin))
+        #expect(inbox.waitingCount == 2)
+        let prompt = InboxPrompt(ref: AgentRef(serverId: "mac", agentId: "x"), sessionTitle: "t", hostLabel: "Mac", request: "Bash", count: 1)
+        let groups = InboxGroups.make(conversations: inbox.list.conversations, prompts: [prompt], discussions: [])
+        // Prompts are listed under "waiting on you" but are not conversations, so the sidebar count leaves them out.
+        #expect(groups.waitingCount == inbox.waitingCount)
+        #expect(groups.prompts.count == 1)
+    }
+
+    @Test func listsPendingPromptsFromEveryHost() {
+        let permission: JSONValue = ["id": "p1", "kind": "tool", "title": "Run git push"]
+        let question: JSONValue = ["id": "q1", "kind": "question", "name": "AskUserQuestion"]
+        let rows = InboxGroups.prompts(in: [
+            ("winbox", "winbox", [Self.session("a", ["pendingPermissions": [permission, question]]), Self.session("b")]),
+            ("mac", "Mac", [Self.session("c", ["pendingPermissions": [question]]),
+                            Self.session("d", ["pendingPermissions": [permission], "archivedAt": "2026-12-03T10:00:00Z"])]),
+        ])
+        #expect(rows.map(\.id) == ["winbox|a", "mac|c"])
+        #expect(rows.map(\.request) == ["Run git push", "AskUserQuestion"])
+        #expect(rows.map(\.count) == [2, 1])
+        #expect(rows.map(\.hostLabel) == ["winbox", "Mac"])
+    }
+
+    @Test func listsOpenDiscussionsByLabelOrTitle() {
+        let rows = InboxGroups.discussions(in: [("winbox", [
+            Self.session("d1", ["labels": [SAInbox.conversationLabel: "w-7"], "title": "Discuss: Skip week", "status": "running"]),
+            Self.session("d2", ["title": "Discuss: Retire Decisions"]),
+            Self.session("d3", ["labels": [SAInbox.conversationLabel: ""], "title": "Catch-up"]),
+            Self.session("d4", ["title": "Discuss: archived", "archivedAt": "2026-12-03T10:00:00Z"]),
+            Self.session("d5", ["title": "Discuss: a worker", "labels": ["paseo.parent-agent-id": "d1"]]),
+            Self.session("s1", ["title": "Engine"]),
+        ])])
+        #expect(rows.map(\.ref.agentId) == ["d3", "d2", "d1"])
+        #expect(rows.map(\.conversationId) == [nil, nil, "w-7"])
+        #expect(rows.map(\.running) == [false, false, true])
+    }
+
+    @Test func showsTheSeatsLiveStatus() {
+        let seats = [InboxSeat(name: "Ustad", agentId: "ustad")]
+        let agents = ["engine": Self.session("engine", ["status": "running"]), "ustad": Self.session("ustad")]
+        #expect(InboxGroups.seatStatus(of: Self.conversation("w-1", "waiting_on_seat"), seats: seats, agents: agents) == .midTurn)
+        #expect(InboxGroups.seatStatus(of: Self.conversation("w-2", "waiting_on_seat", seat: "Ustad", seatAgentId: nil),
+                                       seats: seats, agents: agents) == .idle)
+        #expect(InboxGroups.seatStatus(of: Self.conversation("w-3", "waiting_on_seat", seatAgentId: "gone"),
+                                       seats: seats, agents: agents) == nil)
+    }
+
+    @Test func onlyAHostWhoseListSucceedsShowsTheInbox() async throws {
+        #expect(InboxModel.pollTarget([("mac", false), ("winbox", true)], current: nil) == "winbox")
+        #expect(InboxModel.pollTarget([("mac", false), ("winbox", false)], current: "winbox") == nil)
+        #expect(InboxModel.pollTarget([("a", true), ("b", true)], current: "b") == "b")
+
+        let inbox = InboxModel()
+        // No host lists the plugin: nothing is called and the inbox stays hidden.
+        await inbox.refresh(target: nil, client: nil)
+        #expect(!inbox.isShown)
+
+        // A host that lists it but whose call fails stays hidden.
+        let broken = FakeInboxPlugin([:])
+        await inbox.refresh(target: "mac", client: InboxClient(transport: broken))
+        #expect(!inbox.isShown)
+        #expect(inbox.lastError != nil)
+
+        let plugin = FakeInboxPlugin(["list": Self.listJSON([("w-1", "waiting_on_you")])])
+        await inbox.refresh(target: "winbox", client: InboxClient(transport: plugin))
+        #expect(inbox.isShown)
+        #expect(inbox.hostId == "winbox")
+        #expect(inbox.lastError == nil)
+
+        // A later failure on the same host keeps what is shown.
+        await plugin.setFailing(true)
+        await inbox.refresh(target: "winbox", client: InboxClient(transport: plugin))
+        #expect(inbox.isShown)
+        #expect(inbox.list.conversations.map(\.id) == ["w-1"])
+
+        // The plugin leaving the host's catalog hides the inbox.
+        await inbox.refresh(target: nil, client: nil)
+        #expect(!inbox.isShown)
+        #expect(inbox.list.conversations.isEmpty)
+    }
+
+    @Test func pollsQuicklyInFrontAndSlowlyForTheSidebar() async {
+        let inbox = InboxModel()
+        let start = Date(timeIntervalSince1970: 1_000)
+        #expect(inbox.isDue(now: start, frontmost: false))
+        let plugin = FakeInboxPlugin(["list": Self.listJSON([])])
+        await inbox.refresh(target: "winbox", client: InboxClient(transport: plugin), now: start)
+        #expect(!inbox.isDue(now: start.addingTimeInterval(3), frontmost: true))
+        #expect(inbox.isDue(now: start.addingTimeInterval(4), frontmost: true))
+        #expect(!inbox.isDue(now: start.addingTimeInterval(29), frontmost: false))
+        #expect(inbox.isDue(now: start.addingTimeInterval(30), frontmost: false))
+    }
+
+    @Test func theDeliveryPickResetsToQueueAfterEachSend() async throws {
+        let conversation = try JSONValue.parse(InboxRecordTests.card)
+        let plugin = FakeInboxPlugin(["get": conversation, "send": conversation])
+        let client = InboxClient(transport: plugin)
+        let inbox = InboxModel()
+        await inbox.select("w-7", client: client)
+        #expect(inbox.open?.id == "w-7")
+
+        inbox.delivery = .interrupt
+        #expect(await inbox.reply("stop and look at this", client: client))
+        #expect(inbox.delivery == .queue)
+
+        inbox.delivery = .steer
+        #expect(await inbox.write(seat: "Engine", subject: "Latency", text: "where?", client: client))
+        #expect(inbox.delivery == .queue)
+
+        // A send the plugin refuses keeps his pick for the retry.
+        await plugin.setFailing(true)
+        inbox.delivery = .steer
+        #expect(!(await inbox.reply("again", client: client)))
+        #expect(inbox.delivery == .steer)
+
+        let sent = await plugin.calls.filter { $0.method == "send" }.map { $0.input["delivery"] }
+        #expect(sent == ["interrupt", "steer", "steer"])
+    }
+
+    @Test func answersACardByNumberWithAnOptionalNote() async throws {
+        let card = try JSONValue.parse(InboxRecordTests.card)
+        let answered = try JSONValue.parse(Self.cardWithAnswer)
+        let plugin = FakeInboxPlugin(["get": card, "answer": answered])
+        let client = InboxClient(transport: plugin)
+        let inbox = InboxModel()
+        await inbox.select("w-7", client: client)
+        let open = try #require(inbox.open)
+        #expect(openCardQuestion(open)?.id == "m-1")
+        #expect(cardOption(3, in: open)?.text == "Ask each time")
+        #expect(cardOption(4, in: open) == nil)
+
+        // A number the card does not offer makes no call.
+        #expect(!(await inbox.answer(4, note: "", client: client)))
+        #expect(await plugin.calls.filter { $0.method == "answer" }.isEmpty)
+
+        inbox.delivery = .steer
+        #expect(await inbox.answer(2, note: "  and tell Engine \n", client: client))
+        #expect(inbox.delivery == .queue)
+        let call = try #require(await plugin.calls.last)
+        #expect(call == .init(method: "answer", input: ["id": "w-7", "option": 2, "text": "and tell Engine", "delivery": "steer"]))
+
+        // Once answered, the question is closed and its numbers no longer answer it.
+        let now = try #require(inbox.open)
+        #expect(openCardQuestion(now) == nil)
+        #expect(cardOption(1, in: now) == nil)
+        #expect(inbox.list.conversations.first?.id == "w-7")
+    }
+
+    @Test func doneClosesWithoutTouchingTheDeliveryPick() async throws {
+        let closed = try JSONValue.parse(#"{"id":"w-7","kind":"mail","subject":"s","seat":"App","state":"closed"}"#)
+        let plugin = FakeInboxPlugin(["get": try JSONValue.parse(InboxRecordTests.card), "close": closed])
+        let client = InboxClient(transport: plugin)
+        let inbox = InboxModel()
+        await inbox.select("w-7", client: client)
+        inbox.delivery = .steer
+        #expect(await inbox.close(client: client))
+        #expect(inbox.open?.state == .closed)
+        #expect(inbox.delivery == .steer)
+    }
+
+    @Test func discussionsDefaultToFableAtHigh() {
+        let providers: [JSONValue] = [
+            ["provider": "codex", "models": [["id": "gpt-6.2-sol", "label": "Sol 6.2"]]],
+            ["provider": "claude", "models": [
+                ["id": "claude-opus-5-5", "label": "Opus 5.5", "isDefault": true,
+                 "thinkingOptions": [["id": "medium"], ["id": "high"]]],
+                ["id": "claude-fable-5-2", "label": "Fable 5.2",
+                 "thinkingOptions": [["id": "low"], ["id": "high"], ["id": "max"]]],
+            ]],
+        ]
+        #expect(DiscussChoice.defaultChoice(providers: providers) == DiscussChoice(provider: "claude", model: "claude-fable-5-2", thinking: "high"))
+        // Without Fable the provider's own default model and thinking apply.
+        #expect(DiscussChoice.defaultChoice(providers: []) == DiscussChoice(provider: "claude", model: nil, thinking: nil))
+    }
+
+    @Test func resolvesMessageFilesAgainstTheSeatsDirectory() {
+        #expect(inboxFilePath("docs/plans/a/STATUS.md", base: "/home/ryaan/dev/sa") == ("/home/ryaan/dev/sa/docs/plans/a/STATUS.md", nil))
+        #expect(inboxFilePath("./src/x.ts:42", base: "/w/") == ("/w/src/x.ts", 42))
+        #expect(inboxFilePath("/abs/file.md", base: "/w") == ("/abs/file.md", nil))
+        #expect(inboxFilePath("notes.md", base: nil) == ("notes.md", nil))
+    }
+}

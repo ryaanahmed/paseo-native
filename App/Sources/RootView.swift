@@ -84,6 +84,9 @@ struct RootView: View {
         .onReceive(NotificationCenter.default.publisher(for: .showShortcuts)) { _ in showShortcuts = true }
         .sheet(isPresented: $showShortcuts) { ShortcutsHelpView() }
         .task { await runStartupHooks() }
+        #if os(macOS)
+        .task { await model.runInboxPolling() }
+        #endif
         .onReceive(NotificationCenter.default.publisher(for: .openSettings)) { _ in showSettings = true }
         .onReceive(NotificationCenter.default.publisher(for: .toggleSidebar)) { _ in
             withAnimation { columns = columns == .detailOnly ? .all : .detailOnly }
@@ -218,6 +221,16 @@ struct RootView: View {
             }
         case .overview:
             SessionOverview()
+        case .inbox:
+            #if os(macOS)
+            if model.inbox.isShown {
+                InboxView()
+            } else {
+                missing
+            }
+            #else
+            missing
+            #endif
         case nil:
             missing
         }

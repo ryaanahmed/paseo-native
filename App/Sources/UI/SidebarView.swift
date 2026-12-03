@@ -83,6 +83,10 @@ struct SidebarView: View {
 
                 filterBar.padding(.bottom, 2)
 
+                #if os(macOS)
+                if model.inbox.isShown { inboxRow }
+                #endif
+
                 if model.hosts.isEmpty {
                     emptyState
                 }
@@ -266,6 +270,33 @@ struct SidebarView: View {
         .padding(.leading, 16)
         .padding(.trailing, 10)
     }
+
+    #if os(macOS)
+    /// The inbox, above the projects, with the count of conversations waiting on him.
+    private var inboxRow: some View {
+        let selected = model.destination == .inbox
+        let count = model.inbox.waitingCount
+        return Button { model.openInbox() } label: {
+            HStack(spacing: 8) {
+                Image(systemName: "tray").font(.ui(size: 13)).frame(width: 18)
+                Text("Inbox").font(.ui(size: 13))
+                Spacer()
+                if count > 0 {
+                    Text("\(count)").font(.ui(size: 11, weight: .medium)).foregroundStyle(.white)
+                        .padding(.horizontal, 6).padding(.vertical, 1)
+                        .background(Theme.accent, in: Capsule())
+                }
+            }
+            .foregroundStyle(Theme.foreground)
+            .padding(.horizontal, 10).frame(height: 30)
+            .background(selected ? Theme.selection : .clear, in: RoundedRectangle(cornerRadius: 7))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .padding(.horizontal, 8).padding(.top, 4).padding(.bottom, 2)
+        .help("Inbox (⌘I)")
+    }
+    #endif
 
     /// History, schedules and the overview as icons beside the filter.
     private func navIcon(_ icon: String, _ title: String, _ destination: Destination) -> some View {
