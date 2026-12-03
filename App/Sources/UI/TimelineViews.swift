@@ -190,6 +190,8 @@ extension DisplayItem {
     private var items: [DisplayItem] = []
     private var positions: [String: Int]?
     private var visibilityReads = 0
+    private var tailTextBaseRevision: Int?
+    private var lastTurnStart: (row: Int, item: Int)?
     private struct TurnKey: Equatable {
         var revisions: [Int]
         var active: Bool
@@ -206,8 +208,22 @@ extension DisplayItem {
         let k = (revision: timeline?.revision ?? -1, lastTurnActive: lastTurnActive, collapse: collapse,
                  separateReasoning: separateReasoning)
         if let key, key == k { return items }
-        var ranges: [Range<Int>] = []
         let rows = timeline?.rows ?? []
+        let baseRevision = timeline?.revisionBeforeTailTextUpdates ?? k.revision
+        // A streamed text edit can change the last turn's presentation, including whether an image echo
+        // is visible. Earlier turns and the tool-derived metadata stay valid.
+        if let key, let lastTurnStart, tailTextBaseRevision == baseRevision,
+           key.lastTurnActive == lastTurnActive, key.collapse == collapse, key.separateReasoning == separateReasoning {
+            let tail = DisplayItem.build(Array(rows[lastTurnStart.row...]), lastTurnActive: lastTurnActive,
+                                         collapse: collapse, separateReasoning: separateReasoning)
+            let oldTail = items[lastTurnStart.item...]
+            if !oldTail.lazy.map(\.id).elementsEqual(tail.lazy.map(\.id)) { invalidatePositions() }
+            items.replaceSubrange(lastTurnStart.item..., with: tail)
+            self.key = k
+            return items
+        }
+
+        var ranges: [Range<Int>] = []
         var start = 0
         for i in rows.indices where i > 0 && rows[i].item.startsTurn {
             ranges.append(start..<i)
@@ -216,6 +232,7 @@ extension DisplayItem {
         if start < rows.count { ranges.append(start..<rows.count) }
         var next: [String: (TurnKey, [DisplayItem])] = [:]
         items = []
+        lastTurnStart = nil
         for (index, range) in ranges.enumerated() {
             let id = rows[range.lowerBound].id
             let turnKey = TurnKey(revisions: rows[range].map(\.revision), active: index == ranges.count - 1 && lastTurnActive,
@@ -227,16 +244,23 @@ extension DisplayItem {
                                           separateReasoning: separateReasoning)
             }
             next[id] = (turnKey, built)
+            if index == ranges.count - 1 { lastTurnStart = (row: range.lowerBound, item: items.count) }
             items += built
         }
         turns = next
         foldedCompletions = Self.foldedCompletions(rows)
         peerServers = Self.peerServers(rows)
-        positions = nil
-        visibilityReads = 0
+        invalidatePositions()
+        tailTextBaseRevision = baseRevision
         key = k
         return items
     }
+
+    private func invalidatePositions() {
+        positions = nil
+        visibilityReads = 0
+    }
+
     static func peerServers(_ rows: [TimelineRow]) -> [String: String] {
         var out: [String: String] = [:]
         for row in rows {

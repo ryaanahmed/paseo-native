@@ -25,9 +25,16 @@ public struct TimelineCursor: Sendable, Equatable {
 }
 
 public struct AgentTimeline: Sendable {
-    public private(set) var rows: [TimelineRow] = [] { didSet { revision = Self.nextRevision.add(1, ordering: .relaxed).newValue } }
+    public private(set) var rows: [TimelineRow] = [] {
+        didSet {
+            revision = Self.nextRevision.add(1, ordering: .relaxed).newValue
+            revisionBeforeTailTextUpdates = nil
+        }
+    }
     /// Changes whenever `rows` does, unique across all timelines, so views can cache what they derive from the rows.
     public private(set) var revision = 0
+    /// The revision before consecutive text edits to the last row. Any other row change clears it.
+    public private(set) var revisionBeforeTailTextUpdates: Int?
     private static let nextRevision = Atomic<Int>(0)
     public private(set) var epoch: String?
     public private(set) var startSeq: Int?
@@ -197,7 +204,7 @@ public struct AgentTimeline: Sendable {
         case .assistantMessage(let text, let messageId):
             if merging, let last = rows.indices.last, case .assistantMessage(let prev, let prevId) = rows[last].item,
                messageId == nil || prevId == nil || messageId == prevId {
-                rows[last].item = .assistantMessage(text: prev + text, messageId: prevId ?? messageId)
+                updateTailText(at: last, to: .assistantMessage(text: prev + text, messageId: prevId ?? messageId))
                 return
             }
             rows.append(TimelineRow(id: id, turnId: turnId, timestamp: timestamp, item: item, isStreaming: false, isPending: false))
@@ -205,7 +212,7 @@ public struct AgentTimeline: Sendable {
         case .reasoning(let text):
             if merging, let last = rows.indices.last, rows[last].isStreaming, case .reasoning(let prev) = rows[last].item,
                rows[last].turnId == turnId {
-                rows[last].item = .reasoning(text: prev + text)
+                updateTailText(at: last, to: .reasoning(text: prev + text))
                 return
             }
             rows.append(TimelineRow(id: id, turnId: turnId, timestamp: timestamp, item: item, isStreaming: merging, isPending: false))
@@ -247,6 +254,12 @@ public struct AgentTimeline: Sendable {
         default:
             rows.append(TimelineRow(id: id, turnId: turnId, timestamp: timestamp, item: item, isStreaming: false, isPending: false))
         }
+    }
+
+    private mutating func updateTailText(at index: Int, to item: TimelineItem) {
+        let base = revisionBeforeTailTextUpdates ?? revision
+        rows[index].item = item
+        revisionBeforeTailTextUpdates = base
     }
 
     private mutating func noteBackgroundTaskEnd(_ item: JSONValue) {

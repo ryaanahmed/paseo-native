@@ -63,6 +63,9 @@ struct SidebarView: View {
     @ViewBuilder private var sidebarContent: some View {
         @Bindable var model = model
         let groups = model.groups
+        let manualOrder = model.sort == .manual && model.grouping == .project
+            ? groups.map { [$0.id] + $0.rows.map { AppModel.rowKey(serverId: $0.serverId, agent: $0.agent) } }
+            : nil
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
                 if !titleInToolbar {
@@ -90,9 +93,13 @@ struct SidebarView: View {
                     (AgentRef(serverId: $0.element.serverId, agentId: $0.element.agent.id), $0.offset + 1)
                 }, uniquingKeysWith: { first, _ in first }) : [:]
                 ForEach(groups) { group in
-                    // 一个项目对应一个惰性子视图，避免多分支 ViewBuilder 为统计子节点而提前创建全部行。
-                    VStack(alignment: .leading, spacing: 0) {
-                        groupView(group, all: groups, auto: auto, kids: kids, shortcuts: shortcuts, unread: AppModel.unread(in: group, index: unread))
+                    // Let the outer stack lay out individual workspace rows even when a project is large.
+                    let isCollapsed = collapsed.contains(group.id) && model.search.isEmpty
+                    Section {
+                        groupRows(group, auto: auto, kids: kids, shortcuts: shortcuts, isCollapsed: isCollapsed)
+                    } header: {
+                        groupHeader(group, all: groups, auto: auto, unread: AppModel.unread(in: group, index: unread),
+                                    isCollapsed: isCollapsed)
                     }
                 }
                 if groups.isEmpty && !model.hosts.isEmpty && (!model.search.isEmpty || !model.labelFilter.isEmpty || model.hostFilter != nil) {
@@ -106,7 +113,7 @@ struct SidebarView: View {
                 Color.clear.frame(height: 96)
             }
         }
-        .onChange(of: groups.map { [$0.id] + $0.rows.map { AppModel.rowKey(serverId: $0.serverId, agent: $0.agent) } }, initial: true) { _, _ in
+        .onChange(of: manualOrder, initial: true) { _, _ in
             model.rememberManualOrder(groups)
         }
         .onChange(of: model.sort) { _, _ in model.rememberManualOrder(groups) }
@@ -315,11 +322,11 @@ struct SidebarView: View {
         return p.count == 4 && p[1] == "w" ? (String(p[2]), String(p[3])) : nil
     }
 
-    @ViewBuilder private func groupView(_ group: SessionGroup, all: [SessionGroup], auto: [String: String], kids: [String: [Agent]], shortcuts: [AgentRef: Int], unread: [AgentRef]) -> some View {
+    @ViewBuilder private func groupHeader(_ group: SessionGroup, all: [SessionGroup], auto: [String: String],
+                                          unread: [AgentRef], isCollapsed: Bool) -> some View {
         #if DEBUG
         let _ = SidebarLayoutCounters.groupCount += 1
         #endif
-        let isCollapsed = collapsed.contains(group.id) && model.search.isEmpty
         // Not a Button: the 「+」 and 「⋯」 inside must stay separately clickable.
         // 悬停状态放在标题自己的 HoverReader 里：滚动时标题从鼠标下经过会频繁切换悬停，挂在整个侧栏上会让侧栏每次都整体重算（掉帧）。
         HoverReader(forced: forcedHoverGroup == group.id) { hovered in
@@ -419,7 +426,10 @@ struct SidebarView: View {
             withAnimation(.snappy(duration: 0.2)) { model.moveProject(id, to: group.id) }
             return true
         })
+    }
 
+    @ViewBuilder private func groupRows(_ group: SessionGroup, auto: [String: String], kids: [String: [Agent]],
+                                        shortcuts: [AgentRef: Int], isCollapsed: Bool) -> some View {
         if !isCollapsed, group.rows.isEmpty, case .project = group.kind {
             let targets = sessionTargets(group, auto: auto)
             if targets.count > 1 {
@@ -438,16 +448,21 @@ struct SidebarView: View {
         }
 
         // A collapsed group still shows the session being viewed, so the selection never disappears (official 0.15 #8395).
-        let current = group.rows.filter { isSelected($0.serverId, $0.agent) }
         let showAll = expandedAll.contains(group.id) || !model.search.isEmpty
-        let visible = isCollapsed ? current : showAll ? group.rows : Array(group.rows.prefix(Self.rowsPerGroup))
-        if !visible.isEmpty {
-            ForEach(visible, id: \.agent.id) { row in
+        let visible = isCollapsed ? group.rows.filter { isSelected($0.serverId, $0.agent) }
+            : showAll ? group.rows : Array(group.rows.prefix(Self.rowsPerGroup))
+        let rows = visible.map {
+            SidebarWorkspaceRow(id: AppModel.rowKey(serverId: $0.serverId, agent: $0.agent),
+                                serverId: $0.serverId, agent: $0.agent, bucket: $0.bucket)
+        }
+        ForEach(rows) { row in
+            // A workspace and its expanded sessions are one lazy child.
+            VStack(alignment: .leading, spacing: 0) {
                 let ref = AgentRef(serverId: row.serverId, agentId: row.agent.id)
-                let workspace = model.workspace(of: ref)
+                let workspace = row.agent.workspaceId.flatMap { model.workspace(WorkspaceRef(serverId: row.serverId, workspaceId: $0)) }
                 // 单会话直接进入；多个会话才提供展开入口。
                 let children = row.agent.workspaceId.flatMap { kids[row.serverId + "|" + $0] } ?? []
-                let expandKey = AppModel.rowKey(serverId: row.serverId, agent: row.agent)
+                let expandKey = row.id
                 let childrenOpen = children.count > 1 && model.expandedSessionRows.contains(expandKey)
                 SessionRow(agent: row.agent, bucket: row.bucket, selected: isSelected(row.serverId, row.agent), workspace: workspace,
                            context: rowContext(group, row.agent, serverId: row.serverId),
@@ -457,10 +472,10 @@ struct SidebarView: View {
                     model.openRow(ref)
                 }
                 .contextMenu { rowMenu(row.agent, serverId: row.serverId, workspace: workspace) }
-                .modifier(SidebarReorder(enabled: canReorder(group), payload: Self.rowPayload(group.id, AppModel.rowKey(serverId: row.serverId, agent: row.agent)),
-                                         target: AppModel.rowKey(serverId: row.serverId, agent: row.agent), dropTarget: $dropTarget) { items in
+                .modifier(SidebarReorder(enabled: canReorder(group), payload: Self.rowPayload(group.id, expandKey),
+                                         target: expandKey, dropTarget: $dropTarget) { items in
                     guard let (gid, key) = items.compactMap(Self.parseRowPayload).first, gid == group.id else { return false }
-                    withAnimation(.snappy(duration: 0.2)) { model.moveWorkspace(key, to: AppModel.rowKey(serverId: row.serverId, agent: row.agent), inGroup: group.id) }
+                    withAnimation(.snappy(duration: 0.2)) { model.moveWorkspace(key, to: expandKey, inGroup: group.id) }
                     return true
                 })
                 #if os(iOS)
@@ -479,17 +494,24 @@ struct SidebarView: View {
                     sessionRows(children, serverId: row.serverId)
                 }
             }
-            if !isCollapsed && !showAll && group.agents.count > Self.rowsPerGroup {
-                Button("显示其余 \(group.agents.count - Self.rowsPerGroup) 个") {
-                    withAnimation(.snappy(duration: 0.2)) { _ = expandedAll.insert(group.id) }
-                }
-                .buttonStyle(.plain)
-                .font(.system(size: 12))
-                .foregroundStyle(Theme.muted)
-                .padding(.leading, 40)
-                .padding(.vertical, 6)
-            }
         }
+        if !isCollapsed && !showAll && group.rows.count > Self.rowsPerGroup {
+            Button("显示其余 \(group.rows.count - Self.rowsPerGroup) 个") {
+                withAnimation(.snappy(duration: 0.2)) { _ = expandedAll.insert(group.id) }
+            }
+            .buttonStyle(.plain)
+            .font(.system(size: 12))
+            .foregroundStyle(Theme.muted)
+            .padding(.leading, 40)
+            .padding(.vertical, 6)
+        }
+    }
+
+    private struct SidebarWorkspaceRow: Identifiable {
+        let id: String
+        let serverId: String
+        let agent: Agent
+        let bucket: StatusBucket
     }
 
     /// 左滑归档：空闲会话、普通工作区直接归档并给「撤销」；运行中的会话、worktree 仍先确认。
