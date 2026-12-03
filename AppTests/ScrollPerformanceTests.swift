@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 import Testing
 @testable import PaseoKit
-@testable import Paseo
+@testable import PaseoUI
 
 @Suite(.serialized) @MainActor struct ScrollPerformanceTests {
     private func scrollViews(_ view: NSView) -> [NSScrollView] {
@@ -23,8 +23,8 @@ import Testing
         }
         for i in 0..<400 { host.agents["agent-\(i)"] = try agent(i, status: "idle") }
         #expect(model.groups.first?.rows.count == 400)
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: 800),
-                              styleMask: [.borderless], backing: .buffered, defer: false)
+        let window = offscreenWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: 800),
+                              styleMask: [.borderless])
         window.isReleasedWhenClosed = false
         defer { window.close() }
         let view = NSHostingView(rootView: SidebarView(showSettings: .constant(false), showAddHost: .constant(false))
@@ -125,8 +125,8 @@ import Testing
         reading.renderStartID = "user-2760"
         reading.offset = 400
 
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 700),
-                              styleMask: [.borderless], backing: .buffered, defer: false)
+        let window = offscreenWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 700),
+                              styleMask: [.borderless])
         window.isReleasedWhenClosed = false
         defer { window.close() }
         let view = NSHostingView(rootView: AgentView(host: host, agentId: agent.id, workspace: nil, reading: reading)

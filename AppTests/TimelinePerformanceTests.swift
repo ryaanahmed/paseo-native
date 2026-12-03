@@ -4,7 +4,7 @@ import CoreGraphics
 import ImageIO
 import SwiftUI
 import PaseoKit
-@testable import Paseo
+@testable import PaseoUI
 
 @Suite @MainActor struct TimelinePerformanceTests {
     private func entry(_ seq: Int, _ item: JSONValue) -> JSONValue {

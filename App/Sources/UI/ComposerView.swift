@@ -39,18 +39,18 @@ enum SendBehavior: String, CaseIterable {
 
     var label: String {
         switch self {
-        case .steer: String(localized: "插话（引导当前回合）")
-        case .interrupt: String(localized: "打断并重新开始")
-        case .queue: String(localized: "排队，等这一轮结束再发")
+        case .steer: String(localized: "插话（引导当前回合）", bundle: AppBuild.resources)
+        case .interrupt: String(localized: "打断并重新开始", bundle: AppBuild.resources)
+        case .queue: String(localized: "排队，等这一轮结束再发", bundle: AppBuild.resources)
         }
     }
 
     /// Official option names (settings.general.defaultSend.options).
     var shortLabel: String {
         switch self {
-        case .interrupt: String(localized: "中断")
-        case .steer: String(localized: "引导")
-        case .queue: String(localized: "排队")
+        case .interrupt: String(localized: "中断", bundle: AppBuild.resources)
+        case .steer: String(localized: "引导", bundle: AppBuild.resources)
+        case .queue: String(localized: "排队", bundle: AppBuild.resources)
         }
     }
 }
@@ -98,9 +98,9 @@ struct ComposerView: View {
                 if !compact { ComposerSubagents(host: host, agentId: agentId) }
                 if let usage = agent?.lastUsage { ContextRing(usage: usage, compact: compact) }
                 if hasContent {
-                    RoundButton(systemImage: "arrow.up", busy: sending, help: running ? behavior.label : String(localized: "发送")) { send() }
+                    RoundButton(systemImage: "arrow.up", busy: sending, help: running ? behavior.label : String(localized: "发送", bundle: AppBuild.resources)) { send() }
                 } else if running {
-                    RoundButton(systemImage: "stop.fill", busy: false, help: String(localized: "中断（Esc）")) { Task { try? await host.cancel(agentId) } }
+                    RoundButton(systemImage: "stop.fill", busy: false, help: String(localized: "中断（Esc）", bundle: AppBuild.resources)) { Task { try? await host.cancel(agentId) } }
                 }
             } onSubmit: { send() }
         }
@@ -141,11 +141,11 @@ struct ComposerView: View {
     }
 
     private var placeholder: String {
-        guard running else { return String(localized: "发送消息") }
+        guard running else { return String(localized: "发送消息", bundle: AppBuild.resources) }
         switch behavior {
-        case .steer: return String(localized: "插话，引导当前回合")
-        case .interrupt: return String(localized: "发送会打断当前回合")
-        case .queue: return String(localized: "排队，这一轮结束后发送")
+        case .steer: return String(localized: "插话，引导当前回合", bundle: AppBuild.resources)
+        case .interrupt: return String(localized: "发送会打断当前回合", bundle: AppBuild.resources)
+        case .queue: return String(localized: "排队，这一轮结束后发送", bundle: AppBuild.resources)
         }
     }
 
@@ -180,7 +180,7 @@ struct ComposerView: View {
                         }
                     }
                 } label: {
-                    ControlLabel(systemImage: "shield.lefthalf.filled", title: agent.currentMode?.label ?? String(localized: "模式"), rowTitle: String(localized: "模式"))
+                    ControlLabel(systemImage: "shield.lefthalf.filled", title: agent.currentMode?.label ?? String(localized: "模式", bundle: AppBuild.resources), rowTitle: String(localized: "模式", bundle: AppBuild.resources))
                 }
                 .controlMenuStyle()
             }
@@ -192,10 +192,10 @@ struct ComposerView: View {
                 Menu {
                     Section("套用配置") {
                         ForEach(profiles, id: \.self) { p in
-                            Button(p["name"]?.stringValue ?? String(localized: "配置")) { apply(profile: p) }
+                            Button(p["name"]?.stringValue ?? String(localized: "配置", bundle: AppBuild.resources)) { apply(profile: p) }
                         }
                     }
-                } label: { ControlLabel(systemImage: "person.crop.square", title: String(localized: "配置"), rowTitle: String(localized: "套用配置"), rowValue: false) }
+                } label: { ControlLabel(systemImage: "person.crop.square", title: String(localized: "配置", bundle: AppBuild.resources), rowTitle: String(localized: "套用配置", bundle: AppBuild.resources), rowValue: false) }
                     .controlMenuStyle()
                     .help("套用 Agent 配置（模型、思考、模式、开关）")
             }
@@ -284,7 +284,7 @@ struct ComposerView: View {
         guard hasContent, !sending else { return }
         var behavior = self.behavior
         if alternate { behavior = behavior == .queue ? .steer : .queue }
-        guard !uploads.contains(where: { !$0.done }) else { error = uploads.compactMap(\.error).first ?? String(localized: "附件还在准备中"); return }
+        guard !uploads.contains(where: { !$0.done }) else { error = uploads.compactMap(\.error).first ?? String(localized: "附件还在准备中", bundle: AppBuild.resources); return }
         let attached = images
         let files = uploads.compactMap(\.file).map(\.attachment)
         let sentUploads = uploads
@@ -311,7 +311,7 @@ struct ComposerView: View {
                                     timeout: payload.sendTimeout)
                 sentCount += 1
             } catch {
-                self.error = String(localized: "发送失败：\(error)")
+                self.error = String(localized: "发送失败：\(error)", bundle: AppBuild.resources)
                 if text.isEmpty { text = message; images = attached }
                 uploads = UploadItem.restoring(restoreUploads, into: uploads)
             }
@@ -403,11 +403,11 @@ private struct ComposerSubagents: View {
         let needsInput = subagents.filter { $0.bucket == .needsInput }.count
         let review = subagents.filter { $0.bucket == .attention }.count
         var parts: [String] = []
-        if needsInput > 0 { parts.append(String(localized: "\(needsInput) 个需要输入")) }
-        if failed > 0 { parts.append(String(localized: "\(failed) 个失败")) }
-        if running > 0 { parts.append(String(localized: "\(running) 个运行中")) }
-        if review > 0 { parts.append(String(localized: "\(review) 个待查看")) }
-        return parts.isEmpty ? String(localized: "\(subagents.count + providerSubs.count) 个子代理") : parts.joined(separator: " · ")
+        if needsInput > 0 { parts.append(String(localized: "\(needsInput) 个需要输入", bundle: AppBuild.resources)) }
+        if failed > 0 { parts.append(String(localized: "\(failed) 个失败", bundle: AppBuild.resources)) }
+        if running > 0 { parts.append(String(localized: "\(running) 个运行中", bundle: AppBuild.resources)) }
+        if review > 0 { parts.append(String(localized: "\(review) 个待查看", bundle: AppBuild.resources)) }
+        return parts.isEmpty ? String(localized: "\(subagents.count + providerSubs.count) 个子代理", bundle: AppBuild.resources) : parts.joined(separator: " · ")
     }
 
     private var finishedSubagentCount: Int {
@@ -443,7 +443,7 @@ private struct ComposerSubagents: View {
                                 Image(systemName: "arrow.turn.down.right").font(.system(size: 10)).foregroundStyle(Theme.muted)
                                     .padding(.leading, 14 + CGFloat(depth - 1) * 16).padding(.trailing, -8)
                             }
-                            SubagentRowButton(label: sub.displayTitle, detail: sub.status == .running ? String(localized: "运行中") : nil,
+                            SubagentRowButton(label: sub.displayTitle, detail: sub.status == .running ? String(localized: "运行中", bundle: AppBuild.resources) : nil,
                                               tag: subHost.id == host.id ? nil : subHost.label) {
                                 StatusDot(bucket: sub.bucket)
                             } action: {
@@ -606,7 +606,7 @@ struct FeatureChip: View {
                     }
                 }
             } label: {
-                ControlLabel(systemImage: "slider.horizontal.3", title: inSheet ? (feature.options.first { $0.id == feature.selectedId }?.label ?? String(localized: "默认")) : String(localized: "\(feature.label)：\(feature.options.first { $0.id == feature.selectedId }?.label ?? String(localized: "默认"))"), rowTitle: feature.label)
+                ControlLabel(systemImage: "slider.horizontal.3", title: inSheet ? (feature.options.first { $0.id == feature.selectedId }?.label ?? String(localized: "默认", bundle: AppBuild.resources)) : String(localized: "\(feature.label)：\(feature.options.first { $0.id == feature.selectedId }?.label ?? String(localized: "默认", bundle: AppBuild.resources))", bundle: AppBuild.resources), rowTitle: feature.label)
             }
             .controlMenuStyle()
         }
@@ -727,7 +727,7 @@ struct PastedTextAttachmentCard: View {
         .padding(12).frame(width: 284)
         .background(Theme.surface2.opacity(0.7), in: RoundedRectangle(cornerRadius: 12))
         .overlay(RoundedRectangle(cornerRadius: 12).stroke(Theme.border, lineWidth: 1))
-        .help(item.error ?? String(localized: "完整文本将作为附件发送"))
+        .help(item.error ?? String(localized: "完整文本将作为附件发送", bundle: AppBuild.resources))
     }
 }
 
@@ -798,9 +798,9 @@ func uploadFiles(_ urls: [URL], to host: HostStore, into items: Binding<[UploadI
             defer { if scoped { url.stopAccessingSecurityScopedResource() } }
             do {
                 let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
-                guard size <= 50 * 1024 * 1024 else { throw HostStore.ActionError.rejected(String(localized: "文件超过 50 MB")) }
+                guard size <= 50 * 1024 * 1024 else { throw HostStore.ActionError.rejected(String(localized: "文件超过 50 MB", bundle: AppBuild.resources)) }
                 let data = try await Task.detached(priority: .userInitiated) { try Data(contentsOf: url) }.value
-                guard data.count <= 50 * 1024 * 1024 else { throw HostStore.ActionError.rejected(String(localized: "文件超过 50 MB")) }
+                guard data.count <= 50 * 1024 * 1024 else { throw HostStore.ActionError.rejected(String(localized: "文件超过 50 MB", bundle: AppBuild.resources)) }
                 let mime = UTType(filenameExtension: url.pathExtension)?.preferredMIMEType ?? "application/octet-stream"
                 let f = try await host.upload(fileName: url.lastPathComponent, mimeType: mime, data: data)
                 if let i = items.wrappedValue.firstIndex(where: { $0.id == item.id }) { items.wrappedValue[i].file = f }
@@ -814,11 +814,11 @@ func uploadFiles(_ urls: [URL], to host: HostStore, into items: Binding<[UploadI
 /// 与用户选择的文件走相同上传协议，不把长日志重新塞回输入框。
 @MainActor
 func uploadPastedText(_ content: PastedTextAttachment, to host: HostStore, into items: Binding<[UploadItem]>) {
-    let item = UploadItem(name: String(localized: "粘贴的文本.txt"), pastedText: content)
+    let item = UploadItem(name: String(localized: "粘贴的文本.txt", bundle: AppBuild.resources), pastedText: content)
     items.wrappedValue.append(item)
     Task {
         do {
-            guard content.data.count <= 50 * 1024 * 1024 else { throw HostStore.ActionError.rejected(String(localized: "文件超过 50 MB")) }
+            guard content.data.count <= 50 * 1024 * 1024 else { throw HostStore.ActionError.rejected(String(localized: "文件超过 50 MB", bundle: AppBuild.resources)) }
             let file = try await host.upload(fileName: item.name, mimeType: "text/plain", data: content.data)
             if let i = items.wrappedValue.firstIndex(where: { $0.id == item.id }) { items.wrappedValue[i].file = file }
         } catch {
@@ -899,7 +899,7 @@ struct DraftComposerView: View {
     }
 
     private var shell: some View {
-        ComposerShell(text: $text, images: $images, focused: $focused, error: error, placeholder: String(localized: "发送消息"),
+        ComposerShell(text: $text, images: $images, focused: $focused, error: error, placeholder: String(localized: "发送消息", bundle: AppBuild.resources),
                       autocomplete: autocomplete, onPick: { autocomplete.apply($0, to: &text) }, uploads: $uploads,
                       onFiles: { uploadFiles($0, to: host, into: $uploads) },
                           onTextAttachment: { uploadPastedText($0, to: host, into: $uploads) },
@@ -915,7 +915,7 @@ struct DraftComposerView: View {
                     }
                 }
             } label: {
-                ControlLabel(systemImage: "cpu", title: providerLabel, rowTitle: String(localized: "提供方"))
+                ControlLabel(systemImage: "cpu", title: providerLabel, rowTitle: String(localized: "提供方", bundle: AppBuild.resources))
             }
             .controlMenuStyle()
             ModelMenu(host: host, provider: provider, cwd: workspace.directory, selection: model.isEmpty ? nil : model) { model = $0 ?? ""; thinking = "" }
@@ -932,7 +932,7 @@ struct DraftComposerView: View {
                     }
                 } label: {
                     ControlLabel(systemImage: "shield.lefthalf.filled",
-                                 title: modes.first { $0["id"]?.stringValue == current }?["label"]?.stringValue ?? String(localized: "模式"), rowTitle: String(localized: "模式"))
+                                 title: modes.first { $0["id"]?.stringValue == current }?["label"]?.stringValue ?? String(localized: "模式", bundle: AppBuild.resources), rowTitle: String(localized: "模式", bundle: AppBuild.resources))
                 }
                 .controlMenuStyle()
             }
@@ -940,7 +940,7 @@ struct DraftComposerView: View {
                 Menu {
                     Section("套用配置") {
                         ForEach(host.agentProfiles, id: \.self) { p in
-                            Button(p["name"]?.stringValue ?? String(localized: "配置")) {
+                            Button(p["name"]?.stringValue ?? String(localized: "配置", bundle: AppBuild.resources)) {
                                 provider = p["provider"]?.stringValue ?? provider
                                 model = p["model"]?.stringValue ?? ""
                                 thinking = p["thinkingOptionId"]?.stringValue ?? ""
@@ -948,13 +948,13 @@ struct DraftComposerView: View {
                             }
                         }
                     }
-                } label: { ControlLabel(systemImage: "person.crop.square", title: String(localized: "配置"), rowTitle: String(localized: "套用配置"), rowValue: false) }
+                } label: { ControlLabel(systemImage: "person.crop.square", title: String(localized: "配置", bundle: AppBuild.resources), rowTitle: String(localized: "套用配置", bundle: AppBuild.resources), rowValue: false) }
                     .controlMenuStyle()
             }
             }
         } trailing: {
             if !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !images.isEmpty || uploads.contains(where: { $0.done }) {
-                RoundButton(systemImage: "arrow.up", busy: sending, help: String(localized: "开始")) { create() }
+                RoundButton(systemImage: "arrow.up", busy: sending, help: String(localized: "开始", bundle: AppBuild.resources)) { create() }
             }
         } onSubmit: { create() }
         .task {
@@ -1008,7 +1008,7 @@ struct DraftComposerView: View {
     private func create() {
         let prompt = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !sending, !prompt.isEmpty || !images.isEmpty || uploads.contains(where: { $0.done }) else { return }
-        guard !uploads.contains(where: { !$0.done }) else { error = uploads.compactMap(\.error).first ?? String(localized: "附件还在准备中"); return }
+        guard !uploads.contains(where: { !$0.done }) else { error = uploads.compactMap(\.error).first ?? String(localized: "附件还在准备中", bundle: AppBuild.resources); return }
         sending = true
         error = nil
         let attachments = (app.forkDraft.map { [$0.attachment] } ?? []) + uploads.compactMap(\.file).map(\.attachment)
@@ -1030,7 +1030,7 @@ struct DraftComposerView: View {
                     if !effectiveMode.isEmpty { config["modeId"] = .string(effectiveMode) }
                     let (_, agentId) = try await host.createWorkspace(source: .object(worktree.source), agentConfig: config, prompt: prompt, images: payload.images,
                                                                       attachments: payload.files)
-                    guard let agentId else { throw HostStore.ActionError.rejected(String(localized: "工作区已创建，但会话没有启动")) }
+                    guard let agentId else { throw HostStore.ActionError.rejected(String(localized: "工作区已创建，但会话没有启动", bundle: AppBuild.resources)) }
                     id = agentId
                 } else if newWorkspace, !workspace.projectId.isEmpty {
                     var config: [String: JSONValue] = ["provider": .string(provider), "cwd": .string(projectDirectory)]
@@ -1041,7 +1041,7 @@ struct DraftComposerView: View {
                                                        "projectId": .string(workspace.projectId)]
                     let (_, agentId) = try await host.createWorkspace(source: .object(source), agentConfig: config, prompt: prompt,
                                                                       images: payload.images, attachments: payload.files)
-                    guard let agentId else { throw HostStore.ActionError.rejected(String(localized: "工作区已创建，但会话没有启动")) }
+                    guard let agentId else { throw HostStore.ActionError.rejected(String(localized: "工作区已创建，但会话没有启动", bundle: AppBuild.resources)) }
                     id = agentId
                 } else {
                     id = try await host.createAgent(workspace: workspace, provider: provider, model: effectiveModel,
@@ -1057,7 +1057,7 @@ struct DraftComposerView: View {
                 onPending(nil)
                 if text.isEmpty { text = prompt }
                 if self.images.isEmpty { self.images = images }
-                self.error = String(localized: "创建失败：\(error)")
+                self.error = String(localized: "创建失败：\(error)", bundle: AppBuild.resources)
             }
             sending = false
         }
@@ -1072,7 +1072,7 @@ struct DraftComposerView: View {
 @MainActor func composerSummary(_ host: HostStore, _ provider: String, _ model: String?, _ thinking: String?) -> String {
     let list = models(host, provider)
     let entry = list.first { $0["id"]?.stringValue == model } ?? list.first { $0["isDefault"]?.boolValue == true }
-    let modelLabel = entry?["label"]?.stringValue ?? model ?? String(localized: "默认模型")
+    let modelLabel = entry?["label"]?.stringValue ?? model ?? String(localized: "默认模型", bundle: AppBuild.resources)
     let current = thinking ?? entry?["defaultThinkingOptionId"]?.stringValue
     let thinkingLabel = (entry?["thinkingOptions"]?.arrayValue ?? []).first { $0["id"]?.stringValue == current }?["label"]?.stringValue
     return [modelLabel, thinkingLabel].compactMap { $0 }.joined(separator: " · ")
@@ -1155,7 +1155,7 @@ struct ModelMenu: View {
         let list = models(host, provider)
         Group {
             if list.count > 8 {
-                Button { browsing = true } label: { ControlLabel(systemImage: "sparkle", title: label(list), rowTitle: String(localized: "模型")) }
+                Button { browsing = true } label: { ControlLabel(systemImage: "sparkle", title: label(list), rowTitle: String(localized: "模型", bundle: AppBuild.resources)) }
                     .buttonStyle(.plain)
                     .popover(isPresented: $browsing, arrowEdge: .bottom) { browser(list) }
             } else {
@@ -1214,15 +1214,15 @@ struct ModelMenu: View {
                 }
             }
         } label: {
-            ControlLabel(systemImage: "sparkle", title: label(list), rowTitle: String(localized: "模型"))
+            ControlLabel(systemImage: "sparkle", title: label(list), rowTitle: String(localized: "模型", bundle: AppBuild.resources))
         }
         .controlMenuStyle()
     }
 
     private func label(_ list: [JSONValue]) -> String {
         if let selection, let m = list.first(where: { $0["id"]?.stringValue == selection }) { return m["label"]?.stringValue ?? selection }
-        if selection == nil, let m = list.first(where: { $0["isDefault"]?.boolValue == true }) { return m["label"]?.stringValue ?? String(localized: "默认模型") }
-        return selection ?? String(localized: "默认模型")
+        if selection == nil, let m = list.first(where: { $0["isDefault"]?.boolValue == true }) { return m["label"]?.stringValue ?? String(localized: "默认模型", bundle: AppBuild.resources) }
+        return selection ?? String(localized: "默认模型", bundle: AppBuild.resources)
     }
 }
 
@@ -1248,7 +1248,7 @@ struct ThinkingMenu: View {
                     }
                 }
             } label: {
-                ControlLabel(systemImage: "brain", title: options.first { $0["id"]?.stringValue == current }?["label"]?.stringValue ?? current ?? String(localized: "思考"), rowTitle: String(localized: "思考"))
+                ControlLabel(systemImage: "brain", title: options.first { $0["id"]?.stringValue == current }?["label"]?.stringValue ?? current ?? String(localized: "思考", bundle: AppBuild.resources), rowTitle: String(localized: "思考", bundle: AppBuild.resources))
             }
             .controlMenuStyle()
         }
@@ -1736,7 +1736,7 @@ private struct BackgroundTaskRow: View {
                     if task.state == .running, let start = task.startedAt {
                         // 每 30 秒刷新「已运行」。
                         TimelineView(.periodic(from: .now, by: 30)) { context in
-                            Text(String(localized: "运行中 · 已运行 \(formatDuration(max(0, context.date.timeIntervalSince(start))))"))
+                            Text(String(localized: "运行中 · 已运行 \(formatDuration(max(0, context.date.timeIntervalSince(start))))", bundle: AppBuild.resources))
                         }
                     } else {
                         Text([stateLabel, task.summary].compactMap { $0 }.joined(separator: " · "))
@@ -1752,11 +1752,11 @@ private struct BackgroundTaskRow: View {
 
     private var stateLabel: String {
         switch task.state {
-        case .running: String(localized: "运行中")
-        case .completed: String(localized: "已完成")
-        case .failed: String(localized: "失败")
-        case .stopped: String(localized: "已停止")
-        case .interrupted: String(localized: "已中断（会话已结束）")
+        case .running: String(localized: "运行中", bundle: AppBuild.resources)
+        case .completed: String(localized: "已完成", bundle: AppBuild.resources)
+        case .failed: String(localized: "失败", bundle: AppBuild.resources)
+        case .stopped: String(localized: "已停止", bundle: AppBuild.resources)
+        case .interrupted: String(localized: "已中断（会话已结束）", bundle: AppBuild.resources)
         }
     }
 

@@ -1,7 +1,7 @@
 import SwiftUI
 import Testing
 @testable import PaseoKit
-@testable import Paseo
+@testable import PaseoUI
 #if os(macOS)
 import AppKit
 private typealias PreviewNativeView = NSView
@@ -71,13 +71,12 @@ private typealias PreviewNativeView = UIView
             let probe = PreviewLayoutProbe()
             let root = PreviewLayoutFixture(state: state, probe: probe)
             #if os(macOS)
-            let window = NSWindow(contentRect: NSRect(x: -10000, y: -10000, width: width, height: 620),
-                                  styleMask: [.borderless], backing: .buffered, defer: false)
+            let window = offscreenWindow(contentRect: NSRect(x: -10000, y: -10000, width: width, height: 620),
+                                  styleMask: [.borderless])
             window.isReleasedWhenClosed = false
             let view = NSHostingView(rootView: root)
             view.sizingOptions = []
             window.contentView = view
-            window.orderFront(nil)
             defer { window.close() }
             #else
             let window = UIWindow(windowScene: scene)

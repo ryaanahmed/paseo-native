@@ -39,8 +39,8 @@ struct BranchMarker {
 
     var help: String {
         var lines: [String] = []
-        if let branch { lines.append(String(localized: "分支 \(branch)")) }
-        if inWorktree { lines.append(String(localized: "worktree \(directory)")) }
+        if let branch { lines.append(String(localized: "分支 \(branch)", bundle: AppBuild.resources)) }
+        if inWorktree { lines.append(String(localized: "worktree \(directory)", bundle: AppBuild.resources)) }
         return lines.joined(separator: "\n")
     }
 }
@@ -59,6 +59,6 @@ struct BranchChip: View {
             }
         }
         .buttonStyle(.plain)
-        .help(marker.help + "\n" + (marker.branch == nil ? String(localized: "点击复制目录") : String(localized: "点击复制分支名")))
+        .help(marker.help + "\n" + (marker.branch == nil ? String(localized: "点击复制目录", bundle: AppBuild.resources) : String(localized: "点击复制分支名", bundle: AppBuild.resources)))
     }
 }

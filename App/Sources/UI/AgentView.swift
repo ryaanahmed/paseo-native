@@ -211,7 +211,7 @@ struct AgentView: View {
                 guard !Task.isCancelled else { return }
                 history = snapshot
             } catch {
-                if !Task.isCancelled { actionError = String(localized: "加载历史失败：\(error)") }
+                if !Task.isCancelled { actionError = String(localized: "加载历史失败：\(error)", bundle: AppBuild.resources) }
             }
         }
     }
@@ -265,7 +265,7 @@ struct AgentView: View {
                 do {
                     let attachment = try await host.forkContext(agentId, boundaryMessageId: messageId)
                     model.startFork(from: AgentRef(serverId: host.id, agentId: agentId), attachment: attachment, newWorkspace: newWorkspace)
-                } catch { errorSink(String(localized: "分叉失败：\(error)")) }
+                } catch { errorSink(String(localized: "分叉失败：\(error)", bundle: AppBuild.resources)) }
             }
         })
         let cwd = agent?.cwd ?? workspace?.directory ?? "/"
@@ -720,7 +720,7 @@ struct PermissionCard: View {
 
     private var permissionBody: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text(request.kind == "plan" ? String(localized: "计划") : request.title ?? String(localized: "需要权限"))
+            Text(request.kind == "plan" ? String(localized: "计划", bundle: AppBuild.resources) : request.title ?? String(localized: "需要权限", bundle: AppBuild.resources))
                 .font(.system(size: Theme.base, weight: .medium))
             if let d = request.description, d != request.title {
                 Text(d).font(.system(size: Theme.base)).foregroundStyle(Theme.muted)
@@ -762,11 +762,11 @@ struct PermissionCard: View {
     private var buttons: [PermissionAction] {
         if !request.actions.isEmpty { return request.actions }
         if request.kind == "question" {
-            return [PermissionAction(id: "reject", label: String(localized: "跳过"), behavior: "deny", variant: "secondary"),
-                    PermissionAction(id: "accept", label: String(localized: "提交"), behavior: "allow", variant: "primary")]
+            return [PermissionAction(id: "reject", label: String(localized: "跳过", bundle: AppBuild.resources), behavior: "deny", variant: "secondary"),
+                    PermissionAction(id: "accept", label: String(localized: "提交", bundle: AppBuild.resources), behavior: "allow", variant: "primary")]
         }
-        return [PermissionAction(id: "reject", label: String(localized: "拒绝"), behavior: "deny", variant: "secondary"),
-                PermissionAction(id: "accept", label: request.kind == "plan" ? String(localized: "执行") : String(localized: "允许"), behavior: "allow", variant: "primary")]
+        return [PermissionAction(id: "reject", label: String(localized: "拒绝", bundle: AppBuild.resources), behavior: "deny", variant: "secondary"),
+                PermissionAction(id: "accept", label: request.kind == "plan" ? String(localized: "执行", bundle: AppBuild.resources) : String(localized: "允许", bundle: AppBuild.resources), behavior: "allow", variant: "primary")]
     }
 
     @ViewBuilder private func detailPreview(_ d: ToolCallDetail) -> some View {

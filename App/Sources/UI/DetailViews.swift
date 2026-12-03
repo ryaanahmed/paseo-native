@@ -194,7 +194,7 @@ struct WorkspacePicker: View {
 
     /// "project · workspace" (workspace only when it differs), machine only when there are several.
     private var label: String {
-        guard let selection, let w = model.workspace(selection) else { return String(localized: "选择项目") }
+        guard let selection, let w = model.workspace(selection) else { return String(localized: "选择项目", bundle: AppBuild.resources) }
         let host = model.hosts.count > 1 ? model.host(selection.serverId)?.label : nil
         let ws = w.name == w.projectDisplayName ? nil : w.name
         return [w.projectDisplayName, ws, host].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
@@ -344,13 +344,13 @@ struct HistoryView: View {
         }
         let cal = Calendar.current, now = Date()
         func bucket(_ d: Date?) -> (Int, String) {
-            guard let d else { return (5, String(localized: "更早")) }
-            if cal.isDateInToday(d) { return (0, String(localized: "今天")) }
-            if cal.isDateInYesterday(d) { return (1, String(localized: "昨天")) }
+            guard let d else { return (5, String(localized: "更早", bundle: AppBuild.resources)) }
+            if cal.isDateInToday(d) { return (0, String(localized: "今天", bundle: AppBuild.resources)) }
+            if cal.isDateInYesterday(d) { return (1, String(localized: "昨天", bundle: AppBuild.resources)) }
             let days = cal.dateComponents([.day], from: d, to: now).day ?? 0
-            if days < 7 { return (2, String(localized: "最近 7 天")) }
-            if days < 30 { return (3, String(localized: "最近 30 天")) }
-            return (4, String(localized: "更早"))
+            if days < 7 { return (2, String(localized: "最近 7 天", bundle: AppBuild.resources)) }
+            if days < 30 { return (3, String(localized: "最近 30 天", bundle: AppBuild.resources)) }
+            return (4, String(localized: "更早", bundle: AppBuild.resources))
         }
         return Dictionary(grouping: items) { bucket($0.agent.updatedAt).0 }
             .sorted { $0.key < $1.key }
@@ -608,15 +608,15 @@ struct PreferencesView: View {
         // 整句翻译：动作词单独翻译再嵌进句子，英文大小写和语序都对不上
         if sendKey == "cmdEnter" && !isPhone {
             return switch b {
-            case .interrupt: String(localized: "Agent 运行时，⌘+Enter 会中断。Enter 会插入换行。")
-            case .steer: String(localized: "Agent 运行时，⌘+Enter 会引导当前回合。Enter 会插入换行。")
-            case .queue: String(localized: "Agent 运行时，⌘+Enter 会排队。Enter 会插入换行。")
+            case .interrupt: String(localized: "Agent 运行时，⌘+Enter 会中断。Enter 会插入换行。", bundle: AppBuild.resources)
+            case .steer: String(localized: "Agent 运行时，⌘+Enter 会引导当前回合。Enter 会插入换行。", bundle: AppBuild.resources)
+            case .queue: String(localized: "Agent 运行时，⌘+Enter 会排队。Enter 会插入换行。", bundle: AppBuild.resources)
             }
         }
         return switch b {
-        case .interrupt: String(localized: "Agent 运行时，Enter 会中断。⌘+Enter 会排队。")
-        case .steer: String(localized: "Agent 运行时，Enter 会引导当前回合。⌘+Enter 会排队。")
-        case .queue: String(localized: "Agent 运行时，Enter 会排队。⌘+Enter 会提交。")
+        case .interrupt: String(localized: "Agent 运行时，Enter 会中断。⌘+Enter 会排队。", bundle: AppBuild.resources)
+        case .steer: String(localized: "Agent 运行时，Enter 会引导当前回合。⌘+Enter 会排队。", bundle: AppBuild.resources)
+        case .queue: String(localized: "Agent 运行时，Enter 会排队。⌘+Enter 会提交。", bundle: AppBuild.resources)
         }
     }
     @AppStorage("appearance", store: AppDefaults.store) private var appearance = "system"
@@ -627,7 +627,7 @@ struct PreferencesView: View {
     @AppStorage("menuBarExtra", store: AppDefaults.store) private var menuBarExtra = true
     @AppStorage("terminal.fontSize", store: AppDefaults.store) private var terminalFontSize = 12.0
     @Environment(AppModel.self) private var model
-    @State private var permission = String(localized: "检查中…")
+    @State private var permission = String(localized: "检查中…", bundle: AppBuild.resources)
     @State private var diagnostics: DiagnosticsFile?
     @State private var buildingDiagnostics = false
 
@@ -724,11 +724,11 @@ struct PreferencesView: View {
                     Text("新打开的终端标签生效")
                 }
                 Section {
-                    LabeledContent("Paseo 原生客户端", value: (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?")
-                                   + " (" + (Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "?") + ")")
+                    LabeledContent("Paseo 原生客户端", value: (AppBuild.version ?? "?")
+                                   + " (" + (AppBuild.buildNumber ?? "?") + ")")
                     LabeledContent("对齐官方版本", value: "v0.15.2")
                     ForEach(model.hosts) { h in
-                        LabeledContent(h.label, value: h.serverInfo?.version.map { "daemon v" + $0 } ?? String(localized: "未连接"))
+                        LabeledContent(h.label, value: h.serverInfo?.version.map { "daemon v" + $0 } ?? String(localized: "未连接", bundle: AppBuild.resources))
                     }
                     HStack {
                         Button("导出诊断信息…") {

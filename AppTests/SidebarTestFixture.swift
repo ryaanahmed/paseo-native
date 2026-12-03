@@ -1,7 +1,7 @@
 import Foundation
 import Testing
 @testable import PaseoKit
-@testable import Paseo
+@testable import PaseoUI
 
 @MainActor enum SidebarTestFixture {
     static func model(projects: Int) throws -> AppModel {

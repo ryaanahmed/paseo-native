@@ -3,7 +3,7 @@ import Foundation
 import SwiftUI
 import Testing
 @testable import PaseoKit
-@testable import Paseo
+@testable import PaseoUI
 
 @Suite @MainActor struct UserMessageImageTests {
     @Test func receivingRowLoadsImagesWithoutAnOptimisticPreview() async throws {
@@ -15,8 +15,8 @@ import Testing
             await calls.pixels()
             return Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAECAYAAACzzX7wAAAAEklEQVR4nGPQWJDyHx9moL0CAL+zRWEEDF0GAAAAAElFTkSuQmCC")
         }
-        let window = NSWindow(contentRect: NSRect(x: -10000, y: -10000, width: 420, height: 240),
-                              styleMask: [.borderless], backing: .buffered, defer: false)
+        let window = offscreenWindow(contentRect: NSRect(x: -10000, y: -10000, width: 420, height: 240),
+                              styleMask: [.borderless])
         window.isReleasedWhenClosed = false
         defer { window.close() }
         let row = TimelineRow(id: "remote", turnId: nil, timestamp: Date(),
@@ -31,7 +31,6 @@ import Testing
             }
         })
         window.contentView = view
-        window.orderFront(nil)
         for _ in 0..<100 {
             view.layoutSubtreeIfNeeded()
             if await calls.pixelReads > 0 { break }

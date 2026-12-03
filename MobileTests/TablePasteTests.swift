@@ -1,6 +1,6 @@
 import UIKit
 import Testing
-@testable import Paseo
+@testable import PaseoUI
 
 @Suite(.serialized) @MainActor struct TablePasteTests {
     @Test func longPasteBecomesAnAttachmentBeforeTextLayout() {

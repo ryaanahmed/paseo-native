@@ -45,15 +45,30 @@ Sent images are stored on the connected host through the existing connection, wi
 3. Run `scripts/install-mac.sh`. It builds the Release configuration, installs `/Applications/Paseo Native.app`
    and opens it. It never touches the official `/Applications/Paseo.app`.
 
-Command-line builds need `-skipPackagePluginValidation` (SwiftTerm's build plugin). Tests:
+Command-line builds need `-skipPackagePluginValidation` for SwiftTerm's build plugin.
+
+## Running tests
+
+From the checkout root on a Mac:
 
 ```sh
-cd PaseoKit && swift test
-xcodebuild -project Paseo.xcodeproj -scheme Paseo -destination platform=macOS -skipPackagePluginValidation test
+swift test --package-path PaseoKit
+xcodegen generate
+xcodebuild -project Paseo.xcodeproj -scheme PaseoTests -destination platform=macOS \
+  -configuration Debug -derivedDataPath build.noindex/dbg -skipPackagePluginValidation \
+  CODE_SIGN_IDENTITY=- CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM= \
+  -testLanguage zh-Hans -testRegion CN -parallel-testing-enabled NO \
+  "-skip-testing:PaseoTests/ResponsivenessTests/reportLargeFileAndPreserveNativeSelection()" test
 ```
 
-`PaseoKit/` holds the protocol layer (Noise channel, pairing, client, models) and the `paseo-probe` command-line
-probe; `App/` holds the SwiftUI interface.
+The `PaseoTests` scheme loads `PaseoUI.framework` through `xctest`. It uses a separate preferences suite and
+process-local test host credentials. The Chinese locale matches the interface assertions. The command retains
+the existing exclusion for the large-file performance report, which can stall in Debug.
+
+Build the app with the `Paseo` scheme. Use the `PaseoMobile` scheme for hosted iOS tests on a simulator.
+
+`PaseoKit/` holds the protocol layer and the `paseo-probe` command-line probe. `App/` holds the SwiftUI layer and
+the app entry point.
 
 ## License
 

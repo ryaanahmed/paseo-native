@@ -1,7 +1,7 @@
 import Foundation
 import Testing
 @testable import PaseoKit
-@testable import Paseo
+@testable import PaseoUI
 
 @Suite(.serialized) @MainActor struct HostConnectionSettingsTests {
     @Test func pauseSurvivesModelReloadAndOnlyAffectsSelectedHost() throws {
@@ -10,15 +10,13 @@ import Testing
         let suffix = try #require(ProcessInfo.processInfo.environment["PASEO_HOSTS_KEY"])
         try #require(!suffix.isEmpty)
         let account = "hosts.v1." + suffix
-        let previous = Keychain.load(account)
         let id = "pause-settings-" + UUID().uuidString
         let key = "hostAutoConnectPaused." + id
         let progressKey = "hostReconnectProgress." + id
         defer {
             AppDefaults.store.removeObject(forKey: key)
             AppDefaults.store.removeObject(forKey: progressKey)
-            if let previous { Keychain.save(previous, account: account) }
-            else { Keychain.delete(account) }
+            Keychain.delete(account)
         }
         struct StoredHost: Encodable { let label: String; let offer: PairingOffer }
         let fixtures = [id, id + "-other"].map {

@@ -2,7 +2,7 @@ import Foundation
 import UIKit
 import Testing
 @testable import PaseoKit
-@testable import Paseo
+@testable import PaseoUI
 
 @Suite(.serialized) @MainActor struct EnergyWorkTests {
     @Test func groupBucketMatchesPrecomputedChildren() throws {

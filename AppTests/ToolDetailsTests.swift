@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 import Testing
 @testable import PaseoKit
-@testable import Paseo
+@testable import PaseoUI
 
 @MainActor struct ToolDetailsTests {
     @Test func navigationAndFullOutputSurviveReplacement() throws {
@@ -46,8 +46,8 @@ import Testing
         ]])
         let row = try #require(timeline.rows.first)
         let selection = DetailsTestSelection()
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: CGFloat(width), height: 620),
-                              styleMask: [.borderless], backing: .buffered, defer: false)
+        let window = offscreenWindow(contentRect: NSRect(x: 0, y: 0, width: CGFloat(width), height: 620),
+                              styleMask: [.borderless])
         window.isReleasedWhenClosed = false
         defer { window.close() }
         let view = NSHostingView(rootView: DetailsTestHost(selection: selection, rows: timeline.rows))

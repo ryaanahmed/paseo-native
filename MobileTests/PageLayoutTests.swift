@@ -2,7 +2,7 @@ import UIKit
 import SwiftUI
 import Testing
 @testable import PaseoKit
-@testable import Paseo
+@testable import PaseoUI
 
 /// 默认使用测试样本渲染真实页面；显式开启 PASEO_LAYOUT_LIVE 后补充本机只读页面检查。
 @Suite(.serialized) @MainActor struct PageLayoutTests {

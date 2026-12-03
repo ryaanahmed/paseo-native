@@ -1,7 +1,7 @@
 import SwiftUI
 import Testing
 import UIKit
-@testable import Paseo
+@testable import PaseoUI
 
 @Suite(.serialized) @MainActor struct FileSourceTests {
     private func textView(_ view: UIView) -> UITextView? {

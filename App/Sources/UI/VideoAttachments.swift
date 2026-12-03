@@ -55,11 +55,11 @@ enum VideoPreparationError: LocalizedError {
     case unreadable, tooLarge, tooLong, encoding, messageTooLarge
     var errorDescription: String? {
         switch self {
-        case .unreadable: String(localized: "无法读取视频画面，请选择可播放的 MP4 或 MOV 文件。")
-        case .tooLarge: String(localized: "视频超过 500 MB，请先裁剪需要分析的片段。")
-        case .tooLong: String(localized: "视频超过 3 分钟，请先裁剪需要分析的片段。")
-        case .encoding: String(localized: "无法生成视频画面，请换一个视频重试。")
-        case .messageTooLarge: String(localized: "本次图片和视频画面过多，请减少附件或分开发送。")
+        case .unreadable: String(localized: "无法读取视频画面，请选择可播放的 MP4 或 MOV 文件。", bundle: AppBuild.resources)
+        case .tooLarge: String(localized: "视频超过 500 MB，请先裁剪需要分析的片段。", bundle: AppBuild.resources)
+        case .tooLong: String(localized: "视频超过 3 分钟，请先裁剪需要分析的片段。", bundle: AppBuild.resources)
+        case .encoding: String(localized: "无法生成视频画面，请换一个视频重试。", bundle: AppBuild.resources)
+        case .messageTooLarge: String(localized: "本次图片和视频画面过多，请减少附件或分开发送。", bundle: AppBuild.resources)
         }
     }
 }
@@ -211,7 +211,7 @@ struct ComposerMediaPayload {
 }
 
 @MainActor
-func prepareVideo(into items: Binding<[UploadItem]>, name: String = String(localized: "视频"),
+func prepareVideo(into items: Binding<[UploadItem]>, name: String = String(localized: "视频", bundle: AppBuild.resources),
                   load: @escaping @Sendable () async throws -> VideoSource) {
     let item = UploadItem(name: name, isVideo: true)
     items.wrappedValue.append(item)

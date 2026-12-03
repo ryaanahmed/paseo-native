@@ -4,7 +4,7 @@
 # 补翻译：直接编辑各 Localizable.xcstrings（Xcode 里打开就是表格），或按 docs/i18n.md 的流程批量处理。
 set -euo pipefail
 cd "$(dirname "$0")/.."
-[[ -d Paseo.xcodeproj ]] || xcodegen generate >/dev/null
+xcodegen generate >/dev/null
 OUT=$(mktemp -d)
 xcodebuild -exportLocalizations -project Paseo.xcodeproj -localizationPath "$OUT" -exportLanguage en -skipPackagePluginValidation >/dev/null 2>&1 \
   || { echo "导出文案失败，先确认能正常编译"; exit 1; }

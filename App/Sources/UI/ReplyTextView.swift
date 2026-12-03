@@ -319,12 +319,12 @@ final class ReplyNativeTextView: NSTextView {
               ["http", "https"].contains(url.scheme?.lowercased() ?? "") else { return menu }
         menuURL = url
         menu.addItem(.separator())
-        let inside = NSMenuItem(title: String(localized: "应用内打开"), action: #selector(openMenuLinkInApp), keyEquivalent: "")
+        let inside = NSMenuItem(title: String(localized: "应用内打开", bundle: AppBuild.resources), action: #selector(openMenuLinkInApp), keyEquivalent: "")
         inside.target = self
         if openInApp != nil { menu.addItem(inside) }
-        let outside = NSMenuItem(title: String(localized: "默认浏览器打开"), action: #selector(openMenuLinkExternally), keyEquivalent: "")
+        let outside = NSMenuItem(title: String(localized: "默认浏览器打开", bundle: AppBuild.resources), action: #selector(openMenuLinkExternally), keyEquivalent: "")
         outside.target = self; menu.addItem(outside)
-        let copy = NSMenuItem(title: String(localized: "复制链接"), action: #selector(copyMenuLink), keyEquivalent: "")
+        let copy = NSMenuItem(title: String(localized: "复制链接", bundle: AppBuild.resources), action: #selector(copyMenuLink), keyEquivalent: "")
         copy.target = self; menu.addItem(copy)
         return menu
     }
@@ -347,8 +347,8 @@ final class ReplyNativeTextView: NSTextView {
     private func rebuildButtons() {
         copyButtons.forEach { $0.removeFromSuperview() }
         copyButtons = codes.indices.map { index in
-            let button = NSButton(image: NSImage(systemSymbolName: "doc.on.doc", accessibilityDescription: String(localized: "复制代码"))!, target: self, action: #selector(copyCode(_:)))
-            button.tag = index; button.isBordered = false; button.toolTip = String(localized: "复制代码")
+            let button = NSButton(image: NSImage(systemSymbolName: "doc.on.doc", accessibilityDescription: String(localized: "复制代码", bundle: AppBuild.resources))!, target: self, action: #selector(copyCode(_:)))
+            button.tag = index; button.isBordered = false; button.toolTip = String(localized: "复制代码", bundle: AppBuild.resources)
             addSubview(button)
             return button
         }
@@ -417,7 +417,7 @@ extension ReplyTextCoordinator: UITextViewDelegate {
               let openInApp = (textView as? ReplyNativeTextView)?.openInApp else {
             return UITextItem.MenuConfiguration(menu: defaultMenu)
         }
-        let action = UIAction(title: String(localized: "应用内打开"), image: UIImage(systemName: "globe")) { _ in openInApp(url) }
+        let action = UIAction(title: String(localized: "应用内打开", bundle: AppBuild.resources), image: UIImage(systemName: "globe")) { _ in openInApp(url) }
         return UITextItem.MenuConfiguration(menu: UIMenu(children: [action] + defaultMenu.children))
     }
 }
@@ -493,7 +493,7 @@ final class ReplyNativeTextView: UITextView {
             let button = UIButton(type: .system)
             button.setImage(UIImage(systemName: "doc.on.doc", withConfiguration: UIImage.SymbolConfiguration(pointSize: 11)), for: .normal)
             button.tintColor = UIColor(Theme.muted)
-            button.accessibilityLabel = String(localized: "复制代码")
+            button.accessibilityLabel = String(localized: "复制代码", bundle: AppBuild.resources)
             let code = codes[index].text
             button.addAction(UIAction { _ in Pasteboard.copy(code) }, for: .touchUpInside)
             addSubview(button)

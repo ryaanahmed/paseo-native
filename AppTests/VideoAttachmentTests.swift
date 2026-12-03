@@ -3,7 +3,7 @@ import ImageIO
 import PaseoKit
 import SwiftUI
 import Testing
-@testable import Paseo
+@testable import PaseoUI
 
 struct VideoAttachmentTests {
     @Test func samplingCoversStartAndEndAndBoundsLongClips() throws {

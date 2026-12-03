@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 import Testing
 @testable import PaseoKit
-@testable import Paseo
+@testable import PaseoUI
 
 private final class ReplayBundleToken: NSObject {}
 
@@ -49,7 +49,7 @@ private final class ReplayBundleToken: NSObject {}
             let host = HostStore(offer: .direct(serverId: "replay-test", endpoint: "localhost:1", useTls: false, password: nil), label: "回放测试", clientId: "test", appVersion: "test")
             host.agents["replay"] = try #require(Agent(["id": "replay", "status": "running", "title": "固定流回放", "cwd": "/test/replay"]))
             let model = AppModel(testHosts: [host])
-            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 700), styleMask: [.borderless], backing: .buffered, defer: false)
+            let window = offscreenWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 700), styleMask: [.borderless])
             window.isReleasedWhenClosed = false
             defer { window.close() }
             let view = NSHostingView(rootView: AgentView(host: host, agentId: "replay", workspace: nil).environment(model).environment(\.colorScheme, .light).background(Color.white))
@@ -73,7 +73,7 @@ private final class ReplayBundleToken: NSObject {}
             #expect(host.timelines["replay"]?.rows.isEmpty == false)
             let bitmap = try #require(view.bitmapImageRepForCachingDisplay(in: view.bounds))
             view.cacheDisplay(in: view.bounds, to: bitmap)
-            try #require(bitmap.representation(using: .png, properties: [:])).write(to: URL(fileURLWithPath: "/tmp/paseo-replay-\(name).png"))
+            try #require(bitmap.representation(using: .png, properties: [:])).write(to: FileManager.default.temporaryDirectory.appendingPathComponent("paseo-replay-\(name).png"))
             print("STREAM_REPLAY \(name) events=\(steps) layoutElapsed=\(start.duration(to: clock.now))")
         }
     }

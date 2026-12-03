@@ -32,7 +32,7 @@ struct ProviderSubagentTab: View {
             }
             bottomBar
         }
-        .navigationTitle(subagent?.label ?? String(localized: "子代理"))
+        .navigationTitle(subagent?.label ?? String(localized: "子代理", bundle: AppBuild.resources))
         #if os(macOS)
         .navigationSubtitle(subagent?.detail ?? parent?.displayTitle ?? "")
         #endif

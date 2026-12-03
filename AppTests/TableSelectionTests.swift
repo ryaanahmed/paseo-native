@@ -1,5 +1,5 @@
 import Testing
-@testable import Paseo
+@testable import PaseoUI
 
 @MainActor struct TableSelectionTests {
     @Test func reversedRectanglePreservesRowsAndColumns() {

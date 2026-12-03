@@ -1,7 +1,7 @@
 import Foundation
 import Testing
 import UniformTypeIdentifiers
-@testable import Paseo
+@testable import PaseoUI
 
 struct ImageExportTests {
     @Test func namesComeFromPathOrURLWithRealExtension() {

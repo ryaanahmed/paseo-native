@@ -7,10 +7,10 @@ enum OverviewLane: String, CaseIterable, Identifiable {
     var id: String { rawValue }
     var title: String {
         switch self {
-        case .input: String(localized: "待输入")
-        case .running: String(localized: "运行中")
-        case .review: String(localized: "待查看")
-        case .done: String(localized: "已完成")
+        case .input: String(localized: "待输入", bundle: AppBuild.resources)
+        case .running: String(localized: "运行中", bundle: AppBuild.resources)
+        case .review: String(localized: "待查看", bundle: AppBuild.resources)
+        case .done: String(localized: "已完成", bundle: AppBuild.resources)
         }
     }
     static func of(_ agent: Agent) -> Self {

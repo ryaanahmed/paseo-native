@@ -182,9 +182,9 @@ private struct HoverableMarkdownText: View {
             }
             .accessibilityActions {
                 ForEach(webURLs, id: \.self) { url in
-                    Button(String(localized: "应用内打开：\(url.absoluteString)")) { openInApp?(url) }
-                    Button(String(localized: "默认浏览器打开：\(url.absoluteString)")) { NSWorkspace.shared.open(url) }
-                    Button(String(localized: "复制链接：\(url.absoluteString)")) { Pasteboard.copy(url.absoluteString) }
+                    Button(String(localized: "应用内打开：\(url.absoluteString)", bundle: AppBuild.resources)) { openInApp?(url) }
+                    Button(String(localized: "默认浏览器打开：\(url.absoluteString)", bundle: AppBuild.resources)) { NSWorkspace.shared.open(url) }
+                    Button(String(localized: "复制链接：\(url.absoluteString)", bundle: AppBuild.resources)) { Pasteboard.copy(url.absoluteString) }
                 }
             }
             .onContinuousHover { phase in
@@ -737,7 +737,7 @@ enum MarkdownBlock {
 enum ImageSnapshotCache {
     private static let dir: URL = {
         let base = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
-        let d = base.appendingPathComponent(Bundle.main.bundleIdentifier ?? "Paseo", isDirectory: true)
+        let d = base.appendingPathComponent(AppBuild.applicationIdentifier ?? "Paseo", isDirectory: true)
             .appendingPathComponent("ImageSnapshots", isDirectory: true)
         try? FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
         prune(d)
@@ -815,7 +815,7 @@ struct MarkdownImage: View {
             // 拖出时要先声明文件类型；字节刚读过，一般直接命中缓存。
             if cg != nil, let data = await source.load(), !Task.isCancelled { exportType = ImageExport.type(of: data) }
         }
-        .help(alt.isEmpty ? String(localized: "点击放大") : String(localized: "\(alt)（点击放大）"))
+        .help(alt.isEmpty ? String(localized: "点击放大", bundle: AppBuild.resources) : String(localized: "\(alt)（点击放大）", bundle: AppBuild.resources))
         .imageLightbox($lightbox, namespace: lightboxNS)
     }
 
@@ -859,7 +859,7 @@ struct MarkdownImage: View {
     private func placeholder(loading: Bool) -> some View {
         HStack(spacing: 8) {
             if loading { ProgressView().controlSize(.small) } else { Image(systemName: "photo") }
-            Text(alt.isEmpty || alt == "Image" ? String(localized: "图片（无法预览）") : alt).lineLimit(1)
+            Text(alt.isEmpty || alt == "Image" ? String(localized: "图片（无法预览）", bundle: AppBuild.resources) : alt).lineLimit(1)
         }
         .font(.system(size: 12))
         .foregroundStyle(Theme.muted)

@@ -108,7 +108,7 @@ private struct ZeroSubAccountCard: View {
                 }
             }
             HStack {
-                Text(account.label ?? String(localized: "账号 \(number)"))
+                Text(account.label ?? String(localized: "账号 \(number)", bundle: AppBuild.resources))
                 Spacer()
                 Text(status).foregroundStyle(.secondary)
             }
@@ -120,7 +120,7 @@ private struct ZeroSubAccountCard: View {
             ForEach(account.windows) { window in
                 VStack(alignment: .leading, spacing: 4) {
                     HStack {
-                        Text(window.label ?? String(localized: "用量窗口"))
+                        Text(window.label ?? String(localized: "用量窗口", bundle: AppBuild.resources))
                         Spacer()
                         Text("\(Int(window.usedPercent.rounded()))% 已用").monospacedDigit()
                     }

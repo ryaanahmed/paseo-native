@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 import Testing
 @testable import PaseoKit
-@testable import Paseo
+@testable import PaseoUI
 
 @Suite(.serialized) @MainActor struct InterfaceEvidenceTests {
     @Test func questionAndAnswerLayout() async throws {
@@ -37,14 +37,13 @@ import Testing
 
     @Test func macComposerLargePasteAndEditing() async throws {
         let state = MacComposerPerformanceState()
-        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 740, height: 400),
-                              styleMask: [.titled], backing: .buffered, defer: false)
+        let window = offscreenWindow(contentRect: CGRect(x: 0, y: 0, width: 740, height: 400),
+                              styleMask: [.titled])
         window.isReleasedWhenClosed = false
         defer { window.close() }
         let host = NSHostingView(rootView: MacComposerPerformanceFixture(state: state))
         host.sizingOptions = []
         window.contentView = host
-        window.makeKeyAndOrderFront(nil)
         host.layoutSubtreeIfNeeded()
         func editor(in view: NSView) -> MacComposerEditor? {
             (view as? MacComposerEditor) ?? view.subviews.lazy.compactMap { editor(in: $0) }.first
@@ -468,7 +467,7 @@ import Testing
     }
 
     private func capture<V: View>(_ content: V, width: Int, height: Int = 620, name: String, dark: Bool = false) async throws {
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: width, height: height), styleMask: [.borderless], backing: .buffered, defer: false)
+        let window = offscreenWindow(contentRect: NSRect(x: 0, y: 0, width: width, height: height), styleMask: [.borderless])
         window.isReleasedWhenClosed = false
         defer { window.close() }
         let view = NSHostingView(rootView: content.environment(\.colorScheme, dark ? .dark : .light).background(dark ? Color.black : Color.white))
@@ -480,7 +479,7 @@ import Testing
         view.layoutSubtreeIfNeeded()
         let bitmap = try #require(view.bitmapImageRepForCachingDisplay(in: view.bounds))
         view.cacheDisplay(in: view.bounds, to: bitmap)
-        try #require(bitmap.representation(using: .png, properties: [:])).write(to: URL(fileURLWithPath: "/tmp/paseo-\(name)-\(width).png"))
+        try #require(bitmap.representation(using: .png, properties: [:])).write(to: FileManager.default.temporaryDirectory.appendingPathComponent("paseo-\(name)-\(width).png"))
     }
 }
 

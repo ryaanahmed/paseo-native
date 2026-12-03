@@ -14,7 +14,7 @@ BUILT="build.noindex/rel/Build/Products/Release/Paseo.app"
 LS=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
 
 if [[ "${1:-}" != "--no-build" ]]; then
-  [[ -d Paseo.xcodeproj ]] || xcodegen generate
+  xcodegen generate
   # Build number = commit count: macOS caches app icons (Dock, Stage Manager) per bundle version,
   # so an unchanged "1" keeps showing an old icon after the icon changes.
   xcodebuild -project Paseo.xcodeproj -scheme Paseo -destination 'platform=macOS' -configuration Release \

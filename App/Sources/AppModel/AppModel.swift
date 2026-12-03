@@ -60,9 +60,9 @@ enum SidebarSort: String, CaseIterable, Codable {
     /// "手动" keeps the order the user dragged projects and workspaces into (official sidebar-order-store).
     var label: String {
         switch self {
-        case .updated: String(localized: "最近活动")
-        case .created: String(localized: "创建时间")
-        case .manual: String(localized: "手动（拖动排序）")
+        case .updated: String(localized: "最近活动", bundle: AppBuild.resources)
+        case .created: String(localized: "创建时间", bundle: AppBuild.resources)
+        case .manual: String(localized: "手动（拖动排序）", bundle: AppBuild.resources)
         }
     }
 }
@@ -82,7 +82,7 @@ struct ReviewComment: Identifiable, Hashable {
 enum SidebarGrouping: String, CaseIterable, Codable {
     case project, status
 
-    var label: String { self == .project ? String(localized: "按项目") : String(localized: "按状态") }
+    var label: String { self == .project ? String(localized: "按项目", bundle: AppBuild.resources) : String(localized: "按状态", bundle: AppBuild.resources) }
 }
 
 /// One sidebar group: a project on one machine (or a status, or the pinned section), with its top-level sessions.
@@ -246,15 +246,16 @@ final class AppModel {
         didSet { AppDefaults.store.set(try? JSONEncoder().encode(draftWorkspace), forKey: "draftWorkspace") }
     }
 
-    private static let hostsKey: String = {
+    static let hostsKey: String = {
         #if DEBUG
         // 截图 / 演示：PASEO_HOSTS_KEY=<名字> 用单独的钥匙串条目存机器列表，不读也不覆盖日常用的那份
         if let k = ProcessInfo.processInfo.environment["PASEO_HOSTS_KEY"], !k.isEmpty { return "hosts.v1." + k }
         #endif
+        if AppDefaults.isTesting { return "hosts.v1.testing" }
         return "hosts.v1"
     }()
     private let clientId: String
-    private let appVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.1.0"
+    private let appVersion = AppBuild.version ?? "0.1.0"
 
     private struct StoredHost: Codable {
         var label: String
@@ -296,7 +297,7 @@ final class AppModel {
         }
         #if DEBUG
         // Development: seed a machine from the environment so the link never has to be typed or shown.
-        if let link = ProcessInfo.processInfo.environment["PASEO_PAIRING"], !link.isEmpty,
+        if !AppDefaults.isTesting, let link = ProcessInfo.processInfo.environment["PASEO_PAIRING"], !link.isEmpty,
            let offer = try? PairingOffer.parse(link), host(offer.serverId) == nil {
             try? addHost(link: link, label: ProcessInfo.processInfo.environment["PASEO_LABEL"] ?? "本机", password: nil)
         }
@@ -393,12 +394,12 @@ final class AppModel {
                 }
             }
         case .status:
-            let names: [StatusBucket: String] = [.needsInput: String(localized: "需要输入"), .failed: String(localized: "失败"), .running: String(localized: "运行中"), .attention: String(localized: "待查看"), .done: String(localized: "已完成")]
+            let names: [StatusBucket: String] = [.needsInput: String(localized: "需要输入", bundle: AppBuild.resources), .failed: String(localized: "失败", bundle: AppBuild.resources), .running: String(localized: "运行中", bundle: AppBuild.resources), .attention: String(localized: "待查看", bundle: AppBuild.resources), .done: String(localized: "已完成", bundle: AppBuild.resources)]
             let byBucket = Dictionary(grouping: rest) { $0.bucket }
             for b in byBucket.keys.sorted() {
                 let list = (byBucket[b] ?? []).sorted { $0.key > $1.key }
                 out.append(SessionGroup(id: "status:" + b.rawValue, serverId: list[0].host.id, name: names[b] ?? b.rawValue,
-                                        hostLabel: multiHost ? String(localized: "全部主机") : list[0].host.label, kind: .status(b), rows: rowsOf(list)))
+                                        hostLabel: multiHost ? String(localized: "全部主机", bundle: AppBuild.resources) : list[0].host.label, kind: .status(b), rows: rowsOf(list)))
             }
         }
         if sort == .manual, case .project = grouping {
@@ -410,7 +411,7 @@ final class AppModel {
             out = Self.manualOrder(out, order: projectOrder) { $0.id }
         }
         if !pinned.isEmpty {
-            out.insert(SessionGroup(id: "pinned", serverId: pinned[0].host.id, name: String(localized: "置顶"), hostLabel: "", kind: .pinned,
+            out.insert(SessionGroup(id: "pinned", serverId: pinned[0].host.id, name: String(localized: "置顶", bundle: AppBuild.resources), hostLabel: "", kind: .pinned,
                                     rows: rowsOf(pinned)), at: 0)
         }
         return out
@@ -599,7 +600,7 @@ final class AppModel {
             (wsId, _) = try await host.createWorkspace(source: ["kind": "directory", "path": .string(project.rootPath),
                                                                 "projectId": .string(project.id)])
         }
-        guard let wsId else { throw HostStore.ActionError.rejected(String(localized: "没有拿到工作区")) }
+        guard let wsId else { throw HostStore.ActionError.rejected(String(localized: "没有拿到工作区", bundle: AppBuild.resources)) }
         select(.draft(UUID().uuidString), in: WorkspaceRef(serverId: host.id, workspaceId: wsId))
     }
 
@@ -1081,7 +1082,7 @@ final class AppModel {
                                                          expectedServerId: "")
         let info = await c.serverInfo
         await c.close()
-        guard let serverId = info?.serverId, !serverId.isEmpty else { throw HostStore.ActionError.rejected(String(localized: "没有拿到这台机器的 ID")) }
+        guard let serverId = info?.serverId, !serverId.isEmpty else { throw HostStore.ActionError.rejected(String(localized: "没有拿到这台机器的 ID", bundle: AppBuild.resources)) }
         let offer = PairingOffer.direct(serverId: serverId, endpoint: endpoint, useTls: useTls, password: pw)
         if let existing = host(serverId) {
             // Already paired through the relay: keep that connection, just remember the name.
@@ -1159,7 +1160,7 @@ final class AppModel {
             if host.state == .connected, let a = host.agents[ref.agentId], isReply || !a.pendingPermissions.isEmpty { break }
             try? await Task.sleep(for: .milliseconds(500))
         }
-        let title = host.agents[ref.agentId]?.displayTitle ?? String(localized: "会话")
+        let title = host.agents[ref.agentId]?.displayTitle ?? String(localized: "会话", bundle: AppBuild.resources)
         do {
             switch action {
             case .reply(let text):
@@ -1173,11 +1174,11 @@ final class AppModel {
                 let target = requestId.flatMap { id in pending.first { $0.id == id } }
                 guard let request = target, request.kind != "question", request.kind != "plan" else {
                     if requestId != nil, target == nil {
-                        NotificationManager.shared.postFailure(String(localized: "已经处理过了 · \(title)"), body: String(localized: "通知里的这个请求已经不在等你批准了。"), ref: ref)
+                        NotificationManager.shared.postFailure(String(localized: "已经处理过了 · \(title)", bundle: AppBuild.resources), body: String(localized: "通知里的这个请求已经不在等你批准了。", bundle: AppBuild.resources), ref: ref)
                     } else if Self.userCanSee {
                         open(ref)
                     } else {
-                        NotificationManager.shared.postFailure(String(localized: "要在 App 里处理 · \(title)"), body: String(localized: "这是问题、计划或多个请求，点这里打开会话。"), ref: ref)
+                        NotificationManager.shared.postFailure(String(localized: "要在 App 里处理 · \(title)", bundle: AppBuild.resources), body: String(localized: "这是问题、计划或多个请求，点这里打开会话。", bundle: AppBuild.resources), ref: ref)
                     }
                     return
                 }
@@ -1191,7 +1192,7 @@ final class AppModel {
                 try await host.respond(to: request, agentId: ref.agentId, response: response)
             }
         } catch {
-            NotificationManager.shared.postFailure(String(localized: "没能完成 · \(title)"), body: "\(error)", ref: ref)
+            NotificationManager.shared.postFailure(String(localized: "没能完成 · \(title)", bundle: AppBuild.resources), body: "\(error)", ref: ref)
         }
     }
 
@@ -1217,7 +1218,7 @@ final class AppModel {
                 let pending = store.agents[e.agentId]?.pendingPermissions ?? []
                 let requestId = e.reason == "permission" && pending.count == 1 ? pending.first?.id : nil
                 let agent = store.agents[e.agentId]
-                let agentTitle = agent?.displayTitle ?? String(localized: "会话")
+                let agentTitle = agent?.displayTitle ?? String(localized: "会话", bundle: AppBuild.resources)
                 let workspace = agent?.workspaceId.flatMap { store.workspaces[$0] }
                 let workspaceTitle = workspace?.title.flatMap { $0.isEmpty ? nil : $0 } ?? agentTitle
                 NotificationManager.shared.post(e, hostLabel: store.label, workspaceTitle: workspaceTitle, agentTitle: agentTitle,

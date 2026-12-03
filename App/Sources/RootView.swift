@@ -30,7 +30,7 @@ struct RootView: View {
             VStack(spacing: 0) {
                 if let source = model.messageReturnSource {
                     Button { model.returnToMessageSource() } label: {
-                        Label("返回：\(model.host(source.serverId)?.agents[source.agentId]?.displayTitle ?? String(localized: "来源会话"))", systemImage: "arrow.uturn.backward")
+                        Label("返回：\(model.host(source.serverId)?.agents[source.agentId]?.displayTitle ?? String(localized: "来源会话", bundle: AppBuild.resources))", systemImage: "arrow.uturn.backward")
                             .lineLimit(1).frame(maxWidth: .infinity, alignment: .leading).padding(10)
                     }.buttonStyle(.plain)
                 }

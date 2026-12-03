@@ -28,7 +28,7 @@ struct IsolationPicker: View {
             } label: {
                 Chip {
                     Image(systemName: choice == nil ? "folder" : "arrow.triangle.branch")
-                    Text(choice.map { String(localized: "worktree · 从 \($0.label)") } ?? String(localized: "项目目录"))
+                    Text(choice.map { String(localized: "worktree · 从 \($0.label)", bundle: AppBuild.resources) } ?? String(localized: "项目目录", bundle: AppBuild.resources))
                 }
             }
             .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
@@ -166,13 +166,13 @@ struct AddProjectView: View {
 
     private var title: String {
         switch page {
-        case .host: String(localized: "选择机器")
-        case .method: String(localized: "添加项目")
-        case .directory: String(localized: "搜索目录")
-        case .githubSearch: String(localized: "从 GitHub 克隆")
-        case .githubLocation: String(localized: "克隆到哪里")
-        case .newParent: String(localized: "选择父目录")
-        case .newName: String(localized: "目录名")
+        case .host: String(localized: "选择机器", bundle: AppBuild.resources)
+        case .method: String(localized: "添加项目", bundle: AppBuild.resources)
+        case .directory: String(localized: "搜索目录", bundle: AppBuild.resources)
+        case .githubSearch: String(localized: "从 GitHub 克隆", bundle: AppBuild.resources)
+        case .githubLocation: String(localized: "克隆到哪里", bundle: AppBuild.resources)
+        case .newParent: String(localized: "选择父目录", bundle: AppBuild.resources)
+        case .newName: String(localized: "目录名", bundle: AppBuild.resources)
         }
     }
 
@@ -190,15 +190,15 @@ struct AddProjectView: View {
             }
         case .method:
             List {
-                row(String(localized: "搜索目录"), subtitle: String(localized: "在「\(host?.label ?? "")」上找一个已有的目录"), icon: "magnifyingglass") { stack.append(.directory) }
+                row(String(localized: "搜索目录", bundle: AppBuild.resources), subtitle: String(localized: "在「\(host?.label ?? "")」上找一个已有的目录", bundle: AppBuild.resources), icon: "magnifyingglass") { stack.append(.directory) }
                 #if os(macOS)
                 if isLocalHost {
-                    row(String(localized: "在访达中选择"), subtitle: String(localized: "用系统的文件夹选择器，也可以在里面新建文件夹"), icon: "folder") { browse() }
+                    row(String(localized: "在访达中选择", bundle: AppBuild.resources), subtitle: String(localized: "用系统的文件夹选择器，也可以在里面新建文件夹", bundle: AppBuild.resources), icon: "folder") { browse() }
                 }
                 #endif
-                row(String(localized: "从 GitHub 克隆"), subtitle: can("projectGithubClone") ? (can("workspaceGithubRepositorySearch") ? String(localized: "搜索你 GitHub 账号能访问的仓库") : String(localized: "填写 GitHub 地址或 owner/repo")) : String(localized: "先升级这台机器上的 Paseo"),
+                row(String(localized: "从 GitHub 克隆", bundle: AppBuild.resources), subtitle: can("projectGithubClone") ? (can("workspaceGithubRepositorySearch") ? String(localized: "搜索你 GitHub 账号能访问的仓库", bundle: AppBuild.resources) : String(localized: "填写 GitHub 地址或 owner/repo", bundle: AppBuild.resources)) : String(localized: "先升级这台机器上的 Paseo", bundle: AppBuild.resources),
                     icon: "arrow.down.circle", disabled: !can("projectGithubClone")) { stack.append(.githubSearch) }
-                row(String(localized: "新建目录"), subtitle: can("projectCreateDirectory") ? String(localized: "在「\(host?.label ?? "")」上建一个空目录") : String(localized: "先升级这台机器上的 Paseo"),
+                row(String(localized: "新建目录", bundle: AppBuild.resources), subtitle: can("projectCreateDirectory") ? String(localized: "在「\(host?.label ?? "")」上建一个空目录", bundle: AppBuild.resources) : String(localized: "先升级这台机器上的 Paseo", bundle: AppBuild.resources),
                     icon: "folder.badge.plus", disabled: !can("projectCreateDirectory")) { stack.append(.newParent) }
                 if loadingRecentFolders || !recentFolders.isEmpty {
                     Section {
@@ -214,13 +214,13 @@ struct AddProjectView: View {
                 }
             }
         case .directory:
-            searchField(String(localized: "搜索目录或输入路径"))
+            searchField(String(localized: "搜索目录或输入路径", bundle: AppBuild.resources))
             List {
-                if isPath(query) { row(query, subtitle: String(localized: "打开这个路径"), icon: "arrow.right.circle") { add(query) } }
+                if isPath(query) { row(query, subtitle: String(localized: "打开这个路径", bundle: AppBuild.resources), icon: "arrow.right.circle") { add(query) } }
                 ForEach(directoryCandidates, id: \.self) { p in row(abbreviate(p), subtitle: nil, icon: "folder") { add(p) } }
             }
         case .githubSearch:
-            searchField(String(localized: "搜索或填写 GitHub 仓库（地址或 owner/repo）"))
+            searchField(String(localized: "搜索或填写 GitHub 仓库（地址或 owner/repo）", bundle: AppBuild.resources))
             List {
                 ForEach(manualRepoChoices, id: \.0) { label, repo, name, proto, sub in
                     row(label, subtitle: sub, icon: "link") { stack.append(.githubLocation(repo: repo, name: name, proto: proto)) }
@@ -236,20 +236,20 @@ struct AddProjectView: View {
                 }
             }
         case .githubLocation(let repo, let name, let proto):
-            searchField(String(localized: "搜索父目录或输入路径"))
+            searchField(String(localized: "搜索父目录或输入路径", bundle: AppBuild.resources))
             List {
                 ForEach(parentCandidates, id: \.self) { parent in
                     let target = (parent as NSString).appendingPathComponent(name)
                     let exists = existingTargets.contains((target as NSString).standardizingPath)
-                    row(abbreviate(target), subtitle: exists ? String(localized: "已经存在") : String(localized: "父目录：\(abbreviate(parent))"), icon: "folder", disabled: exists) {
+                    row(abbreviate(target), subtitle: exists ? String(localized: "已经存在", bundle: AppBuild.resources) : String(localized: "父目录：\(abbreviate(parent))", bundle: AppBuild.resources), icon: "folder", disabled: exists) {
                         clone(repo, proto: proto, parent: parent)
                     }
                 }
             }
         case .newParent:
-            searchField(String(localized: "搜索父目录或输入路径"))
+            searchField(String(localized: "搜索父目录或输入路径", bundle: AppBuild.resources))
             List {
-                if isPath(query) { row(query, subtitle: String(localized: "用这个目录作父目录"), icon: "arrow.right.circle") { newName = ""; stack.append(.newName(parent: query)) } }
+                if isPath(query) { row(query, subtitle: String(localized: "用这个目录作父目录", bundle: AppBuild.resources), icon: "arrow.right.circle") { newName = ""; stack.append(.newName(parent: query)) } }
                 ForEach(directoryCandidates, id: \.self) { p in
                     row(abbreviate(p), subtitle: nil, icon: "folder") { newName = ""; stack.append(.newName(parent: p)) }
                 }
@@ -347,12 +347,12 @@ struct AddProjectView: View {
             var name = (q as NSString).lastPathComponent
             if name.hasSuffix(".git") { name.removeLast(4) }
             guard !repos.contains(where: { $0.cloneUrl == q }) else { return [] }
-            return [(q, q, name, nil, String(localized: "克隆这个仓库地址"))]
+            return [(q, q, name, nil, String(localized: "克隆这个仓库地址", bundle: AppBuild.resources))]
         }
         let parts = q.split(separator: "/")
         guard parts.count == 2, !repos.contains(where: { $0.nameWithOwner.lowercased() == q.lowercased() }) else { return [] }
         let name = String(parts[1])
-        return [(String(localized: "\(q)（HTTPS）"), q, name, "https", String(localized: "用 HTTPS 克隆 \(q)")), (String(localized: "\(q)（SSH）"), q, name, "ssh", String(localized: "用 SSH 克隆 \(q)"))]
+        return [(String(localized: "\(q)（HTTPS）", bundle: AppBuild.resources), q, name, "https", String(localized: "用 HTTPS 克隆 \(q)", bundle: AppBuild.resources)), (String(localized: "\(q)（SSH）", bundle: AppBuild.resources), q, name, "ssh", String(localized: "用 SSH 克隆 \(q)", bundle: AppBuild.resources))]
     }
 
     private func recentFolderSubtitle(_ s: ProjectSuggestion) -> String {
@@ -402,7 +402,7 @@ struct AddProjectView: View {
         case .githubSearch:
             guard can("workspaceGithubRepositorySearch") else { repos = []; repoNote = nil; return }
             do { (repos, repoNote) = try await host.searchGitHubRepositories(query) }
-            catch { repos = []; repoNote = String(localized: "搜索 GitHub 仓库失败：\(error)") }
+            catch { repos = []; repoNote = String(localized: "搜索 GitHub 仓库失败：\(error)", bundle: AppBuild.resources) }
         default: break
         }
     }
@@ -432,24 +432,24 @@ struct AddProjectView: View {
         panel.canChooseDirectories = true
         panel.canChooseFiles = false
         panel.canCreateDirectories = true
-        panel.prompt = String(localized: "添加")
+        panel.prompt = String(localized: "添加", bundle: AppBuild.resources)
         guard panel.runModal() == .OK, let url = panel.url else { return }
         add(url.path)
     }
     #endif
 
     private func add(_ path: String) {
-        run(String(localized: "正在添加项目…")) { try await $0.addProject(cwd: expand(path)) }
+        run(String(localized: "正在添加项目…", bundle: AppBuild.resources)) { try await $0.addProject(cwd: expand(path)) }
     }
 
     private func create(_ parent: String) {
-        guard validName else { error = String(localized: "请输入目录名"); return }
-        run(String(localized: "正在新建目录…")) { try await $0.createProjectDirectory(parent: expand(parent), name: newName.trimmingCharacters(in: .whitespaces)) }
+        guard validName else { error = String(localized: "请输入目录名", bundle: AppBuild.resources); return }
+        run(String(localized: "正在新建目录…", bundle: AppBuild.resources)) { try await $0.createProjectDirectory(parent: expand(parent), name: newName.trimmingCharacters(in: .whitespaces)) }
     }
 
     private func clone(_ repo: String, proto: String?, parent: String) {
         lastCloneParent = parent
-        run(String(localized: "正在克隆，可能要几分钟…")) { try await $0.cloneGitHubRepository(repo, protocol: proto, parent: expand(parent)) }
+        run(String(localized: "正在克隆，可能要几分钟…", bundle: AppBuild.resources)) { try await $0.cloneGitHubRepository(repo, protocol: proto, parent: expand(parent)) }
     }
 
     /// Runs the step, then opens a new chat in the project (official: new-workspace page for it).
@@ -460,7 +460,7 @@ struct AddProjectView: View {
         Task {
             do {
                 let project = try await work(host)
-                guard let project else { throw HostStore.ActionError.rejected(String(localized: "没有拿到项目信息")) }
+                guard let project else { throw HostStore.ActionError.rejected(String(localized: "没有拿到项目信息", bundle: AppBuild.resources)) }
                 let existing = host.workspaces.values.first { $0.projectId == project.id && $0.directory == project.rootPath }
                 var wsId = existing?.id
                 if wsId == nil {
@@ -591,7 +591,7 @@ struct WorkspaceDialogs: ViewModifier {
             .alert("无法归档「\(blocked?.name ?? "")」", isPresented: Binding(get: { blocked != nil }, set: { if !$0 { blocked = nil } })) {
                 Button("好") {}
             } message: {
-                Text(blocked.map { String(localized: "读不到这个 worktree 的 git 状态，为避免删掉未保存的改动，暂不归档。\n\($0.message)") } ?? "")
+                Text(blocked.map { String(localized: "读不到这个 worktree 的 git 状态，为避免删掉未保存的改动，暂不归档。\n\($0.message)", bundle: AppBuild.resources) } ?? "")
             }
             .task(id: archiving?.id) { await prepareArchive() }
     }
@@ -620,30 +620,30 @@ struct WorkspaceDialogs: ViewModifier {
 
     private var archiveWarning: String {
         guard let w = confirming else { return "" }
-        let base = w.kind == "worktree" ? worktreeWarning(w) : String(localized: "里面的会话会一起归档，正在运行的会被停止。")
+        let base = w.kind == "worktree" ? worktreeWarning(w) : String(localized: "里面的会话会一起归档，正在运行的会被停止。", bundle: AppBuild.resources)
         // 列出会被归档的会话，正在运行的标出来，防止点错行
         guard let h = host(of: w) else { return base }
         let agents = AppModel.liveAgents(in: w, host: h)
             .sorted { ($0.status == .running ? 0 : 1) < ($1.status == .running ? 0 : 1) }
         guard !agents.isEmpty else { return base }
-        let names = agents.prefix(5).map { $0.status == .running ? String(localized: "「\($0.displayTitle)」（运行中）") : String(localized: "「\($0.displayTitle)」") }
-        let more = agents.count > 5 ? String(localized: "等 \(agents.count) 个会话") : ""
-        return base + "\n" + String(localized: "包括：\(names.joined(separator: String(localized: "、", comment: "列举时的分隔符（顿号）")))\(more)")
+        let names = agents.prefix(5).map { $0.status == .running ? String(localized: "「\($0.displayTitle)」（运行中）", bundle: AppBuild.resources) : String(localized: "「\($0.displayTitle)」", bundle: AppBuild.resources) }
+        let more = agents.count > 5 ? String(localized: "等 \(agents.count) 个会话", bundle: AppBuild.resources) : ""
+        return base + "\n" + String(localized: "包括：\(names.joined(separator: String(localized: "、", bundle: AppBuild.resources, comment: "列举时的分隔符（顿号）")))\(more)", bundle: AppBuild.resources)
     }
 
     private func host(of w: Workspace) -> HostStore? { model.hosts.first { $0.workspaces[w.id] != nil } }
 
     /// worktree 归档会删除目录：按现查结果列出会丢的东西。
     private func worktreeWarning(_ w: Workspace) -> String {
-        let sessions = String(localized: "里面的会话也会一起归档，正在运行的会被停止。")
+        let sessions = String(localized: "里面的会话也会一起归档，正在运行的会被停止。", bundle: AppBuild.resources)
         // 确认框只在现查成功后才弹，这里一定有结果；万一没有就按有改动提示。
         let risk = worktreeRisk ?? WorktreeArchiveRisk(isDirty: true, unpushedCommits: 0)
         var lost: [String] = []
-        if risk.isDirty { lost.append(String(localized: "未提交的改动（含新文件）")) }
-        if risk.unpushedCommits > 0 { lost.append(String(localized: "\(risk.unpushedCommits) 个未推送的提交")) }
-        guard !lost.isEmpty else { return String(localized: "归档会删除这个 worktree 目录（没有未提交的改动和未推送的提交）。") + "\n" + sessions }
-        let list = lost.joined(separator: String(localized: "、", comment: "列举时的分隔符（顿号）"))
-        return String(localized: "这个 worktree 还有\(list)，归档会删除它，这些都会丢失。") + "\n" + sessions
+        if risk.isDirty { lost.append(String(localized: "未提交的改动（含新文件）", bundle: AppBuild.resources)) }
+        if risk.unpushedCommits > 0 { lost.append(String(localized: "\(risk.unpushedCommits) 个未推送的提交", bundle: AppBuild.resources)) }
+        guard !lost.isEmpty else { return String(localized: "归档会删除这个 worktree 目录（没有未提交的改动和未推送的提交）。", bundle: AppBuild.resources) + "\n" + sessions }
+        let list = lost.joined(separator: String(localized: "、", bundle: AppBuild.resources, comment: "列举时的分隔符（顿号）"))
+        return String(localized: "这个 worktree 还有\(list)，归档会删除它，这些都会丢失。", bundle: AppBuild.resources) + "\n" + sessions
     }
 }
 
@@ -823,7 +823,7 @@ struct ImportSessionView: View {
                 dismiss()
                 try? await Task.sleep(for: .milliseconds(300))
                 model.open(AgentRef(serverId: host.id, agentId: id))
-            } catch { self.error = String(localized: "导入失败：\(error)") }
+            } catch { self.error = String(localized: "导入失败：\(error)", bundle: AppBuild.resources) }
             importing = nil
         }
     }

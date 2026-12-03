@@ -96,11 +96,11 @@ struct StatusDot: View {
 
     private var accessibilityText: String {
         switch bucket {
-        case .needsInput: String(localized: "需要输入")
-        case .failed: String(localized: "失败")
-        case .running: String(localized: "运行中")
-        case .attention: String(localized: "待查看")
-        case .done: String(localized: "已完成")
+        case .needsInput: String(localized: "需要输入", bundle: AppBuild.resources)
+        case .failed: String(localized: "失败", bundle: AppBuild.resources)
+        case .running: String(localized: "运行中", bundle: AppBuild.resources)
+        case .attention: String(localized: "待查看", bundle: AppBuild.resources)
+        case .done: String(localized: "已完成", bundle: AppBuild.resources)
         }
     }
 }
@@ -248,13 +248,13 @@ struct HostStatusDot: View {
 extension ConnectionState {
     var label: String {
         switch self {
-        case .idle: String(localized: "未连接")
-        case .connecting(let n): n == 0 ? String(localized: "连接中…") : String(localized: "重连中（第 \(n + 1) 次）…")
-        case .connected: String(localized: "在线")
-        case .waiting(let m, _): String(localized: "离线：\(m)")
-        case .offline: String(localized: "离线")
-        case .paused: String(localized: "已暂停自动连接")
-        case .failed(let m, let needsPassword): needsPassword ? String(localized: "需要密码") : String(localized: "连接失败：\(m)")
+        case .idle: String(localized: "未连接", bundle: AppBuild.resources)
+        case .connecting(let n): n == 0 ? String(localized: "连接中…", bundle: AppBuild.resources) : String(localized: "重连中（第 \(n + 1) 次）…", bundle: AppBuild.resources)
+        case .connected: String(localized: "在线", bundle: AppBuild.resources)
+        case .waiting(let m, _): String(localized: "离线：\(m)", bundle: AppBuild.resources)
+        case .offline: String(localized: "离线", bundle: AppBuild.resources)
+        case .paused: String(localized: "已暂停自动连接", bundle: AppBuild.resources)
+        case .failed(let m, let needsPassword): needsPassword ? String(localized: "需要密码", bundle: AppBuild.resources) : String(localized: "连接失败：\(m)", bundle: AppBuild.resources)
         }
     }
 }

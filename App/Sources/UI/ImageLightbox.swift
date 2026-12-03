@@ -58,7 +58,7 @@ struct ImageLightbox: View {
 
     private var title: String {
         let t = page?.title ?? ""
-        return t.isEmpty || t == "Image" ? String(localized: "图片") : t
+        return t.isEmpty || t == "Image" ? String(localized: "图片", bundle: AppBuild.resources) : t
     }
 
     var body: some View {
@@ -212,7 +212,7 @@ struct ImageWindowContent: View {
         if let item = ImageWindowStore.items[id] {
             let ideal = Self.idealSize(item.pages.indices.contains(item.index) ? item.pages[item.index] : nil)
             ImageLightbox(item: item)
-                .navigationTitle(item.pages.first.map { $0.title.isEmpty || $0.title == "Image" ? String(localized: "图片") : $0.title } ?? String(localized: "图片"))
+                .navigationTitle(item.pages.first.map { $0.title.isEmpty || $0.title == "Image" ? String(localized: "图片", bundle: AppBuild.resources) : $0.title } ?? String(localized: "图片", bundle: AppBuild.resources))
                 // 窗口按图片比例打开（PaseoApp 里的 defaultWindowPlacement 读这个理想尺寸）。
                 .frame(idealWidth: ideal.width, idealHeight: ideal.height)
                 .onDisappear { ImageWindowStore.items[id] = nil }
@@ -254,10 +254,10 @@ private struct PhoneImagePage: View {
     private var menu: UIMenu? {
         guard let source = page.source else { return nil }
         return UIMenu(children: [
-            UIAction(title: String(localized: "存储或分享图片…"), image: UIImage(systemName: "square.and.arrow.up")) { _ in
+            UIAction(title: String(localized: "存储或分享图片…", bundle: AppBuild.resources), image: UIImage(systemName: "square.and.arrow.up")) { _ in
                 Task { await ImageExport.save(source) }
             },
-            UIAction(title: String(localized: "拷贝图片"), image: UIImage(systemName: "doc.on.doc")) { _ in
+            UIAction(title: String(localized: "拷贝图片", bundle: AppBuild.resources), image: UIImage(systemName: "doc.on.doc")) { _ in
                 Task { await ImageExport.copy(source) }
             },
         ])
@@ -309,7 +309,7 @@ final class ZoomImageScrollView: UIScrollView, UIScrollViewDelegate, UIContextMe
         imageView.contentMode = .scaleAspectFit
         imageView.isUserInteractionEnabled = true
         imageView.isAccessibilityElement = true
-        imageView.accessibilityLabel = String(localized: "图片")
+        imageView.accessibilityLabel = String(localized: "图片", bundle: AppBuild.resources)
         imageView.addInteraction(UIContextMenuInteraction(delegate: self))
         addSubview(imageView)
         let doubleTap = UITapGestureRecognizer(target: self, action: #selector(toggleZoom(_:)))

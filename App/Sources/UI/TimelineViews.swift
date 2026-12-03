@@ -8,9 +8,9 @@ enum TimelineDetail: String, CaseIterable {
     case full, collapseTools, collapseTurns
     var label: String {
         switch self {
-        case .full: String(localized: "完整显示")
-        case .collapseTools: String(localized: "折叠工具调用")
-        case .collapseTurns: String(localized: "折叠做完的回合")
+        case .full: String(localized: "完整显示", bundle: AppBuild.resources)
+        case .collapseTools: String(localized: "折叠工具调用", bundle: AppBuild.resources)
+        case .collapseTurns: String(localized: "折叠做完的回合", bundle: AppBuild.resources)
         }
     }
 }
@@ -70,7 +70,7 @@ indirect enum DisplayItem: Identifiable {
                     if hasTool {
                         let label = workSummary(activity)
                         items.append(.turnSummary(id: "turn-" + first.id,
-                            label: label.isEmpty ? String(localized: "查看轮次详情") : label,
+                            label: label.isEmpty ? String(localized: "查看轮次详情", bundle: AppBuild.resources) : label,
                             hidden: groupOps(activity, finalIndex: nil, separateReasoning: separateReasoning)))
                     } else {
                         items += groupOps(activity, finalIndex: nil, separateReasoning: separateReasoning)
@@ -411,16 +411,16 @@ extension TimelineRow {
 
 func formatDuration(_ t: TimeInterval) -> String {
     let s = max(0, Int(t.rounded()))
-    if s < 60 { return String(localized: "\(s)秒") }
-    if s < 3600 { return String(localized: "\(s / 60)分钟\(s % 60)秒") }
-    return String(localized: "\(s / 3600)小时\(s % 3600 / 60)分钟")
+    if s < 60 { return String(localized: "\(s)秒", bundle: AppBuild.resources) }
+    if s < 3600 { return String(localized: "\(s / 60)分钟\(s % 60)秒", bundle: AppBuild.resources) }
+    return String(localized: "\(s / 3600)小时\(s % 3600 / 60)分钟", bundle: AppBuild.resources)
 }
 
 func formatTimestamp(_ d: Date) -> String {
     let cal = Calendar.current
     let time = d.formatted(date: .omitted, time: .shortened)
     if cal.isDateInToday(d) { return time }
-    if cal.isDateInYesterday(d) { return String(localized: "昨天 \(time)") }
+    if cal.isDateInYesterday(d) { return String(localized: "昨天 \(time)", bundle: AppBuild.resources) }
     return d.formatted(.dateTime.month().day()) + " " + time
 }
 
@@ -470,7 +470,7 @@ struct MessageSender {
         let matches = id.isEmpty || host?.agents[id] != nil ? [] : (host?.agents.values.filter { $0.id == id || $0.id.hasPrefix(id) } ?? [])
         let agent = host?.agents[id] ?? (matches.count == 1 ? matches.first : nil)
         let title = agent?.displayTitle ?? sender?["title"]?.stringValue.flatMap { $0.isEmpty ? nil : $0 }
-            ?? (id.isEmpty ? String(localized: "其他会话") : String(id.prefix(7)))
+            ?? (id.isEmpty ? String(localized: "其他会话", bundle: AppBuild.resources) : String(id.prefix(7)))
         let workspace = agent?.workspaceId.flatMap { host?.workspaces[$0] }
         let workspaceName = workspace.flatMap { $0.name.isEmpty ? nil : $0.name }
         return MessageSender(name: workspaceName.map { "\($0) / \(title)" } ?? title,
@@ -523,7 +523,7 @@ struct MessageSenderButton: View {
     private var source: MessageSender? { lookup?.lookup(sender) }
     private var host: HostStore? { lookup?.sourceHost(sender) }
     private var fullName: String {
-        let name = source?.name ?? sender["title"]?.stringValue ?? sender["id"]?.stringValue ?? String(localized: "其他会话")
+        let name = source?.name ?? sender["title"]?.stringValue ?? sender["id"]?.stringValue ?? String(localized: "其他会话", bundle: AppBuild.resources)
         if let host, host.id != lookup?.currentHostID { return "\(host.label) · \(name)" }
         return name
     }
@@ -605,7 +605,7 @@ struct MessageSenderDetails: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
-                    Text(fetchedName ?? source?.name ?? sender["title"]?.stringValue ?? sender["id"]?.stringValue ?? String(localized: "其他会话"))
+                    Text(fetchedName ?? source?.name ?? sender["title"]?.stringValue ?? sender["id"]?.stringValue ?? String(localized: "其他会话", bundle: AppBuild.resources))
                         .font(.headline).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
                     if let host { Text(host.label).foregroundStyle(Theme.muted) }
                     if host == nil {
@@ -653,7 +653,7 @@ struct MessageSenderDetails: View {
         loading = true; error = nil
         defer { loading = false }
         do { fetched = try await host.fetchAgentSnapshot(source?.ref?.agentId ?? id) }
-        catch { self.error = String(localized: "无法查询会话：\(String(describing: error))") }
+        catch { self.error = String(localized: "无法查询会话：\(String(describing: error))", bundle: AppBuild.resources) }
     }
 }
 
@@ -826,7 +826,7 @@ private struct RowView: View {
     static func shellFailure(_ detail: ToolCallDetail) -> String? {
         guard case .shell(_, _, let output, let code?) = detail, code != 0 else { return nil }
         let tail = (output ?? "").trimmingCharacters(in: .whitespacesAndNewlines).suffix(400)
-        return tail.isEmpty ? String(localized: "退出码 \(code)") : String(tail)
+        return tail.isEmpty ? String(localized: "退出码 \(code)", bundle: AppBuild.resources) : String(tail)
     }
     let row: TimelineRow
     let footer: Bool
@@ -844,7 +844,7 @@ private struct RowView: View {
         // 图标本身仍和正文左边对齐（点击区域往左多出的部分不占版面）
         .padding(.leading, -7)
         if let t = row.timestamp { Text(formatTimestamp(t)).lineLimit(1) }
-        if let d = turn?.duration, d >= 1 { Text(String(localized: "用时 \(formatDuration(d))")).lineLimit(1) }
+        if let d = turn?.duration, d >= 1 { Text(String(localized: "用时 \(formatDuration(d))", bundle: AppBuild.resources)).lineLimit(1) }
     }
     @Environment(\.sentImages) private var sentImages
 
@@ -859,7 +859,7 @@ private struct RowView: View {
                 }
                 HStack(spacing: 12) {
                     if !row.isPending { MessageMenu(text: text, messageId: row.id) }
-                    if let t = row.timestamp { Text(row.isPending ? String(localized: "发送中…") : formatTimestamp(t)) }
+                    if let t = row.timestamp { Text(row.isPending ? String(localized: "发送中…", bundle: AppBuild.resources) : formatTimestamp(t)) }
                 }
                 .font(.system(size: 11))
                 .foregroundStyle(Theme.extraMuted)
@@ -900,9 +900,9 @@ private struct RowView: View {
         case .compaction(let status, let trigger, let preTokens):
             HStack {
                 VStack { Divider() }
-                Text(status == "loading" ? String(localized: "正在压缩上下文…")
-                     : (trigger == "manual" ? String(localized: "已手动压缩上下文") : trigger == "auto" ? String(localized: "已自动压缩上下文") : String(localized: "上下文已压缩"))
-                        + (preTokens.map { String(localized: "（压缩前 \(formatTokens($0))）") } ?? ""))
+                Text(status == "loading" ? String(localized: "正在压缩上下文…", bundle: AppBuild.resources)
+                     : (trigger == "manual" ? String(localized: "已手动压缩上下文", bundle: AppBuild.resources) : trigger == "auto" ? String(localized: "已自动压缩上下文", bundle: AppBuild.resources) : String(localized: "上下文已压缩", bundle: AppBuild.resources))
+                        + (preTokens.map { String(localized: "（压缩前 \(formatTokens($0))）", bundle: AppBuild.resources) } ?? ""))
                     .font(.caption).foregroundStyle(Theme.muted)
                 VStack { Divider() }
             }
@@ -1070,7 +1070,7 @@ struct ToolGroupView: View {
         }
         if rows.count == 1 { return rows[0].item.toolSummary }
         let detail = detailedSummary
-        return String(localized: "\(rows.count) 项操作") + (detail.isEmpty ? "" : " · " + detail)
+        return String(localized: "\(rows.count) 项操作", bundle: AppBuild.resources) + (detail.isEmpty ? "" : " · " + detail)
     }
 
     private var detailedSummary: String {
@@ -1100,13 +1100,13 @@ func workSummary<S: Sequence>(_ rows: S) -> String where S.Element == TimelineRo
         }
     }
     var parts: [String] = []
-    if !edited.isEmpty { parts.append(String(localized: "改了 \(edited.count) 个文件")) }
-    if commands > 0 { parts.append(String(localized: "运行 \(commands) 个命令")) }
-    if !read.isEmpty { parts.append(String(localized: "读了 \(read.count) 个文件")) }
-    if searches > 0 { parts.append(String(localized: "搜索 \(searches) 次")) }
-    if other > 0 { parts.append(String(localized: "\(other) 个其他操作")) }
-    if thoughts > 0 && parts.isEmpty { parts.append(String(localized: "思考")) }
-    return parts.joined(separator: String(localized: "，", comment: "列举时的分隔符（逗号）"))
+    if !edited.isEmpty { parts.append(String(localized: "改了 \(edited.count) 个文件", bundle: AppBuild.resources)) }
+    if commands > 0 { parts.append(String(localized: "运行 \(commands) 个命令", bundle: AppBuild.resources)) }
+    if !read.isEmpty { parts.append(String(localized: "读了 \(read.count) 个文件", bundle: AppBuild.resources)) }
+    if searches > 0 { parts.append(String(localized: "搜索 \(searches) 次", bundle: AppBuild.resources)) }
+    if other > 0 { parts.append(String(localized: "\(other) 个其他操作", bundle: AppBuild.resources)) }
+    if thoughts > 0 && parts.isEmpty { parts.append(String(localized: "思考", bundle: AppBuild.resources)) }
+    return parts.joined(separator: String(localized: "，", bundle: AppBuild.resources, comment: "列举时的分隔符（逗号）"))
 }
 
 struct ToolDetailView: View {
@@ -1355,10 +1355,10 @@ extension PlanCard {
     /// Plan tool call outcome: completed = approved, failed = rejected, canceled.
     fileprivate var statusLabel: (String, SwiftUI.Color)? {
         switch status {
-        case "completed": (String(localized: "已批准"), Theme.dotSuccess)
-        case "failed": (String(localized: "已拒绝"), Theme.destructive)
-        case "canceled", "cancelled": (String(localized: "已取消"), Theme.muted)
-        case "running": (String(localized: "等待确认"), Theme.dotWarning)
+        case "completed": (String(localized: "已批准", bundle: AppBuild.resources), Theme.dotSuccess)
+        case "failed": (String(localized: "已拒绝", bundle: AppBuild.resources), Theme.destructive)
+        case "canceled", "cancelled": (String(localized: "已取消", bundle: AppBuild.resources), Theme.muted)
+        case "running": (String(localized: "等待确认", bundle: AppBuild.resources), Theme.dotWarning)
         default: nil
         }
     }
@@ -1498,11 +1498,11 @@ struct CrossSessionMessageCard: View {
 
     private func phrase(_ name: String) -> String {
         switch event {
-        case "finished": String(localized: "「\(name)」已完成")
-        case "errored": String(localized: "「\(name)」出错或已取消")
-        case "permission-required": String(localized: "「\(name)」需要权限")
-        case "closed": String(localized: "「\(name)」已关闭")
-        default: String(localized: "「\(name)」发来消息")
+        case "finished": String(localized: "「\(name)」已完成", bundle: AppBuild.resources)
+        case "errored": String(localized: "「\(name)」出错或已取消", bundle: AppBuild.resources)
+        case "permission-required": String(localized: "「\(name)」需要权限", bundle: AppBuild.resources)
+        case "closed": String(localized: "「\(name)」已关闭", bundle: AppBuild.resources)
+        default: String(localized: "「\(name)」发来消息", bundle: AppBuild.resources)
         }
     }
 
@@ -1565,7 +1565,7 @@ struct CrossSessionMessageCard: View {
             if let sender = message["sender"] {
                 MessageSenderButton(sender: sender, textAlignment: .leading, phrase: phrase)
             } else {
-                Text(phrase(String(localized: "其他会话"))).font(.system(size: 13, weight: .medium))
+                Text(phrase(String(localized: "其他会话", bundle: AppBuild.resources))).font(.system(size: 13, weight: .medium))
             }
             if let timestamp {
                 Text(formatTimestamp(timestamp)).font(.system(size: 12)).foregroundStyle(Theme.extraMuted)
@@ -1596,7 +1596,7 @@ struct CrossSessionMessageCard: View {
         let plain = MarkdownBlock.plainText(content.response ?? content.note)
         let line = plain.split(whereSeparator: \.isNewline)
             .map { $0.trimmingCharacters(in: .whitespaces) }.first { !$0.isEmpty }
-        return line.map { String(localized: "最后回复：\($0)") } ?? String(localized: "查看最后回复")
+        return line.map { String(localized: "最后回复：\($0)", bundle: AppBuild.resources) } ?? String(localized: "查看最后回复", bundle: AppBuild.resources)
     }
 }
 
@@ -1650,19 +1650,19 @@ struct PaseoAgentAction: Equatable {
 
     func phrase(_ name: String) -> String {
         switch leaf {
-        case "get_agent_status": String(localized: "查看「\(name)」的状态")
-        case "get_agent_activity": String(localized: "查看「\(name)」的最近活动")
-        case "update_agent": String(localized: "修改「\(name)」的设置")
-        case "set_agent_mode": String(localized: "切换「\(name)」的模式")
-        case "cancel_agent": String(localized: "取消「\(name)」当前这一轮")
-        case "archive_agent": String(localized: "归档「\(name)」")
-        case "kill_agent": String(localized: "关闭「\(name)」")
-        case "peer_logs": String(localized: "查看「\(name)」的记录")
-        case "peer_wait": String(localized: "等「\(name)」跑完这一轮")
-        case "permit_allow": String(localized: "批准「\(name)」的权限请求")
-        case "permit_deny": String(localized: "拒绝「\(name)」的权限请求")
-        case "permit_list": String(localized: "查看「\(name)」待批准的权限")
-        default: String(localized: "回复「\(name)」的权限请求")
+        case "get_agent_status": String(localized: "查看「\(name)」的状态", bundle: AppBuild.resources)
+        case "get_agent_activity": String(localized: "查看「\(name)」的最近活动", bundle: AppBuild.resources)
+        case "update_agent": String(localized: "修改「\(name)」的设置", bundle: AppBuild.resources)
+        case "set_agent_mode": String(localized: "切换「\(name)」的模式", bundle: AppBuild.resources)
+        case "cancel_agent": String(localized: "取消「\(name)」当前这一轮", bundle: AppBuild.resources)
+        case "archive_agent": String(localized: "归档「\(name)」", bundle: AppBuild.resources)
+        case "kill_agent": String(localized: "关闭「\(name)」", bundle: AppBuild.resources)
+        case "peer_logs": String(localized: "查看「\(name)」的记录", bundle: AppBuild.resources)
+        case "peer_wait": String(localized: "等「\(name)」跑完这一轮", bundle: AppBuild.resources)
+        case "permit_allow": String(localized: "批准「\(name)」的权限请求", bundle: AppBuild.resources)
+        case "permit_deny": String(localized: "拒绝「\(name)」的权限请求", bundle: AppBuild.resources)
+        case "permit_list": String(localized: "查看「\(name)」待批准的权限", bundle: AppBuild.resources)
+        default: String(localized: "回复「\(name)」的权限请求", bundle: AppBuild.resources)
         }
     }
 
@@ -1674,38 +1674,38 @@ struct PaseoAgentAction: Equatable {
         }
         func named(_ base: String, _ value: String?) -> String { value.map { "\(base)「\(String($0.prefix(60)))」" } ?? base }
         switch leaf {
-        case "list_agents": return String(localized: "列出会话")
-        case "list_hosts": return String(localized: "列出机器")
-        case "list_workspaces": return String(localized: "列出工作区")
-        case "list_pending_permissions": return String(localized: "列出待批准的权限")
-        case "list_providers": return String(localized: "列出模型服务")
-        case "list_models": return named(String(localized: "列出模型"), field("provider"))
-        case "list_profiles": return String(localized: "列出配置")
-        case "inspect_provider": return named(String(localized: "查看模型服务"), field("provider"))
-        case "create_agent": return named(String(localized: "新开会话"), field("title"))
+        case "list_agents": return String(localized: "列出会话", bundle: AppBuild.resources)
+        case "list_hosts": return String(localized: "列出机器", bundle: AppBuild.resources)
+        case "list_workspaces": return String(localized: "列出工作区", bundle: AppBuild.resources)
+        case "list_pending_permissions": return String(localized: "列出待批准的权限", bundle: AppBuild.resources)
+        case "list_providers": return String(localized: "列出模型服务", bundle: AppBuild.resources)
+        case "list_models": return named(String(localized: "列出模型", bundle: AppBuild.resources), field("provider"))
+        case "list_profiles": return String(localized: "列出配置", bundle: AppBuild.resources)
+        case "inspect_provider": return named(String(localized: "查看模型服务", bundle: AppBuild.resources), field("provider"))
+        case "create_agent": return named(String(localized: "新开会话", bundle: AppBuild.resources), field("title"))
         case "create_workspace":
-            return named(String(localized: "新建工作区"), field("title", "name") ?? field("path", "cwd").map { ($0 as NSString).lastPathComponent })
-        case "rename_workspace": return named(String(localized: "工作区改名为"), field("title", "name"))
-        case "archive_workspace": return String(localized: "归档工作区")
-        case "list_workspace_scripts": return String(localized: "列出工作区脚本")
-        case "start_workspace_script": return named(String(localized: "启动脚本"), field("scriptName"))
-        case "stop_workspace_script": return named(String(localized: "停止脚本"), field("scriptName"))
-        case "create_terminal": return named(String(localized: "新建终端"), field("name", "command"))
-        case "list_terminals": return String(localized: "列出终端")
-        case "capture_terminal": return String(localized: "读取终端输出")
-        case "send_terminal_keys": return named(String(localized: "向终端发送按键"), field("keys"))
-        case "kill_terminal": return String(localized: "关闭终端")
-        case "create_schedule": return named(String(localized: "新建定时任务"), field("name", "cron"))
-        case "create_heartbeat": return named(String(localized: "新建心跳"), field("name", "cron"))
-        case "update_schedule": return named(String(localized: "修改定时任务"), field("name"))
-        case "list_schedules": return String(localized: "列出定时任务")
-        case "inspect_schedule": return String(localized: "查看定时任务")
-        case "schedule_logs": return String(localized: "查看定时任务日志")
-        case "run_schedule_once": return String(localized: "立即运行定时任务")
-        case "pause_schedule": return String(localized: "暂停定时任务")
-        case "resume_schedule": return String(localized: "恢复定时任务")
-        case "delete_schedule": return String(localized: "删除定时任务")
-        case "delete_heartbeat": return String(localized: "删除心跳")
+            return named(String(localized: "新建工作区", bundle: AppBuild.resources), field("title", "name") ?? field("path", "cwd").map { ($0 as NSString).lastPathComponent })
+        case "rename_workspace": return named(String(localized: "工作区改名为", bundle: AppBuild.resources), field("title", "name"))
+        case "archive_workspace": return String(localized: "归档工作区", bundle: AppBuild.resources)
+        case "list_workspace_scripts": return String(localized: "列出工作区脚本", bundle: AppBuild.resources)
+        case "start_workspace_script": return named(String(localized: "启动脚本", bundle: AppBuild.resources), field("scriptName"))
+        case "stop_workspace_script": return named(String(localized: "停止脚本", bundle: AppBuild.resources), field("scriptName"))
+        case "create_terminal": return named(String(localized: "新建终端", bundle: AppBuild.resources), field("name", "command"))
+        case "list_terminals": return String(localized: "列出终端", bundle: AppBuild.resources)
+        case "capture_terminal": return String(localized: "读取终端输出", bundle: AppBuild.resources)
+        case "send_terminal_keys": return named(String(localized: "向终端发送按键", bundle: AppBuild.resources), field("keys"))
+        case "kill_terminal": return String(localized: "关闭终端", bundle: AppBuild.resources)
+        case "create_schedule": return named(String(localized: "新建定时任务", bundle: AppBuild.resources), field("name", "cron"))
+        case "create_heartbeat": return named(String(localized: "新建心跳", bundle: AppBuild.resources), field("name", "cron"))
+        case "update_schedule": return named(String(localized: "修改定时任务", bundle: AppBuild.resources), field("name"))
+        case "list_schedules": return String(localized: "列出定时任务", bundle: AppBuild.resources)
+        case "inspect_schedule": return String(localized: "查看定时任务", bundle: AppBuild.resources)
+        case "schedule_logs": return String(localized: "查看定时任务日志", bundle: AppBuild.resources)
+        case "run_schedule_once": return String(localized: "立即运行定时任务", bundle: AppBuild.resources)
+        case "pause_schedule": return String(localized: "暂停定时任务", bundle: AppBuild.resources)
+        case "resume_schedule": return String(localized: "恢复定时任务", bundle: AppBuild.resources)
+        case "delete_schedule": return String(localized: "删除定时任务", bundle: AppBuild.resources)
+        case "delete_heartbeat": return String(localized: "删除心跳", bundle: AppBuild.resources)
         default: return nil
         }
     }
@@ -1720,16 +1720,16 @@ enum PeerCommand: Equatable {
         guard let args = PeerCommand.args(command), let first = args.first else { return nil }
         if args.count == 1 {
             switch first {
-            case "ls": self = .plain(String(localized: "列出所有机器")); return
-            case "doctor": self = .plain(String(localized: "检查跨机器连接")); return
-            case "whoami": self = .plain(String(localized: "查看本会话的来源说明")); return
+            case "ls": self = .plain(String(localized: "列出所有机器", bundle: AppBuild.resources)); return
+            case "doctor": self = .plain(String(localized: "检查跨机器连接", bundle: AppBuild.resources)); return
+            case "whoami": self = .plain(String(localized: "查看本会话的来源说明", bundle: AppBuild.resources)); return
             default: return nil
             }
         }
         if ["init", "invite", "join", "password", "link", "whoami"].contains(first) {
             switch first {
-            case "whoami": self = .plain(String(localized: "查看本会话的来源说明"))
-            case "link": self = .plain(String(localized: "登记连接主机"))
+            case "whoami": self = .plain(String(localized: "查看本会话的来源说明", bundle: AppBuild.resources))
+            case "link": self = .plain(String(localized: "登记连接主机", bundle: AppBuild.resources))
             default: return nil
             }
             return
@@ -1749,19 +1749,19 @@ enum PeerCommand: Equatable {
             return .agent(PaseoAgentAction(leaf: leaf, agentId: id, machine: machine))
         }
         // 「在本机上」/「在 studio 上」：中文和机器名之间留空格。
-        let on = machine == "local" ? String(localized: "本机") : " \(machine) "
+        let on = machine == "local" ? String(localized: "本机", bundle: AppBuild.resources) : " \(machine) "
         let result: PeerCommand?
         switch sub {
-        case "who": result = .plain(positional.first.map { String(localized: "在\(on)上查看做「\($0)」的会话") }
-                                    ?? String(localized: "在\(on)上查看做本项目的会话"))
-        case "find": result = .plain(String(localized: "在\(on)上找做「\(positional.joined(separator: " / "))」的会话"))
-        case "mine": result = .plain(String(localized: "列出本会话在\(on)上开的配合会话"))
-        case "ls": result = .plain(String(localized: "列出\(on)上的会话"))
+        case "who": result = .plain(positional.first.map { String(localized: "在\(on)上查看做「\($0)」的会话", bundle: AppBuild.resources) }
+                                    ?? String(localized: "在\(on)上查看做本项目的会话", bundle: AppBuild.resources))
+        case "find": result = .plain(String(localized: "在\(on)上找做「\(positional.joined(separator: " / "))」的会话", bundle: AppBuild.resources))
+        case "mine": result = .plain(String(localized: "列出本会话在\(on)上开的配合会话", bundle: AppBuild.resources))
+        case "ls": result = .plain(String(localized: "列出\(on)上的会话", bundle: AppBuild.resources))
         case "logs": result = agent("peer_logs", positional.first)
         case "wait": result = agent("peer_wait", positional.first)
         case "workspace":
-            result = rest.first == "ls" ? .plain(String(localized: "列出\(on)上的工作区"))
-                : rest.first == "rename" ? .plain(String(localized: "改\(on)上的工作区名")) : nil
+            result = rest.first == "ls" ? .plain(String(localized: "列出\(on)上的工作区", bundle: AppBuild.resources))
+                : rest.first == "rename" ? .plain(String(localized: "改\(on)上的工作区名", bundle: AppBuild.resources)) : nil
         case "agent":
             let id = rest.count > 1 ? rest[1] : nil
             switch rest.first {
@@ -1775,10 +1775,10 @@ enum PeerCommand: Equatable {
             switch rest.first {
             case "allow": result = agent("permit_allow", id)
             case "deny": result = agent("permit_deny", id)
-            case "ls": result = id.flatMap { agent("permit_list", $0) } ?? .plain(String(localized: "查看\(on)上待批准的权限"))
+            case "ls": result = id.flatMap { agent("permit_list", $0) } ?? .plain(String(localized: "查看\(on)上待批准的权限", bundle: AppBuild.resources))
             default: result = nil
             }
-        case "provider": result = .plain(String(localized: "查看\(on)上的模型服务"))
+        case "provider": result = .plain(String(localized: "查看\(on)上的模型服务", bundle: AppBuild.resources))
         default: result = nil
         }
         guard let result else { return nil }
@@ -2057,13 +2057,13 @@ struct OutgoingMessageCard: View {
 
     private func phrase(_ name: String) -> String {
         if message.creates {
-            if failed { return String(localized: "新开会话「\(name)」失败") }
-            if status == "running" { return String(localized: "正在新开会话「\(name)」") }
-            return String(localized: "新开会话「\(name)」并发送")
+            if failed { return String(localized: "新开会话「\(name)」失败", bundle: AppBuild.resources) }
+            if status == "running" { return String(localized: "正在新开会话「\(name)」", bundle: AppBuild.resources) }
+            return String(localized: "新开会话「\(name)」并发送", bundle: AppBuild.resources)
         }
-        if failed { return String(localized: "发给「\(name)」失败") }
-        if status == "running" { return String(localized: "正在发给「\(name)」") }
-        return String(localized: "已发给「\(name)」")
+        if failed { return String(localized: "发给「\(name)」失败", bundle: AppBuild.resources) }
+        if status == "running" { return String(localized: "正在发给「\(name)」", bundle: AppBuild.resources) }
+        return String(localized: "已发给「\(name)」", bundle: AppBuild.resources)
     }
 
     var body: some View {
@@ -2104,7 +2104,7 @@ struct OutgoingMessageCard: View {
                         .buttonStyle(.plain).font(.system(size: 12)).foregroundStyle(Theme.accentBright)
                 }
             } else if let file = message.file {
-                Text(fileMissing ? String(localized: "内容在文件 \(file)，已读不到") : String(localized: "内容在文件 \(file)"))
+                Text(fileMissing ? String(localized: "内容在文件 \(file)，已读不到", bundle: AppBuild.resources) : String(localized: "内容在文件 \(file)", bundle: AppBuild.resources))
                     .font(.system(size: 12)).foregroundStyle(Theme.muted).textSelection(.enabled)
             }
             if failed, let reason = shellFailure ?? error.flatMap({ $0 == .null ? nil : $0["message"]?.stringValue ?? $0.stringValue ?? $0.description }) {
@@ -2145,18 +2145,18 @@ extension TimelineItem {
     /// One-line label (official: packages/protocol/src/tool-call-display.ts).
     var toolSummary: String {
         switch self {
-        case .reasoning: return String(localized: "思考")
+        case .reasoning: return String(localized: "思考", bundle: AppBuild.resources)
         case .toolCall(_, let name, _, let d, _, _):
             switch d {
             case .shell(let c, _, _, _): return PeerCommand(c)?.summary ?? c
-            case .read(let p, _): return String(localized: "读取 \((p as NSString).lastPathComponent)")
-            case .edit(let p, _, _, _): return String(localized: "编辑 \((p as NSString).lastPathComponent)")
-            case .write(let p, _): return String(localized: "写入 \((p as NSString).lastPathComponent)")
-            case .search(let q, _, _): return String(localized: "搜索 \(q)")
-            case .fetch(let u, _): return String(localized: "抓取 \(u)")
-            case .subAgent(let desc, _): return String(localized: "子任务 \(desc ?? "")")
+            case .read(let p, _): return String(localized: "读取 \((p as NSString).lastPathComponent)", bundle: AppBuild.resources)
+            case .edit(let p, _, _, _): return String(localized: "编辑 \((p as NSString).lastPathComponent)", bundle: AppBuild.resources)
+            case .write(let p, _): return String(localized: "写入 \((p as NSString).lastPathComponent)", bundle: AppBuild.resources)
+            case .search(let q, _, _): return String(localized: "搜索 \(q)", bundle: AppBuild.resources)
+            case .fetch(let u, _): return String(localized: "抓取 \(u)", bundle: AppBuild.resources)
+            case .subAgent(let desc, _): return String(localized: "子任务 \(desc ?? "")", bundle: AppBuild.resources)
             case .plainText(let label, _, _): return label ?? name
-            case .plan: return String(localized: "计划")
+            case .plan: return String(localized: "计划", bundle: AppBuild.resources)
             case .unknown(let json):
                 if let action = PaseoAgentAction(name: name, detail: d) { return action.phrase(String(action.agentId.prefix(7))) }
                 return OutgoingAgentMessage.paseoLeafName(name).flatMap { PaseoAgentAction.label($0, input: json["input"]) } ?? name

@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 import Testing
 @testable import PaseoKit
-@testable import Paseo
+@testable import PaseoUI
 
 @Suite(.serialized) @MainActor struct ResponsivenessTests {
     static let source = (0..<1200).map { "let value\($0) = \"流式代码 \($0)\" // comment" }.joined(separator: "\n")
@@ -25,7 +25,7 @@ import Testing
     @Test func reportLongConversationLayout() throws {
         for count in [16, 160] {
           for optimized in [false, true] {
-            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 700), styleMask: [.borderless], backing: .buffered, defer: false)
+            let window = offscreenWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 700), styleMask: [.borderless])
             window.isReleasedWhenClosed = false
             defer { window.close() }
             let text = "## 固定历史回复\n\n" + String(repeating: "这是一段用于比较长会话布局的正文，包含 **粗体** 和 `代码`。", count: 5)
@@ -93,7 +93,7 @@ import Testing
         let clock = ContinuousClock()
         var old = AttributedString()
         let oldPrepare = clock.measure { old = legacyNumbered(source) }
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 700), styleMask: [.borderless], backing: .buffered, defer: false)
+        let window = offscreenWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 700), styleMask: [.borderless])
         window.isReleasedWhenClosed = false
         defer { window.close() }
         let oldView = NSHostingView(rootView: ScrollView([.vertical, .horizontal]) {
@@ -140,7 +140,7 @@ import Testing
         #expect(native.string == document.text)
         let image = try #require(view.bitmapImageRepForCachingDisplay(in: view.bounds))
         view.cacheDisplay(in: view.bounds, to: image)
-        try #require(image.representation(using: .png, properties: [:])).write(to: URL(fileURLWithPath: "/tmp/paseo-1555-file.png"))
+        try #require(image.representation(using: .png, properties: [:])).write(to: FileManager.default.temporaryDirectory.appendingPathComponent("paseo-1555-file.png"))
         view.rootView = NativeFileSource(document: document, language: "swift", target: 11000)
         view.layoutSubtreeIfNeeded()
         #expect(native.visibleRect.minY > 1000)

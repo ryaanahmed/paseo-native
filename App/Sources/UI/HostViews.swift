@@ -90,13 +90,13 @@ struct AddHostView: View {
         error = nil
         if method == "link" {
             do { try model.addHost(link: link, label: label, password: password); dismiss() }
-            catch { self.error = String(localized: "链接无效：\(error)") }
+            catch { self.error = String(localized: "链接无效：\(error)", bundle: AppBuild.resources) }
             return
         }
         connecting = true
         Task {
             do { _ = try await model.addDirectHost(address: address, useTls: useTls, label: label, password: password); dismiss() }
-            catch { self.error = String(localized: "连不上：\(error)") }
+            catch { self.error = String(localized: "连不上：\(error)", bundle: AppBuild.resources) }
             connecting = false
         }
     }
@@ -176,8 +176,8 @@ struct TextReportSheet: View {
 /// Machine identity colours (official host badges).
 enum HostColor {
     static let all: [(name: String, label: String, color: SwiftUI.Color)] = [
-        ("blue", String(localized: "蓝"), .blue), ("green", String(localized: "绿"), .green), ("orange", String(localized: "橙"), .orange), ("purple", String(localized: "紫"), .purple),
-        ("pink", String(localized: "粉"), .pink), ("teal", String(localized: "青"), .teal), ("red", String(localized: "红"), .red), ("yellow", String(localized: "黄"), .yellow),
+        ("blue", String(localized: "蓝", bundle: AppBuild.resources), .blue), ("green", String(localized: "绿", bundle: AppBuild.resources), .green), ("orange", String(localized: "橙", bundle: AppBuild.resources), .orange), ("purple", String(localized: "紫", bundle: AppBuild.resources), .purple),
+        ("pink", String(localized: "粉", bundle: AppBuild.resources), .pink), ("teal", String(localized: "青", bundle: AppBuild.resources), .teal), ("red", String(localized: "红", bundle: AppBuild.resources), .red), ("yellow", String(localized: "黄", bundle: AppBuild.resources), .yellow),
     ]
     static func color(for serverId: String) -> SwiftUI.Color? {
         let name = AppDefaults.store.string(forKey: "hostColor." + serverId) ?? ""
@@ -249,10 +249,10 @@ struct HostDetailView: View {
                 NavigationLink("daemon 设置") { DaemonSettingsView(host: host) }
                 if let s = status {
                     LabeledContent("daemon", value: [s.version.map { "v" + $0 }, s.pid.map { "pid \($0)" },
-                                                     s.startedAt.map { String(localized: "启动于 \(formatTimestamp($0))") }].compactMap { $0 }.joined(separator: " · "))
+                                                     s.startedAt.map { String(localized: "启动于 \(formatTimestamp($0))", bundle: AppBuild.resources) }].compactMap { $0 }.joined(separator: " · "))
                 }
                 HStack {
-                    Button("诊断报告") { run(String(localized: "生成诊断中")) { report = try await host.diagnostics() } }
+                    Button("诊断报告") { run(String(localized: "生成诊断中", bundle: AppBuild.resources)) { report = try await host.diagnostics() } }
                     Spacer()
                     if let busy { ProgressView().controlSize(.small); Text(busy).foregroundStyle(Theme.muted) }
                 }
@@ -273,7 +273,7 @@ struct HostDetailView: View {
                         }
                     }
                 } else {
-                    Button("显示配对二维码和链接") { run(String(localized: "获取中")) { pairing = try await host.pairingLink() } }
+                    Button("显示配对二维码和链接") { run(String(localized: "获取中", bundle: AppBuild.resources)) { pairing = try await host.pairingLink() } }
                         .disabled(host.state != .connected)
                 }
             } header: { Text("添加到其他设备") }
@@ -326,7 +326,7 @@ struct HostDetailView: View {
         busy = label
         result = nil
         Task {
-            do { try await work() } catch { result = String(localized: "失败：\(error)") }
+            do { try await work() } catch { result = String(localized: "失败：\(error)", bundle: AppBuild.resources) }
             busy = nil
         }
     }

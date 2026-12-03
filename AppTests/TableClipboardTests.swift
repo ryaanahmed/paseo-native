@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 import Testing
-@testable import Paseo
+@testable import PaseoUI
 
 @MainActor struct TableClipboardTests {
     @Test func markdownCopyRoundTripsSpecialCharacters() throws {
@@ -42,7 +42,7 @@ import Testing
     }
 
     @Test func userBubbleRendersTableAtPhoneWidth() async throws {
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 390, height: 500), styleMask: [.borderless], backing: .buffered, defer: false)
+        let window = offscreenWindow(contentRect: NSRect(x: 0, y: 0, width: 390, height: 500), styleMask: [.borderless])
         window.isReleasedWhenClosed = false
         defer { window.close() }
         let content = UserBubble(text: "这是我粘贴的表格：\n\n| 功能 | 状态 |\n| --- | --- |\n| 会话总览 | 已完成 |\n| 表格复制 | 待验收 |")
@@ -54,6 +54,6 @@ import Testing
         view.layoutSubtreeIfNeeded()
         let bitmap = try #require(view.bitmapImageRepForCachingDisplay(in: view.bounds))
         view.cacheDisplay(in: view.bounds, to: bitmap)
-        try #require(bitmap.representation(using: .png, properties: [:])).write(to: URL(fileURLWithPath: "/tmp/paseo-user-table-1544.png"))
+        try #require(bitmap.representation(using: .png, properties: [:])).write(to: FileManager.default.temporaryDirectory.appendingPathComponent("paseo-user-table-1544.png"))
     }
 }

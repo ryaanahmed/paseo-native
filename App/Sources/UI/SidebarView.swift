@@ -196,7 +196,7 @@ struct SidebarView: View {
             }
         } message: {
             let machines = removingProject?.targets.count ?? 0
-            Text((machines > 1 ? String(localized: "会从 \(machines) 台机器上一起移除。") : "") + String(localized: "里面的工作区和会话会一起归档，正在运行的会被停止；磁盘上的文件不会删除。"))
+            Text((machines > 1 ? String(localized: "会从 \(machines) 台机器上一起移除。", bundle: AppBuild.resources) : "") + String(localized: "里面的工作区和会话会一起归档，正在运行的会被停止；磁盘上的文件不会删除。", bundle: AppBuild.resources))
         }
         .alert("移除项目失败", isPresented: Binding(get: { removeError != nil }, set: { if !$0 { removeError = nil } })) {
             Button("好") {}
@@ -208,14 +208,14 @@ struct SidebarView: View {
     private var filterBar: some View {
         HStack(spacing: 4) {
             Menu {
-                Button { model.hostFilter = nil } label: { check(String(localized: "全部主机"), model.hostFilter == nil) }
+                Button { model.hostFilter = nil } label: { check(String(localized: "全部主机", bundle: AppBuild.resources), model.hostFilter == nil) }
                 Divider()
                 ForEach(model.hosts) { h in
                     Button { model.hostFilter = h.id } label: { check(h.label, model.hostFilter == h.id) }
                 }
             } label: {
                 HStack(spacing: 6) {
-                    Text(model.hostFilter.flatMap { model.host($0)?.label } ?? String(localized: "全部主机"))
+                    Text(model.hostFilter.flatMap { model.host($0)?.label } ?? String(localized: "全部主机", bundle: AppBuild.resources))
                         .lineLimit(1)
                     Image(systemName: "chevron.down").font(.system(size: 10, weight: .semibold))
                 }
@@ -223,9 +223,9 @@ struct SidebarView: View {
             }
             .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize(horizontal: false, vertical: true)
             Spacer()
-            if !hiddenNav.contains("history") { navIcon("clock.arrow.circlepath", String(localized: "会话历史"), .history) }
-            if !hiddenNav.contains("schedules") { navIcon("calendar", String(localized: "计划任务"), .schedules) }
-            navIcon("square.grid.2x2", String(localized: "会话总览"), .overview)
+            if !hiddenNav.contains("history") { navIcon("clock.arrow.circlepath", String(localized: "会话历史", bundle: AppBuild.resources), .history) }
+            if !hiddenNav.contains("schedules") { navIcon("calendar", String(localized: "计划任务", bundle: AppBuild.resources), .schedules) }
+            navIcon("square.grid.2x2", String(localized: "会话总览", bundle: AppBuild.resources), .overview)
             Menu {
                 Picker("分组", selection: Binding(get: { model.grouping }, set: { model.grouping = $0 })) {
                     ForEach(SidebarGrouping.allCases, id: \.self) { Text($0.label).tag($0) }
@@ -236,7 +236,7 @@ struct SidebarView: View {
                 }
                 .pickerStyle(.inline)
                 Menu("侧栏显示") {
-                    ForEach([("history", String(localized: "会话历史")), ("schedules", String(localized: "计划任务"))], id: \.0) { id, title in
+                    ForEach([("history", String(localized: "会话历史", bundle: AppBuild.resources)), ("schedules", String(localized: "计划任务", bundle: AppBuild.resources))], id: \.0) { id, title in
                         Button { toggleNav(id) } label: { check(title, !hiddenNav.contains(id)) }
                     }
                 }
@@ -245,7 +245,7 @@ struct SidebarView: View {
                         ForEach(model.allLabels) { l in
                             Button { toggleLabel(l.id) } label: { check(l.name, model.labelFilter.contains(l.id)) }
                         }
-                        Button { toggleLabel("") } label: { check(String(localized: "无标签"), model.labelFilter.contains("")) }
+                        Button { toggleLabel("") } label: { check(String(localized: "无标签", bundle: AppBuild.resources), model.labelFilter.contains("")) }
                         if !model.labelFilter.isEmpty { Button("清除筛选") { model.labelFilter = [] } }
                     }
                 }
@@ -367,7 +367,7 @@ struct SidebarView: View {
                     }
                     .buttonStyle(.plain)
                     .help("查看新回复")
-                    .accessibilityLabel(String(localized: "\(unread.count) 个会话有新回复，点击查看"))
+                    .accessibilityLabel(String(localized: "\(unread.count) 个会话有新回复，点击查看", bundle: AppBuild.resources))
                 }
                 // Touch screens have no hover: show 「+」「⋯」 all the time instead of hiding them behind it.
                 #if os(macOS)
@@ -481,12 +481,12 @@ struct SidebarView: View {
                 #if os(iOS)
                 .modifier(SwipeActions(
                     leading: row.bucket == .attention
-                        ? SwipeAction(title: String(localized: "已读"), systemImage: "checkmark", tint: Theme.dotSuccess) {
+                        ? SwipeAction(title: String(localized: "已读", bundle: AppBuild.resources), systemImage: "checkmark", tint: Theme.dotSuccess) {
                             if let workspace, let h = model.host(row.serverId) { Task { try? await h.markWorkspaceRead(workspace.id) } }
                             else { model.host(row.serverId)?.clearAttention(row.agent.id) }
                         }
                         : nil,
-                    trailing: SwipeAction(title: String(localized: "归档"), systemImage: "archivebox", tint: Theme.destructive) {
+                    trailing: SwipeAction(title: String(localized: "归档", bundle: AppBuild.resources), systemImage: "archivebox", tint: Theme.destructive) {
                         archiveFromSwipe(ref, workspace: workspace)
                     }))
                 #endif
@@ -581,7 +581,7 @@ struct SidebarView: View {
             }
             if editable.count > 1 {
                 Menu("编辑项目", systemImage: "pencil") {
-                    ForEach(editable) { t in Button(String(localized: "\(t.host.label) 上的「\(t.project.displayName)」…")) { editingProject = t } }
+                    ForEach(editable) { t in Button(String(localized: "\(t.host.label) 上的「\(t.project.displayName)」…", bundle: AppBuild.resources)) { editingProject = t } }
                 }
             } else if let t = editable.first {
                 Button("编辑项目…", systemImage: "pencil") { editingProject = t }
@@ -733,9 +733,9 @@ struct SidebarView: View {
         CompatibleGlassEffectContainer(spacing: 12) {
             HStack {
                 HStack(spacing: 2) {
-                    footerButton("folder.badge.plus", help: String(localized: "添加项目")) { NotificationCenter.default.post(name: .addProject, object: nil) }
+                    footerButton("folder.badge.plus", help: String(localized: "添加项目", bundle: AppBuild.resources)) { NotificationCenter.default.post(name: .addProject, object: nil) }
                     if !model.zeroSubHosts.isEmpty {
-                        footerButton("gauge.with.dots.needle.50percent", help: String(localized: "用量"), selected: model.destination == .usage) {
+                        footerButton("gauge.with.dots.needle.50percent", help: String(localized: "用量", bundle: AppBuild.resources), selected: model.destination == .usage) {
                             model.openUsage()
                         }
                     }
@@ -746,7 +746,7 @@ struct SidebarView: View {
                 Spacer()
                 HStack(spacing: 2) {
                     helpMenu
-                    footerButton("gearshape", help: String(localized: "设置（⌘,）")) { model.settingsTab = 0; showSettings = true }
+                    footerButton("gearshape", help: String(localized: "设置（⌘,）", bundle: AppBuild.resources)) { model.settingsTab = 0; showSettings = true }
                         .keyboardShortcut(",", modifiers: .command)
                 }
                 .padding(4)
@@ -870,7 +870,7 @@ struct SessionRow: View {
         if let name = workspace?.name, !name.isEmpty { return name }
         let directory = (workspace?.directory).flatMap { $0.isEmpty ? nil : $0 } ?? agent.cwd
         let name = (directory as NSString).lastPathComponent
-        return name.isEmpty ? String(localized: "工作区") : name
+        return name.isEmpty ? String(localized: "工作区", bundle: AppBuild.resources) : name
     }
 
     var body: some View {
@@ -890,7 +890,7 @@ struct SessionRow: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel(expanded ? String(localized: "收起会话列表") : String(localized: "展开 \(childCount) 个会话"))
+                .accessibilityLabel(expanded ? String(localized: "收起会话列表", bundle: AppBuild.resources) : String(localized: "展开 \(childCount) 个会话", bundle: AppBuild.resources))
             }
             Button(action: tapped) {
                 HStack(spacing: 8) {
@@ -917,7 +917,7 @@ struct SessionRow: View {
                     if let wt = workspace, wt.kind == "worktree" {
                         // 在 worktree 里跑的会话：小树图标，悬停看分支
                         Image(systemName: "tree").font(.system(size: Theme.base - 2)).foregroundStyle(Theme.muted)
-                            .help(String(localized: "worktree · 分支 \(wt.currentBranch ?? "—")") + "\n" + wt.directory)
+                            .help(String(localized: "worktree · 分支 \(wt.currentBranch ?? "—")", bundle: AppBuild.resources) + "\n" + wt.directory)
                     }
                     if !badgesBelow { badges }
                     trailing
@@ -949,7 +949,7 @@ struct SessionRow: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel(expanded ? String(localized: "收起会话列表") : String(localized: "展开 \(childCount) 个会话"))
+                .accessibilityLabel(expanded ? String(localized: "收起会话列表", bundle: AppBuild.resources) : String(localized: "展开 \(childCount) 个会话", bundle: AppBuild.resources))
             }
         }
         #if os(iOS)
@@ -976,7 +976,7 @@ struct SessionRow: View {
                 Text("−\(del)").foregroundStyle(Theme.diffRemove)
             }
             .font(.system(size: Theme.base - 2.5, design: .monospaced))
-            .help(w.currentBranch.map { String(localized: "分支 \($0)") } ?? String(localized: "未提交的改动"))
+            .help(w.currentBranch.map { String(localized: "分支 \($0)", bundle: AppBuild.resources) } ?? String(localized: "未提交的改动", bundle: AppBuild.resources))
         }
         if let pr = pullRequest, let n = pr.number, pr.isOpen || pr.isMerged {
             HStack(spacing: 3) {
@@ -991,15 +991,15 @@ struct SessionRow: View {
     /// Official hover card, as a tooltip: title, path, branch, PR and checks.
     private var hoverInfo: String {
         var lines = [title, agent.cwd]
-        if let b = workspace?.currentBranch { lines.append(String(localized: "分支 \(b)")) }
+        if let b = workspace?.currentBranch { lines.append(String(localized: "分支 \(b)", bundle: AppBuild.resources)) }
         if let pr = workspace?.pullRequest {
             lines.append("PR " + (pr.number.map { "#\($0) " } ?? "") + pr.title)
             if !pr.checks.isEmpty {
                 let failed = pr.checks.filter { $0.status == "failure" }.count, pending = pr.checks.filter { $0.status == "pending" }.count
-                lines.append(String(localized: "检查：") + (failed > 0 ? String(localized: "\(failed) 项失败") : pending > 0 ? String(localized: "\(pending) 项进行中") : String(localized: "全部通过")))
+                lines.append(String(localized: "检查：", bundle: AppBuild.resources) + (failed > 0 ? String(localized: "\(failed) 项失败", bundle: AppBuild.resources) : pending > 0 ? String(localized: "\(pending) 项进行中", bundle: AppBuild.resources) : String(localized: "全部通过", bundle: AppBuild.resources)))
             }
         }
-        if let w = workspace, let a = w.additions, let d = w.deletions, a + d > 0 { lines.append(String(localized: "未提交 +\(a) −\(d)")) }
+        if let w = workspace, let a = w.additions, let d = w.deletions, a + d > 0 { lines.append(String(localized: "未提交 +\(a) −\(d)", bundle: AppBuild.resources)) }
         return lines.joined(separator: "\n")
     }
 

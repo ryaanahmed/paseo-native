@@ -2,7 +2,7 @@ import SwiftUI
 import Testing
 import UIKit
 import XCTest
-@testable import Paseo
+@testable import PaseoUI
 
 @Suite(.serialized) @MainActor struct ComposerScrollTests {
     @Test func pastedDraftReachesEndAfterKeyboardDismissalAndCanShrink() async throws {

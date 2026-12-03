@@ -190,7 +190,7 @@ struct WorkspaceTabsView: View {
         case .browser(let url):
             BrowserTab(initialURL: url)
             .id(url)
-            .navigationTitle(URL(string: url)?.host() ?? String(localized: "浏览器")).modifier(WorkspaceSubtitle(host: host, workspace: workspace))
+            .navigationTitle(URL(string: url)?.host() ?? String(localized: "浏览器", bundle: AppBuild.resources)).modifier(WorkspaceSubtitle(host: host, workspace: workspace))
         case .file(let path):
             VStack(spacing: 0) {
                 if let origin = model.returnTabForFile(path, in: ref) {
@@ -228,7 +228,7 @@ struct WorkspaceTabsView: View {
                 Button("新会话") { perform(.newAgent) }.compatibleGlassButtonStyle(prominent: true).tint(Theme.accent)
                     .mobileProminentControlSize()
             }
-            .navigationTitle(workspace?.name ?? String(localized: "工作区"))
+            .navigationTitle(workspace?.name ?? String(localized: "工作区", bundle: AppBuild.resources))
         }
     }
 
@@ -239,9 +239,9 @@ struct WorkspaceTabsView: View {
             HStack(spacing: 8) {
                 if s.status == "running" { ProgressView().controlSize(.small) }
                 else { Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(s.status == "failed" ? Theme.destructive : Theme.dotWarning) }
-                Text(s.status == "running" ? String(localized: "正在初始化 worktree（\(done)/\(max(s.commands.count, 1))）")
-                     : s.status == "blocked" ? String(localized: "worktree 初始化被拦下，需要你确认后手动运行")
-                     : (s.error.map { String(localized: "worktree 初始化失败：\($0)") } ?? String(localized: "worktree 初始化失败")))
+                Text(s.status == "running" ? String(localized: "正在初始化 worktree（\(done)/\(max(s.commands.count, 1))）", bundle: AppBuild.resources)
+                     : s.status == "blocked" ? String(localized: "worktree 初始化被拦下，需要你确认后手动运行", bundle: AppBuild.resources)
+                     : (s.error.map { String(localized: "worktree 初始化失败：\($0)", bundle: AppBuild.resources) } ?? String(localized: "worktree 初始化失败", bundle: AppBuild.resources)))
                     .font(.system(size: 12)).lineLimit(1)
                 Spacer()
                 Button("查看日志") { showSetupLog = true }.controlSize(.small)
@@ -340,14 +340,14 @@ struct WorkspaceTabsView: View {
         }
         .buttonStyle(.plain)
         .menuIndicator(.hidden)
-        .accessibilityLabel(String(localized: "\(headerTitle)，轻点切换标签"))
+        .accessibilityLabel(String(localized: "\(headerTitle)，轻点切换标签", bundle: AppBuild.resources))
     }
 
     /// Workspace title, the same as its sidebar row; "project · machine" under it (official CompactWorkspaceHeader).
     private var headerTitle: String {
         if let t = workspace?.title, !t.isEmpty { return t }
         if case .agent(let id) = selected, let a = host.agents[id] { return a.displayTitle }
-        return workspace?.name ?? String(localized: "工作区")
+        return workspace?.name ?? String(localized: "工作区", bundle: AppBuild.resources)
     }
 
     private var compactTitle: some View {
@@ -458,8 +458,8 @@ struct WorkspaceTabsView: View {
     }
 
     private func closeLabel(_ tab: WorkspaceTab) -> String {
-        if case .agent(let id) = tab, host.agents[id]?.isSubagent == false { return String(localized: "关闭并归档") }
-        return String(localized: "关闭")
+        if case .agent(let id) = tab, host.agents[id]?.isSubagent == false { return String(localized: "关闭并归档", bundle: AppBuild.resources) }
+        return String(localized: "关闭", bundle: AppBuild.resources)
     }
 
     @ViewBuilder private func icon(_ tab: WorkspaceTab) -> some View {
@@ -500,15 +500,15 @@ struct WorkspaceTabsView: View {
 
     private func title(_ tab: WorkspaceTab) -> String {
         switch tab {
-        case .agent(let id): host.agents[id]?.displayTitle ?? String(localized: "会话")
+        case .agent(let id): host.agents[id]?.displayTitle ?? String(localized: "会话", bundle: AppBuild.resources)
         case .terminal(let id):
-            host.terminals[ref.workspaceId]?.first { $0.id == id }.map { $0.title ?? $0.name } ?? String(localized: "终端")
-        case .changes: String(localized: "改动")
-        case .files: String(localized: "文件")
+            host.terminals[ref.workspaceId]?.first { $0.id == id }.map { $0.title ?? $0.name } ?? String(localized: "终端", bundle: AppBuild.resources)
+        case .changes: String(localized: "改动", bundle: AppBuild.resources)
+        case .files: String(localized: "文件", bundle: AppBuild.resources)
         case .file(let path): (path as NSString).lastPathComponent
-        case .browser(let url): URL(string: url)?.host().map { h in URL(string: url)?.port.map { "\(h):\($0)" } ?? h } ?? String(localized: "浏览器")
-        case .draft: String(localized: "新会话")
-        case .subagent(let parent, let id): providerSubagent(parent, id)?.label ?? String(localized: "子代理")
+        case .browser(let url): URL(string: url)?.host().map { h in URL(string: url)?.port.map { "\(h):\($0)" } ?? h } ?? String(localized: "浏览器", bundle: AppBuild.resources)
+        case .draft: String(localized: "新会话", bundle: AppBuild.resources)
+        case .subagent(let parent, let id): providerSubagent(parent, id)?.label ?? String(localized: "子代理", bundle: AppBuild.resources)
         }
     }
 
@@ -585,14 +585,14 @@ struct WorkspaceTabsView: View {
                         try await host.archive(id)
                         // 空闲会话关标签不确认就归档（同官方），给几秒撤销的机会
                         model.offerUndoArchive(AgentRef(serverId: ref.serverId, agentId: id), title: title)
-                    } catch { self.error = String(localized: "归档失败：\(error)") }
+                    } catch { self.error = String(localized: "归档失败：\(error)", bundle: AppBuild.resources) }
                     model.closingTabs.remove(tab)
                 }
             case .terminal(let id):
                 model.closingTabs.insert(tab)
                 model.removeTab(tab, in: ref)
                 Task {
-                    do { try await host.killTerminal(id, workspaceId: ref.workspaceId) } catch { self.error = String(localized: "关闭终端失败：\(error)") }
+                    do { try await host.killTerminal(id, workspaceId: ref.workspaceId) } catch { self.error = String(localized: "关闭终端失败：\(error)", bundle: AppBuild.resources) }
                     model.closingTabs.remove(tab)
                 }
             default:
@@ -615,19 +615,19 @@ struct WorkspaceTabsView: View {
 
     private var closeTitle: String {
         let c = closeCounts
-        if pendingClose.count == 1, c.terminals == 1 { return String(localized: "关闭这个终端？") }
-        if pendingClose.count == 1, c.agents == 1 { return String(localized: "归档运行中的会话？") }
-        return String(localized: "关闭 \(pendingClose.count) 个标签？")
+        if pendingClose.count == 1, c.terminals == 1 { return String(localized: "关闭这个终端？", bundle: AppBuild.resources) }
+        if pendingClose.count == 1, c.agents == 1 { return String(localized: "归档运行中的会话？", bundle: AppBuild.resources) }
+        return String(localized: "关闭 \(pendingClose.count) 个标签？", bundle: AppBuild.resources)
     }
 
-    private var closeButton: String { closeCounts.agents > 0 ? String(localized: "关闭并归档") : String(localized: "关闭") }
+    private var closeButton: String { closeCounts.agents > 0 ? String(localized: "关闭并归档", bundle: AppBuild.resources) : String(localized: "关闭", bundle: AppBuild.resources) }
 
     private var closeMessage: String {
         let c = closeCounts
         var parts: [String] = []
-        if c.agents > 0 { parts.append(String(localized: "归档 \(c.agents) 个会话（可在会话历史里找回）")) }
-        if c.terminals > 0 { parts.append(String(localized: "结束 \(c.terminals) 个终端里运行的进程")) }
-        return parts.isEmpty ? "" : String(localized: "将会\(parts.joined(separator: String(localized: "，", comment: "列举时的分隔符（逗号）")))。")
+        if c.agents > 0 { parts.append(String(localized: "归档 \(c.agents) 个会话（可在会话历史里找回）", bundle: AppBuild.resources)) }
+        if c.terminals > 0 { parts.append(String(localized: "结束 \(c.terminals) 个终端里运行的进程", bundle: AppBuild.resources)) }
+        return parts.isEmpty ? "" : String(localized: "将会\(parts.joined(separator: String(localized: "，", bundle: AppBuild.resources, comment: "列举时的分隔符（逗号）")))。", bundle: AppBuild.resources)
     }
 
     private func applyDebugTab() {
@@ -723,7 +723,7 @@ private struct PRPanel: View {
                         if let d = details[c.id] {
                             VStack(alignment: .leading, spacing: 4) {
                                 if let t = d.title { Text(t).font(.system(size: 12, weight: .medium)) }
-                                if !d.failedJobs.isEmpty { Text(String(localized: "失败的 job：\(d.failedJobs.joined(separator: String(localized: "、", comment: "列举时的分隔符（顿号）")))")).font(.system(size: 11)) }
+                                if !d.failedJobs.isEmpty { Text(String(localized: "失败的 job：\(d.failedJobs.joined(separator: String(localized: "、", bundle: AppBuild.resources, comment: "列举时的分隔符（顿号）")))", bundle: AppBuild.resources)).font(.system(size: 11)) }
                                 ForEach(d.annotations.prefix(12), id: \.self) { a in
                                     Text([a.path.map { $0 + (a.line.map { ":\($0)" } ?? "") }, a.message].compactMap { $0 }.joined(separator: " "))
                                         .font(.system(size: 11, design: .monospaced)).foregroundStyle(Theme.muted).lineLimit(3)
@@ -861,7 +861,7 @@ private struct OutlineColumn: View {
                 let snapshot = try await host.fetchTimelineHistory(agentId)
                 guard !Task.isCancelled else { return }
                 history = snapshot
-            } catch { if !Task.isCancelled { self.error = String(localized: "加载历史失败：\(error)") } }
+            } catch { if !Task.isCancelled { self.error = String(localized: "加载历史失败：\(error)", bundle: AppBuild.resources) } }
         }
     }
 
@@ -973,7 +973,7 @@ private final class WebController: NSObject, WKNavigationDelegate, WKUIDelegate 
                  decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void) {
         if response.isForMainFrame, !response.canShowMIMEType {
             requestedURL = response.response.url
-            failure = String(localized: "此内容需要使用浏览器或其他应用打开。")
+            failure = String(localized: "此内容需要使用浏览器或其他应用打开。", bundle: AppBuild.resources)
             decisionHandler(.cancel)
         } else { decisionHandler(.allow) }
     }
@@ -1005,7 +1005,7 @@ private struct SetupLogSheet: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack {
-                Text(setup.branchName.map { String(localized: "worktree 初始化 · \($0)") } ?? String(localized: "worktree 初始化")).font(.headline)
+                Text(setup.branchName.map { String(localized: "worktree 初始化 · \($0)", bundle: AppBuild.resources) } ?? String(localized: "worktree 初始化", bundle: AppBuild.resources)).font(.headline)
                 Spacer()
                 Button("完成") { dismiss() }.keyboardShortcut(.cancelAction)
             }

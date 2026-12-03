@@ -1,7 +1,7 @@
 import SwiftUI
 @testable import PaseoKit
 import Testing
-@testable import Paseo
+@testable import PaseoUI
 #if os(macOS)
 import AppKit
 #else
@@ -231,7 +231,7 @@ import UIKit
             let content = ReplyFixtureView(model: model)
                 .environment(\.colorScheme, .light).background(Color.white)
             #if os(macOS)
-            let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: width, height: 700), styleMask: [.borderless], backing: .buffered, defer: false)
+            let window = offscreenWindow(contentRect: CGRect(x: 0, y: 0, width: width, height: 700), styleMask: [.borderless])
             window.isReleasedWhenClosed = false
             defer { window.close() }
             let host = NSHostingView(rootView: content)
@@ -286,7 +286,7 @@ import UIKit
             #expect(NSPasteboard.general.string(forType: .string) == text.substring(with: range))
             let bitmap = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
             host.cacheDisplay(in: host.bounds, to: bitmap)
-            try #require(bitmap.representation(using: .png, properties: [:])).write(to: URL(fileURLWithPath: "/tmp/paseo-reply-selection-mac-\(Int(width)).png"))
+            try #require(bitmap.representation(using: .png, properties: [:])).write(to: FileManager.default.temporaryDirectory.appendingPathComponent("paseo-reply-selection-mac-\(Int(width)).png"))
             #else
             let saved = UIPasteboard.general.items
             defer { UIPasteboard.general.items = saved }

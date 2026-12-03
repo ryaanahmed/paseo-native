@@ -130,9 +130,9 @@ private struct BackgroundWorkRow: View {
 
     private var kindLabel: String {
         switch item.kind {
-        case .shell: String(localized: "Shell")
-        case .monitor: String(localized: "监控")
-        case .other: String(localized: "其他任务")
+        case .shell: String(localized: "Shell", bundle: AppBuild.resources)
+        case .monitor: String(localized: "监控", bundle: AppBuild.resources)
+        case .other: String(localized: "其他任务", bundle: AppBuild.resources)
         }
     }
 

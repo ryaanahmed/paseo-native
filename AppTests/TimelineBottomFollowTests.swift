@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 import Testing
-@testable import Paseo
+@testable import PaseoUI
 
 @Suite(.serialized) @MainActor struct TimelineBottomFollowTests {
     @Test func contentGrowthDoesNotCancelFollowButUserReadingDoes() {
@@ -26,8 +26,8 @@ import Testing
 
     @Test func nativeScrollViewFollowsRepeatedLargeGrowth() async throws {
         let model = FollowFixture()
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 700, height: 500),
-                              styleMask: [.borderless], backing: .buffered, defer: false)
+        let window = offscreenWindow(contentRect: NSRect(x: 0, y: 0, width: 700, height: 500),
+                              styleMask: [.borderless])
         window.isReleasedWhenClosed = false
         defer { window.close() }
         let view = NSHostingView(rootView: FollowFixtureView(model: model))

@@ -33,6 +33,14 @@ schemes:
       targets: [PaseoTests]
       environmentVariables:
         PASEO_HOSTS_KEY: performance-tests
+  PaseoTests:
+    build:
+      targets:
+        PaseoTests: [test]
+    test:
+      targets: [PaseoTests]
+      environmentVariables:
+        PASEO_HOSTS_KEY: performance-tests
   PaseoMobile:
     build:
       targets:
@@ -55,6 +63,8 @@ targets:
       - MobileTests
     dependencies:
       - target: Paseo
+      - target: PaseoUI
+        embed: false
     settings:
       base:
         GENERATE_INFOPLIST_FILE: YES
@@ -70,26 +80,55 @@ targets:
         type: folder
         buildPhase: resources
     dependencies:
-      - target: Paseo
+      - target: PaseoUI
+        embed: true
     settings:
       base:
         GENERATE_INFOPLIST_FILE: YES
         PRODUCT_BUNDLE_IDENTIFIER: $(PASEO_BUNDLE_ID).tests
-        TEST_HOST: $(BUILT_PRODUCTS_DIR)/Paseo.app/Contents/MacOS/Paseo
+  PaseoUI:
+    type: framework
+    supportedDestinations: [iOS, macOS]
+    sources:
+      - App/Sources
+      - path: App/Resources/Localizable.xcstrings
+      - path: App/Resources/Assets.xcassets
+    dependencies:
+      - package: PaseoKit
+        product: PaseoKit
+      # VideoPlayer's SwiftUI overlay needs the native playback framework on macOS.
+      - sdk: AVKit.framework
+        destinationFilters: [macOS]
+      - package: SwiftTerm
+    postBuildScripts:
+      # SwiftPM's Bundle.module checks the enclosing framework when no app is running.
+      - name: Bundle PaseoKit resources
+        inputFiles:
+          - $(BUILT_PRODUCTS_DIR)/PaseoKit_PaseoKit.bundle
+        outputFiles:
+          - $(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/PaseoKit_PaseoKit.bundle
+        script: /usr/bin/ditto "${SCRIPT_INPUT_FILE_0}" "${SCRIPT_OUTPUT_FILE_0}"
+    info:
+      path: App/PaseoUI-Info.plist
+      properties:
+        PaseoApplicationBundleIdentifier: $(PASEO_BUNDLE_ID)
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(PASEO_BUNDLE_ID).ui
+        SKIP_INSTALL: YES
   Paseo:
     type: application
     supportedDestinations: [iOS, macOS]
     sources:
-      - App/Sources
+      - App/Entry
+      # The app owns its icon, Info.plist translations and privacy manifest.
+      # Include the shared catalog for SwiftUI controls that use the process bundle.
       - App/Resources
     dependencies:
-      - package: PaseoKit
-        product: PaseoKit
-      # VideoPlayer's SwiftUI overlay does not load AVPlayerView on its own in a
-      # standalone macOS build. Keep the native playback framework linked too.
-      - sdk: AVKit.framework
-        destinationFilters: [macOS]
-      - package: SwiftTerm
+      - target: PaseoUI
+        embed: true
     info:
       path: App/Info.plist
       properties:

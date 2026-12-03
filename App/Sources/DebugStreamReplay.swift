@@ -11,7 +11,7 @@ import Foundation
 
     static func loadIfRequested() -> DebugStreamReplay? {
         guard let path = ProcessInfo.processInfo.environment["PASEO_REPLAY_FILE"] else { return nil }
-        guard Bundle.main.bundleIdentifier?.hasSuffix(".replay-tests") == true else {
+        guard AppBuild.applicationIdentifier?.hasSuffix(".replay-tests") == true else {
             fatalError("回放只允许在独立的 replay-tests 应用标识下运行")
         }
         do {

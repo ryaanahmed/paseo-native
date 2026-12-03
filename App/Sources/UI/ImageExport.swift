@@ -106,13 +106,13 @@ enum ImageExport {
         let panel = NSSavePanel()
         panel.nameFieldStringValue = name
         panel.canCreateDirectories = true
-        if !UserDefaults.standard.bool(forKey: savedOnceKey) {
+        if !AppDefaults.store.bool(forKey: savedOnceKey) {
             panel.directoryURL = FileManager.default.urls(for: .desktopDirectory, in: .userDomainMask).first
         }
         guard panel.runModal() == .OK, let url = panel.url else { return }
         do {
             try data.write(to: url, options: .atomic)
-            UserDefaults.standard.set(true, forKey: savedOnceKey)
+            AppDefaults.store.set(true, forKey: savedOnceKey)
         } catch { failed() }
         #else
         guard let url = try? temporaryFile(data, name: name),

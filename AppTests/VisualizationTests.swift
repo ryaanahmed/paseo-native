@@ -1,7 +1,7 @@
 import SwiftUI
 import WebKit
 import Testing
-@testable import Paseo
+@testable import PaseoUI
 @testable import PaseoKit
 #if os(macOS)
 import AppKit
@@ -109,12 +109,11 @@ import UIKit
             let root = VisualizationPreview(reference: reference).environment(\.hostFileReader, reader)
                 .padding(16).frame(maxHeight: .infinity, alignment: .top).environment(\.colorScheme, .light).background(.white)
             #if os(macOS)
-            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: width, height: 580), styleMask: [.borderless], backing: .buffered, defer: false)
+            let window = offscreenWindow(contentRect: NSRect(x: 0, y: 0, width: width, height: 580), styleMask: [.borderless])
             window.isReleasedWhenClosed = false
             let view = NSHostingView(rootView: root)
             view.sizingOptions = []
             window.contentView = view
-            window.orderFront(nil)
             defer { window.close() }
             view.frame = window.contentView!.bounds
             view.layoutSubtreeIfNeeded()
@@ -164,6 +163,9 @@ import UIKit
             preview.expanded = true
             try await waitUntil { web.superview != nil && web.superview !== inlineContainer && web.window != nil }
             let fullContainer = try #require(web.superview)
+            #if os(macOS)
+            #expect(web.window?.isVisible == false)
+            #endif
             #if os(iOS)
             let fullController = try #require(host.presentedViewController)
             await finishTransition(fullController)

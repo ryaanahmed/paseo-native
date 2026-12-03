@@ -8,10 +8,9 @@ import PaseoKit
 enum DiagnosticsReport {
     static func build(model: AppModel) async -> String {
         var out: [String] = []
-        let info = Bundle.main.infoDictionary ?? [:]
         out.append("# Paseo Native 诊断信息")
         out.append("导出时间：" + Date().formatted(.iso8601))
-        out.append("App：" + ((info["CFBundleShortVersionString"] as? String) ?? "?") + " (" + ((info["CFBundleVersion"] as? String) ?? "?") + ")")
+        out.append("App：" + (AppBuild.version ?? "?") + " (" + (AppBuild.buildNumber ?? "?") + ")")
         out.append("系统：" + ProcessInfo.processInfo.operatingSystemVersionString + " · " + hardwareModel())
 
         for host in model.hosts {

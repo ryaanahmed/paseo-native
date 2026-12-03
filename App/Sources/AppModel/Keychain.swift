@@ -1,29 +1,20 @@
 import Foundation
 import Security
-
-enum AppBuild {
-    static var isDevelopment: Bool { Bundle.main.object(forInfoDictionaryKey: "PaseoDevBuild") as? Bool == true }
-
-    /// DEV starts with a copy, then keeps its preferences and logical client identity independent.
-    static func prepareDevelopmentPreferences() {
-        guard isDevelopment, !AppDefaults.store.bool(forKey: "dev.preferencesSeeded"),
-              let source = Bundle.main.object(forInfoDictionaryKey: "PaseoDevSeedBundleID") as? String else { return }
-        let defaults = AppDefaults.store
-        let values = defaults.persistentDomain(forName: source) ?? [:]
-        for (key, value) in values where key != "clientId" {
-            defaults.set(value, forKey: key)
-        }
-        defaults.set(false, forKey: "menuBarExtra")
-        defaults.set(true, forKey: "dev.preferencesSeeded")
-    }
-}
+import Synchronization
 
 /// Pairing links are keys to a machine and passwords are secrets: both live only in the Keychain.
 enum Keychain {
     private static let productionService = "com.gavin.paseo.hosts"
-    private static var service: String { AppBuild.isDevelopment ? productionService + ".dev" : productionService }
+    // XCTest uses process-local items. SSH runs can have a locked login keychain.
+    private static let testItems = Mutex<[String: Data]>([:])
+
+    static var service: String? {
+        guard !AppDefaults.isTesting else { return nil }
+        return AppBuild.isDevelopment ? productionService + ".dev" : productionService
+    }
 
     static func load(_ account: String) -> Data? {
+        guard let service else { return testItems.withLock { $0[account] } }
         if let data = read(account, service: service) { return data }
         // Seed the normal host list locally once; never seed test accounts or write the production item.
         let marker = "dev.hostsSeeded"
@@ -37,8 +28,7 @@ enum Keychain {
     }
 
     private static func read(_ account: String, service: String) -> Data? {
-        var query = baseQuery(account)
-        query[kSecAttrService as String] = service
+        var query = baseQuery(account, service: service)
         query[kSecReturnData as String] = true
         query[kSecMatchLimit as String] = kSecMatchLimitOne
         var out: CFTypeRef?
@@ -47,7 +37,11 @@ enum Keychain {
     }
 
     static func save(_ data: Data, account: String) {
-        let query = baseQuery(account)
+        guard let service else {
+            testItems.withLock { $0[account] = data }
+            return
+        }
+        let query = baseQuery(account, service: service)
         let attrs: [String: Any] = [
             kSecValueData as String: data,
             kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
@@ -58,10 +52,14 @@ enum Keychain {
     }
 
     static func delete(_ account: String) {
-        SecItemDelete(baseQuery(account) as CFDictionary)
+        guard let service else {
+            testItems.withLock { _ = $0.removeValue(forKey: account) }
+            return
+        }
+        SecItemDelete(baseQuery(account, service: service) as CFDictionary)
     }
 
-    private static func baseQuery(_ account: String) -> [String: Any] {
+    private static func baseQuery(_ account: String, service: String) -> [String: Any] {
         var q: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,

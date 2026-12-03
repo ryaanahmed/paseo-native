@@ -1,6 +1,6 @@
 import Testing
 import PaseoKit
-@testable import Paseo
+@testable import PaseoUI
 
 @MainActor struct AutocompleteTests {
     private func host() -> HostStore {

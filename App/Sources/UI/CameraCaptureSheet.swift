@@ -31,9 +31,9 @@ struct CameraCaptureSheet: View {
                             ProgressView()
                         } else {
                             ContentUnavailableView {
-                                Label(available ? String(localized: "没有相机权限") : String(localized: "相机不可用"), systemImage: "camera")
+                                Label(available ? String(localized: "没有相机权限", bundle: AppBuild.resources) : String(localized: "相机不可用", bundle: AppBuild.resources), systemImage: "camera")
                             } description: {
-                                Text(available ? String(localized: "请在系统设置中允许 Paseo 使用相机拍照") : String(localized: "此设备没有可用的相机，可以从相册或文件添加图片"))
+                                Text(available ? String(localized: "请在系统设置中允许 Paseo 使用相机拍照", bundle: AppBuild.resources) : String(localized: "此设备没有可用的相机，可以从相册或文件添加图片", bundle: AppBuild.resources))
                             } actions: {
                                 if available, authorization == .denied {
                                     Button("打开设置") {

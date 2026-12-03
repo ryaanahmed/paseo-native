@@ -11,6 +11,7 @@ DEV_STAGED="$DEV_DERIVED/install/Paseo Native DEV.app"
 DEV_BASE_ID=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$PRODUCTION_APP/Contents/Info.plist")
 DEV_ID="${DEV_BASE_ID}.dev"
 
+xcodegen generate
 xcodebuild -project Paseo.xcodeproj -scheme Paseo -destination 'platform=macOS' -configuration Debug \
   -derivedDataPath "$DEV_DERIVED" -skipPackagePluginValidation \
   -clonedSourcePackagesDirPath build.noindex/dbg/SourcePackages \

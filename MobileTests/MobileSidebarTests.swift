@@ -1,7 +1,7 @@
 import UIKit
 import SwiftUI
 import Testing
-@testable import Paseo
+@testable import PaseoUI
 
 @Suite(.serialized) @MainActor struct MobileSidebarTests {
     @Test func largeSidebarRendersAndScrollsOnCurrentDevice() async throws {

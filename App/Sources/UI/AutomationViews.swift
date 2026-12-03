@@ -221,11 +221,11 @@ struct ScheduleRow: View {
 
     private var badge: String {
         let s = item.schedule
-        if s.isExpired { return String(localized: "已过期") }
-        if gone { return String(localized: "目标已不存在") }
-        if s.status == "completed" { return String(localized: "已完成") }
-        if s.status == "paused" { return String(localized: "已暂停") }
-        return String(localized: "进行中")
+        if s.isExpired { return String(localized: "已过期", bundle: AppBuild.resources) }
+        if gone { return String(localized: "目标已不存在", bundle: AppBuild.resources) }
+        if s.status == "completed" { return String(localized: "已完成", bundle: AppBuild.resources) }
+        if s.status == "paused" { return String(localized: "已暂停", bundle: AppBuild.resources) }
+        return String(localized: "进行中", bundle: AppBuild.resources)
     }
 
     private var badgeColor: Color {
@@ -235,8 +235,8 @@ struct ScheduleRow: View {
 
     private var target: String {
         let s = item.schedule
-        if let id = s.targetAgentId { return String(localized: "发给会话：\(item.host.agents[id]?.displayTitle ?? String(id.prefix(8)))") }
-        return String(localized: "新建会话于 \((s.cwd as NSString?)?.lastPathComponent ?? "?")")
+        if let id = s.targetAgentId { return String(localized: "发给会话：\(item.host.agents[id]?.displayTitle ?? String(id.prefix(8)))", bundle: AppBuild.resources) }
+        return String(localized: "新建会话于 \((s.cwd as NSString?)?.lastPathComponent ?? "?")", bundle: AppBuild.resources)
     }
 
     private var meta: String {
@@ -244,25 +244,25 @@ struct ScheduleRow: View {
         var parts: [String] = []
         if showHost { parts.append(item.host.label) }
         parts.append(describeCadence(s))
-        parts.append(s.lastRunAt.map { String(localized: "上次 \($0.formatted(.relative(presentation: .named)))") } ?? String(localized: "还没运行过"))
-        if s.status == "active", let next = s.nextRunAt { parts.append(String(localized: "下次 \(next.formatted(.relative(presentation: .named)))")) }
+        parts.append(s.lastRunAt.map { String(localized: "上次 \($0.formatted(.relative(presentation: .named)))", bundle: AppBuild.resources) } ?? String(localized: "还没运行过", bundle: AppBuild.resources))
+        if s.status == "active", let next = s.nextRunAt { parts.append(String(localized: "下次 \(next.formatted(.relative(presentation: .named)))", bundle: AppBuild.resources)) }
         return parts.joined(separator: " · ")
     }
 }
 
 func describeCadence(_ s: Schedule) -> String {
-    if let ms = s.everyMs { return String(localized: "每 \(Int(ms / 60000)) 分钟") }
+    if let ms = s.everyMs { return String(localized: "每 \(Int(ms / 60000)) 分钟", bundle: AppBuild.resources) }
     guard let e = s.cronExpression else { return "—" }
     let f = e.split(separator: " ").map(String.init)
     guard f.count == 5 else { return e }
     let time = (Int(f[1]).map { String(format: "%02d", $0) } ?? f[1]) + ":" + (Int(f[0]).map { String(format: "%02d", $0) } ?? f[0])
     switch (f[0], f[1], f[2], f[3], f[4]) {
-    case ("*", "*", "*", "*", "*"): return String(localized: "每分钟")
-    case (let m, "*", "*", "*", "*") where m.hasPrefix("*/"): return String(localized: "每 \(m.dropFirst(2)) 分钟")
-    case (_, "*", "*", "*", "*") where Int(f[0]) != nil: return String(localized: "每小时第 \(f[0]) 分")
-    case (_, _, "*", "*", "*") where Int(f[0]) != nil && Int(f[1]) != nil: return String(localized: "每天 \(time)")
-    case (_, _, "*", "*", "1-5"): return String(localized: "工作日 \(time)")
-    case (_, _, "*", "*", "1"): return String(localized: "每周一 \(time)")
+    case ("*", "*", "*", "*", "*"): return String(localized: "每分钟", bundle: AppBuild.resources)
+    case (let m, "*", "*", "*", "*") where m.hasPrefix("*/"): return String(localized: "每 \(m.dropFirst(2)) 分钟", bundle: AppBuild.resources)
+    case (_, "*", "*", "*", "*") where Int(f[0]) != nil: return String(localized: "每小时第 \(f[0]) 分", bundle: AppBuild.resources)
+    case (_, _, "*", "*", "*") where Int(f[0]) != nil && Int(f[1]) != nil: return String(localized: "每天 \(time)", bundle: AppBuild.resources)
+    case (_, _, "*", "*", "1-5"): return String(localized: "工作日 \(time)", bundle: AppBuild.resources)
+    case (_, _, "*", "*", "1"): return String(localized: "每周一 \(time)", bundle: AppBuild.resources)
     default: return e
     }
 }
@@ -293,8 +293,8 @@ struct ScheduleForm: View {
     @State private var saving = false
 
     private static let presets: [(String, String)] = [
-        (String(localized: "每分钟"), "* * * * *"), (String(localized: "每小时"), "0 * * * *"), (String(localized: "每天 9:00"), "0 9 * * *"),
-        (String(localized: "工作日 9:00"), "0 9 * * 1-5"), (String(localized: "每周一 9:00"), "0 9 * * 1"),
+        (String(localized: "每分钟", bundle: AppBuild.resources), "* * * * *"), (String(localized: "每小时", bundle: AppBuild.resources), "0 * * * *"), (String(localized: "每天 9:00", bundle: AppBuild.resources), "0 9 * * *"),
+        (String(localized: "工作日 9:00", bundle: AppBuild.resources), "0 9 * * 1-5"), (String(localized: "每周一 9:00", bundle: AppBuild.resources), "0 9 * * 1"),
     ]
 
     private var editing: (String, Schedule)? { if case .edit(let h, let s) = target { (h, s) } else { nil } }
@@ -501,14 +501,14 @@ private struct ScheduleDetail: View {
                     ProgressView()
                 }
             }
-            .navigationTitle(schedule?.title ?? String(localized: "计划任务"))
+            .navigationTitle(schedule?.title ?? String(localized: "计划任务", bundle: AppBuild.resources))
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } } }
             .task(id: String(describing: host.state) + ":\(refresh)") {
                 guard host.state == .connected else { return }
                 error = nil
                 do {
                     schedule = try await host.inspectSchedule(scheduleId)
-                    if schedule == nil { error = String(localized: "计划任务已删除或不存在。") }
+                    if schedule == nil { error = String(localized: "计划任务已删除或不存在。", bundle: AppBuild.resources) }
                 } catch { self.error = "\(error)" }
             }
         }
@@ -539,11 +539,11 @@ struct ContextRing: View {
         VStack(alignment: .leading, spacing: 8) {
             Text("上下文用量").font(.system(size: 13, weight: .semibold))
             ProgressView(value: min(pct / 100, 1)).tint(pct > 90 ? Theme.destructive : pct >= 70 ? Theme.dotWarning : Theme.accent)
-            row(String(localized: "已用"), String(localized: "\(Int(used).formatted()) / \(Int(max).formatted()) tokens（\(Int(pct))%）"))
-            if let v = usage.inputTokens { row(String(localized: "本轮输入"), Int(v).formatted() + " tokens") }
-            if let v = usage.cachedInputTokens, v > 0 { row(String(localized: "其中缓存命中"), Int(v).formatted() + " tokens") }
-            if let v = usage.outputTokens { row(String(localized: "本轮输出"), Int(v).formatted() + " tokens") }
-            if let c = usage.totalCostUsd, c > 0 { row(String(localized: "累计花费"), c < 0.01 ? String(format: "$%.4f", c) : String(format: "$%.2f", c)) }
+            row(String(localized: "已用", bundle: AppBuild.resources), String(localized: "\(Int(used).formatted()) / \(Int(max).formatted()) tokens（\(Int(pct))%）", bundle: AppBuild.resources))
+            if let v = usage.inputTokens { row(String(localized: "本轮输入", bundle: AppBuild.resources), Int(v).formatted() + " tokens") }
+            if let v = usage.cachedInputTokens, v > 0 { row(String(localized: "其中缓存命中", bundle: AppBuild.resources), Int(v).formatted() + " tokens") }
+            if let v = usage.outputTokens { row(String(localized: "本轮输出", bundle: AppBuild.resources), Int(v).formatted() + " tokens") }
+            if let c = usage.totalCostUsd, c > 0 { row(String(localized: "累计花费", bundle: AppBuild.resources), c < 0.01 ? String(format: "$%.4f", c) : String(format: "$%.2f", c)) }
             if pct >= 70 { Text("快满时可以发 /compact 压缩上下文").font(.system(size: 11)).foregroundStyle(Theme.muted) }
         }
         .padding(14)

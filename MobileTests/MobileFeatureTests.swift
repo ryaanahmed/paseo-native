@@ -2,7 +2,7 @@ import UIKit
 import SwiftUI
 import Testing
 @testable import PaseoKit
-@testable import Paseo
+@testable import PaseoUI
 
 @Suite(.serialized) @MainActor struct MobileFeatureTests {
     @Test func overviewDetailsAndTableUseNativeDeviceLayout() async throws {

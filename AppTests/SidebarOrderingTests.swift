@@ -1,10 +1,9 @@
 import Foundation
 import Testing
 @testable import PaseoKit
-@testable import Paseo
+@testable import PaseoUI
 
 @Suite(.serialized) @MainActor struct SidebarOrderingTests {
-    /// 测试跑在 App 进程里，写设置不能落到本机正式版（排序、手动顺序、项目合并）。
     @Test func testsUseSeparatePreferences() {
         #expect(AppDefaults.isTesting)
         #expect(AppDefaults.store !== UserDefaults.standard)

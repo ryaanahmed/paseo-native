@@ -1,7 +1,7 @@
 import AppKit
 import PaseoKit
 import Testing
-@testable import Paseo
+@testable import PaseoUI
 
 @MainActor struct ComposerAttachmentImportTests {
     @Test func finderDropImportsMixedAttachmentsOnceWithoutChangingDraft() throws {

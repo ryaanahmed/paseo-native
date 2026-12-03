@@ -3,7 +3,7 @@ import Foundation
 import SwiftUI
 import Testing
 @testable import PaseoKit
-@testable import Paseo
+@testable import PaseoUI
 
 @Suite(.serialized) @MainActor struct InteractionPerformanceTests {
     private func history(_ count: Int, label: String = "回复") -> AgentTimeline {
@@ -97,7 +97,7 @@ import Testing
         let model = AppModel(testHosts: [host])
         let cache = DisplayItemCache()
         _ = cache.items(timeline, lastTurnActive: false, collapse: true, separateReasoning: true)
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 700), styleMask: [.borderless], backing: .buffered, defer: false)
+        let window = offscreenWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 700), styleMask: [.borderless])
         window.isReleasedWhenClosed = false
         defer { window.close() }
         var cold = Duration.zero, warm = Duration.zero

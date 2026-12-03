@@ -3,7 +3,7 @@ import ImageIO
 import SwiftUI
 import Testing
 @testable import PaseoKit
-@testable import Paseo
+@testable import PaseoUI
 
 @Suite(.serialized) @MainActor struct SidebarPerformanceTests {
     @Test func reportLargeSidebarCost() throws {
@@ -15,8 +15,8 @@ import Testing
             #expect(groups.count == count)
             SidebarLayoutCounters.groupCount = 0
             SidebarLayoutCounters.rowCount = 0
-            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: 800),
-                                  styleMask: [.borderless], backing: .buffered, defer: false)
+            let window = offscreenWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: 800),
+                                  styleMask: [.borderless])
             window.isReleasedWhenClosed = false
             defer { window.close() }
             let view = NSHostingView(rootView: SidebarView(showSettings: .constant(false), showAddHost: .constant(false))

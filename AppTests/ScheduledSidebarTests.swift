@@ -1,7 +1,7 @@
 import Foundation
 import Testing
 @testable import PaseoKit
-@testable import Paseo
+@testable import PaseoUI
 
 @Suite(.serialized) @MainActor struct ScheduledSidebarTests {
     private func agent(_ id: String, workspace: String, time: Int = 10, status: String = "idle",

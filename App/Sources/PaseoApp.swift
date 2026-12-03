@@ -1,8 +1,7 @@
 import PaseoKit
 import SwiftUI
 
-@main
-struct PaseoApp: App {
+public struct PaseoApp: App {
     @State private var model: AppModel
     @Environment(\.scenePhase) private var scenePhase
     #if os(macOS)
@@ -12,13 +11,13 @@ struct PaseoApp: App {
 
     static let mainWindowId = "main"
 
-    init() {
+    public init() {
         AppBuild.prepareDevelopmentPreferences()
         let model = AppModel()
         _model = State(initialValue: model)
     }
 
-    var body: some Scene {
+    public var body: some Scene {
         WindowGroup(id: Self.mainWindowId) {
             Group {
                 #if DEBUG && os(macOS)
@@ -77,7 +76,7 @@ struct PaseoApp: App {
             return WindowPlacement(size: CGSize(width: min(ideal.width, visible.width * 0.92), height: min(ideal.height, visible.height * 0.92)))
         }
         .restorationBehavior(.disabled)
-        MenuBarExtra(isInserted: $menuBarExtra) {
+        MenuBarExtra(isInserted: AppDefaults.isTesting ? .constant(false) : $menuBarExtra) {
             MenuBarContent().environment(model)
         } label: {
             MenuBarLabel().environment(model)

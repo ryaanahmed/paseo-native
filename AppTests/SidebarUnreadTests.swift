@@ -1,6 +1,6 @@
 import Testing
 @testable import PaseoKit
-@testable import Paseo
+@testable import PaseoUI
 
 @MainActor struct SidebarUnreadTests {
     @Test func unseenTabsAreCountedWithoutChangingManualOrder() throws {

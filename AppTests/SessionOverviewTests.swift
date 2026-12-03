@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 import Testing
 @testable import PaseoKit
-@testable import Paseo
+@testable import PaseoUI
 
 @Suite(.serialized) @MainActor struct SessionOverviewTests {
     private func sample() throws -> AppModel {
@@ -31,7 +31,7 @@ import Testing
     @Test func renderOverviewAtPhoneAndDesktopWidths() throws {
         let model = try sample()
         for width in [390, 1200] {
-            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: width, height: 740), styleMask: [.borderless], backing: .buffered, defer: false)
+            let window = offscreenWindow(contentRect: NSRect(x: 0, y: 0, width: width, height: 740), styleMask: [.borderless])
             window.isReleasedWhenClosed = false
             defer { window.close() }
             let view = NSHostingView(rootView: SessionOverview().environment(model).environment(\.colorScheme, .light))
@@ -41,7 +41,7 @@ import Testing
             view.layoutSubtreeIfNeeded()
             let bitmap = try #require(view.bitmapImageRepForCachingDisplay(in: view.bounds))
             view.cacheDisplay(in: view.bounds, to: bitmap)
-            try #require(bitmap.representation(using: .png, properties: [:])).write(to: URL(fileURLWithPath: "/tmp/paseo-overview-\(width).png"))
+            try #require(bitmap.representation(using: .png, properties: [:])).write(to: FileManager.default.temporaryDirectory.appendingPathComponent("paseo-overview-\(width).png"))
         }
     }
 }
