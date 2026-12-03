@@ -62,6 +62,10 @@ public actor DaemonConnection {
     /// The E2EE relay channel, or the bare socket for direct hosts.
     private let channel: any FrameTransport
     private let eventSink: AsyncStream<JSONValue>.Continuation
+    private var batchesTimelineEvents = false
+    private var timelineEvents: [JSONValue] = []
+    private var timelineEventTimer: Task<Void, Never>?
+    private var timelineBarriers: [String: CheckedContinuation<Void, Never>] = [:]
     private struct PendingRequest {
         let type: String
         let continuation: CheckedContinuation<JSONValue, Error>
@@ -106,6 +110,59 @@ public actor DaemonConnection {
         // Reassembles `binary_chunking_v1` messages; plain frames pass straight through.
         self.channel = ChunkedReceiver(channel)
         (events, eventSink) = AsyncStream.makeStream(of: JSONValue.self, bufferingPolicy: .bufferingNewest(10_000))
+    }
+
+    // HostStore opts in. Direct connection readers still receive individual pushes.
+    func batchTimelineEvents() { batchesTimelineEvents = true }
+
+    /// Keep already received output ahead of a local optimistic user row.
+    func drainTimelineEvents() async {
+        guard batchesTimelineEvents, closedReason == nil else { return }
+        flushTimelineEvents()
+        let id = UUID().uuidString
+        await withCheckedContinuation { continuation in
+            timelineBarriers[id] = continuation
+            yieldEvent(.string(id))
+        }
+    }
+
+    func acknowledgeTimelineBarrier(_ id: String) {
+        timelineBarriers.removeValue(forKey: id)?.resume()
+    }
+
+    private func yieldEvent(_ value: JSONValue) {
+        switch eventSink.yield(value) {
+        case .dropped(let dropped):
+            if let id = dropped.stringValue { acknowledgeTimelineBarrier(id) }
+        case .terminated:
+            if let id = value.stringValue { acknowledgeTimelineBarrier(id) }
+        default: break
+        }
+    }
+
+    private func emitEvent(_ message: JSONValue, type: String) {
+        guard batchesTimelineEvents, type == "agent_stream" else {
+            flushTimelineEvents()
+            yieldEvent(message)
+            return
+        }
+        timelineEvents.append(message["payload"] ?? .null)
+        if timelineEventTimer == nil {
+            timelineEventTimer = Task {
+                do { try await Task.sleep(for: .milliseconds(16)) } catch { return }
+                guard !Task.isCancelled else { return }
+                flushTimelineEvents()
+            }
+        }
+    }
+
+    private func flushTimelineEvents() {
+        guard !timelineEvents.isEmpty else { return }
+        timelineEventTimer?.cancel()
+        timelineEventTimer = nil
+        // Wire pushes are objects. Arrays and strings mark local batches and barriers.
+        yieldEvent(.array(timelineEvents))
+        timelineEvents = []
     }
 
     /// Opens the relay socket, runs the E2EE handshake and the app hello. Returns once `server_info` arrives.
@@ -278,7 +335,7 @@ public actor DaemonConnection {
                 }
                 continue
             }
-            eventSink.yield(inner)
+            emitEvent(inner, type: type)
         }
     }
 
@@ -361,7 +418,11 @@ public actor DaemonConnection {
         waiting.values.forEach { $0.continuation.resume(throwing: DaemonConnectionError.closed(reason)) }
         pongWaiters.values.forEach { $0.resume(returning: false) }
         pongWaiters.removeAll()
+        flushTimelineEvents()
         eventSink.finish()
+        let barriers = timelineBarriers
+        timelineBarriers.removeAll()
+        for continuation in barriers.values { continuation.resume() }
     }
 }
 

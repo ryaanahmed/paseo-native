@@ -442,7 +442,7 @@ struct AgentView: View {
                     Color.clear.frame(height: 2)
                     Group {
                     if let parentId = agent?.parentAgentId { parentBanner(parentId) }
-                    if let e = host.timelineErrors[agentId] {
+                    if let e = host.timelines.loadError(agentId) {
                         HStack {
                             Banner(level: "error", message: e)
                             Button("重试") { host.retryTimeline(agentId) }.buttonStyle(.bordered)
@@ -591,7 +591,7 @@ struct AgentView: View {
                 pendingJump = nil
             }
             .overlay {
-                if host.timelineLoading.contains(agentId) && (timeline?.rows.isEmpty ?? true) { ProgressView() }
+                if host.timelines.isLoading(agentId) && (timeline?.rows.isEmpty ?? true) { ProgressView() }
             }
             // The composer floats over the timeline (inset, not a row below it): the chips row above the input box
             // (用这句, +N −M, 子代理) is transparent, and text scrolls on behind it instead of being cut off above it.

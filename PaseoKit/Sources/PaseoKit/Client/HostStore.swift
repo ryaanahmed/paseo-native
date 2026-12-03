@@ -41,6 +41,132 @@ public struct AttentionEvent: Sendable {
     public let shouldPush: Bool?
 }
 
+/// A lookup observes one session. Empty slots retain observation identity across eviction and reload.
+@MainActor
+public final class SessionTimelines {
+    private var sessions: [String: SessionTimeline] = [:]
+
+    public internal(set) subscript(agentId: String) -> AgentTimeline? {
+        get { session(agentId).timeline }
+        set { session(agentId).publish(newValue) }
+    }
+
+    var count: Int { sessions.values.filter { $0.timeline != nil }.count }
+
+    public func latestTodos(_ agentId: String) -> [TodoItem]? { session(agentId).latestTodos() }
+    public func isLoading(_ agentId: String) -> Bool { session(agentId).isLoading }
+    public func loadError(_ agentId: String) -> String? { session(agentId).loadError }
+
+    fileprivate func setLoading(_ value: Bool, for agentId: String) {
+        let session = session(agentId)
+        if session.isLoading != value { session.isLoading = value }
+    }
+
+    fileprivate func setLoadError(_ value: String?, for agentId: String) {
+        let session = session(agentId)
+        if session.loadError != value { session.loadError = value }
+    }
+
+    public func backgroundTasks(_ agentId: String, sessionEnded: Bool) -> [AgentBackgroundTask] {
+        session(agentId).backgroundTasks(sessionEnded: sessionEnded)
+    }
+
+    private func session(_ agentId: String) -> SessionTimeline {
+        if let session = sessions[agentId] { return session }
+        let session = SessionTimeline()
+        sessions[agentId] = session
+        return session
+    }
+}
+
+@MainActor @Observable
+private final class SessionTimeline {
+    var isLoading = false
+    var loadError: String?
+    @ObservationIgnored private var snapshot: AgentTimeline?
+    private var todosRevision: Int?
+    private var backgroundTasksRevision: Int?
+    @ObservationIgnored private var todos: [TodoItem]?
+    @ObservationIgnored private var cachedBackgroundTasks: (ended: Bool, tasks: [AgentBackgroundTask])?
+    @ObservationIgnored private var needsTodoScan = true
+
+    var timeline: AgentTimeline? {
+        access(keyPath: \.timeline)
+        return snapshot
+    }
+
+    func publish(_ value: AgentTimeline?) {
+        withMutation(keyPath: \.timeline) { snapshot = value }
+        if todosRevision != value?.todosRevision {
+            needsTodoScan = true
+            todos = nil
+            todosRevision = value?.todosRevision
+        }
+        if backgroundTasksRevision != value?.backgroundTasksRevision {
+            cachedBackgroundTasks = nil
+            backgroundTasksRevision = value?.backgroundTasksRevision
+        }
+    }
+
+    func latestTodos() -> [TodoItem]? {
+        access(keyPath: \.todosRevision)
+        if needsTodoScan {
+            for row in (snapshot?.rows ?? []).reversed() {
+                if case .todo(let items) = row.item { todos = items; break }
+                if case .userMessage = row.item { break }
+            }
+            needsTodoScan = false
+        }
+        return todos
+    }
+
+    func backgroundTasks(sessionEnded: Bool) -> [AgentBackgroundTask] {
+        access(keyPath: \.backgroundTasksRevision)
+        if let cachedBackgroundTasks, cachedBackgroundTasks.ended == sessionEnded { return cachedBackgroundTasks.tasks }
+        let tasks = snapshot?.backgroundTasks(sessionEnded: sessionEnded) ?? []
+        cachedBackgroundTasks = (sessionEnded, tasks)
+        return tasks
+    }
+}
+
+private struct TimelineStreamBatch: Sendable {
+    struct Result: Sendable {
+        let timeline: AgentTimeline
+        let recovery: AgentTimeline.StreamResult?
+        let remaining: ArraySlice<JSONValue>
+    }
+
+    let id = UUID()
+    let timeline: AgentTimeline
+    let payloads: [JSONValue]
+
+    func reduce() -> Result {
+        var timeline = timeline
+        for (index, payload) in payloads.enumerated() {
+            let result = timeline.applyStream(payload)
+            switch result {
+            case .gap: return Result(timeline: timeline, recovery: result, remaining: payloads[index...])
+            case .epochChanged: return Result(timeline: timeline, recovery: result, remaining: payloads.dropFirst(index + 1))
+            default: continue
+            }
+        }
+        return Result(timeline: timeline, recovery: nil, remaining: [])
+    }
+}
+
+@MainActor
+private final class TimelineLoad {
+    let connection: DaemonConnection
+    var localEdits: [(inout AgentTimeline) -> Void] = []
+
+    init(_ connection: DaemonConnection) { self.connection = connection }
+
+    func applyLocalEdits(to timeline: inout AgentTimeline) {
+        for edit in localEdits { edit(&timeline) }
+        localEdits.removeAll()
+    }
+}
+
 @MainActor @Observable
 public final class HostStore: Identifiable {
     public nonisolated let id: String
@@ -57,10 +183,7 @@ public final class HostStore: Identifiable {
     public internal(set) var agents: [String: Agent] = [:]
     public private(set) var workspaces: [String: Workspace] = [:]
     public private(set) var projects: [String: Project] = [:]
-    public internal(set) var timelines: [String: AgentTimeline] = [:]
-    public private(set) var timelineLoading: Set<String> = []
-    /// Last history-load failure per agent, cleared on the next successful load.
-    public private(set) var timelineErrors: [String: String] = [:]
+    public let timelines = SessionTimelines()
     public private(set) var providers: [JSONValue] = []
     /// The cwd `providers` was loaded for, so a background recheck reloads the same snapshot.
     @ObservationIgnored var providersCwd: String?
@@ -142,7 +265,8 @@ public final class HostStore: Identifiable {
     @ObservationIgnored private var timelineSubscriptionId: String?
     @ObservationIgnored var subscriptionIds: Set<String> = []
     @ObservationIgnored private var streamBuffer: [String: [JSONValue]] = [:]
-    @ObservationIgnored private var catchingUp: [String: DaemonConnection] = [:]
+    @ObservationIgnored private var catchingUp: [String: TimelineLoad] = [:]
+    @ObservationIgnored private var reducingStreams: [String: TimelineStreamBatch] = [:]
     @ObservationIgnored private var focusedAgentId: String?
     @ObservationIgnored var focusedTerminalId: String?
     @ObservationIgnored private var appVisible = true
@@ -185,6 +309,7 @@ public final class HostStore: Identifiable {
         latencyMs = nil
         let c = connection
         connection = nil
+        for agentId in Array(reducingStreams.keys) { finishReducingStream(agentId) }
         subscriptionIds.removeAll()
         timelineSubscriptionId = nil
         providerSubagentSubscriptionId = nil
@@ -328,6 +453,7 @@ public final class HostStore: Identifiable {
                 opened = c
                 guard !Task.isCancelled, connectionRun == run else { await c.close(); return }
                 connection = c
+                await c.batchTimelineEvents()
                 serverInfo = await c.serverInfo
                 try await bootstrap(c)
                 guard !Task.isCancelled, connectionRun == run, connection === c else { await c.close(); return }
@@ -338,7 +464,13 @@ public final class HostStore: Identifiable {
                 startHeartbeat()
                 for await message in c.events {
                     guard !Task.isCancelled, connectionRun == run, connection === c else { break }
-                    await handle(message, connection: c)
+                    if let payloads = message.arrayValue {
+                        await handleTimelineEvents(payloads)
+                    } else if let barrier = message.stringValue {
+                        await c.acknowledgeTimelineBarrier(barrier)
+                    } else {
+                        await handle(message, connection: c)
+                    }
                 }
             } catch { failure = error }
             // Bootstrap can fail after a socket has opened. Release that socket
@@ -585,8 +717,7 @@ public final class HostStore: Identifiable {
                 }
             }
         case "agent_stream":
-            guard let agentId = p["agentId"]?.stringValue else { return }
-            applyStream(agentId, p)
+            await handleTimelineEvents([p], countPushes: false)
         case "agent.timeline.replacement":
             if let agentId = p["agentId"]?.stringValue { reloadTimeline(agentId) }
         case "agent_permission_request", "agent_permission_resolved":
@@ -610,6 +741,7 @@ public final class HostStore: Identifiable {
 
     /// Call when a session screen appears.
     public func openTimeline(_ agentId: String) {
+        finishReducingStream(agentId)
         focusedAgentId = agentId
         sendHeartbeat()
         timelineWatchers[agentId, default: 0] += 1
@@ -620,6 +752,7 @@ public final class HostStore: Identifiable {
     }
 
     public func closeTimeline(_ agentId: String) {
+        finishReducingStream(agentId)
         if focusedAgentId == agentId { focusedAgentId = nil; sendHeartbeat() }
         if let count = timelineWatchers[agentId], count > 1 { timelineWatchers[agentId] = count - 1 }
         else { timelineWatchers[agentId] = nil }
@@ -636,19 +769,20 @@ public final class HostStore: Identifiable {
             while !Task.isCancelled, connection === c {
                 let revision = timelineInterestRevision
                 let ids = openAgents
-                for id in ids { timelineErrors[id] = nil }
+                for id in ids { timelines.setLoadError(nil, for: id) }
                 do {
                     for id in ids { SessionSwitchTrace.mark(id, "subscribeStart") }
                     try await resubscribeTimelines(c, agentIds: ids)
                     for id in ids { SessionSwitchTrace.mark(id, "subscribeEnd") }
                     for id in ids where timelineWatchers[id] != nil {
                         guard connection === c, !Task.isCancelled else { return }
-                        timelineLoading.insert(id)
                         await catchUp(id, c)
                     }
                 } catch {
                     guard !(await c.isClosed), connection === c, !Task.isCancelled else { return }
-                    for id in openAgents { timelineErrors[id] = String(localized: "加载历史失败：\(error)", bundle: .module) }
+                    for id in openAgents {
+                        timelines.setLoadError(String(localized: "加载历史失败：\(error)", bundle: .module), for: id)
+                    }
                 }
                 if revision == timelineInterestRevision { break }
             }
@@ -659,7 +793,7 @@ public final class HostStore: Identifiable {
         let inactive = recentTimelines.filter { timelineWatchers[$0] == nil && catchingUp[$0] == nil }
         for id in inactive.dropLast(8) {
             timelines[id] = nil
-            timelineErrors[id] = nil
+            timelines.setLoadError(nil, for: id)
             streamBuffer[id] = nil
             recentTimelines.removeAll { $0 == id }
         }
@@ -679,13 +813,16 @@ public final class HostStore: Identifiable {
     }
 
     /// Fetch the tail (first open / epoch change) or forward from endCursor until caught up, then replay buffered stream events.
-    func catchUp(_ agentId: String, _ c: DaemonConnection) async {
-        guard connection === c, !Task.isCancelled, catchingUp[agentId] !== c else { return }
-        catchingUp[agentId] = c
+    func catchUp(_ agentId: String, _ c: DaemonConnection, full: Bool = false) async {
+        guard connection === c, !Task.isCancelled, catchingUp[agentId]?.connection !== c || full else { return }
+        finishReducingStream(agentId)
+        let load = TimelineLoad(c)
+        catchingUp[agentId] = load
+        timelines.setLoading(true, for: agentId)
         defer {
-            if catchingUp[agentId] === c {
+            if catchingUp[agentId] === load {
                 catchingUp[agentId] = nil
-                timelineLoading.remove(agentId)
+                timelines.setLoading(false, for: agentId)
             }
             trimTimelineCache()
         }
@@ -693,25 +830,27 @@ public final class HostStore: Identifiable {
         let startEnd = timeline.endSeq
         var pages = 0
         var params: [String: JSONValue] = ["agentId": .string(agentId), "projection": "projected"]
-        if let cursor = timeline.endCursor {
+        if !full, let cursor = timeline.endCursor {
             params["direction"] = "after"
             params["cursor"] = cursor
         } else {
             params["direction"] = "tail"
-            params["limit"] = 40
-            if serverInfo?.hasFeature("wholeTurnTimeline") == true { params["wholeTurns"] = true }
+            params["limit"] = full ? 0 : 40
+            if !full, serverInfo?.hasFeature("wholeTurnTimeline") == true { params["wholeTurns"] = true }
         }
         do {
             for _ in 0..<50 {
                 SessionSwitchTrace.mark(agentId, "fetchStart")
-                let r = try await c.request("fetch_agent_timeline_request", params)
+                let r = try await c.request("fetch_agent_timeline_request", params, timeout: .seconds(full ? 120 : 60))
                 SessionSwitchTrace.mark(agentId, "fetchReturned")
-                guard connection === c, !Task.isCancelled else { return }
+                guard connection === c, !Task.isCancelled, catchingUp[agentId] === load else { return }
                 guard let p = r["payload"] else { break }
                 if let e = p["error"], e != .null {
-                    timelineErrors[agentId] = e["message"]?.stringValue ?? e.stringValue ?? String(localized: "加载历史失败", bundle: .module)
+                    let error = e["message"]?.stringValue ?? e.stringValue ?? String(localized: "加载历史失败", bundle: .module)
+                    timelines.setLoadError(error, for: agentId)
                     return
                 }
+                load.applyLocalEdits(to: &timeline)
                 timeline.applyPage(p)
                 pages += 1
                 if let a = p["agent"].flatMap(Agent.init) { acceptAgentSnapshot(a) }
@@ -722,46 +861,75 @@ public final class HostStore: Identifiable {
                 params["wholeTurns"] = nil
             }
         } catch {
-            guard !(await c.isClosed), connection === c, !Task.isCancelled else { return }
-            timelineErrors[agentId] = String(localized: "加载历史失败：\(error)", bundle: .module)
+            guard !(await c.isClosed), connection === c, !Task.isCancelled, catchingUp[agentId] === load else { return }
+            timelines.setLoadError(String(localized: "加载历史失败：\(error)", bundle: .module), for: agentId)
             return
         }
-        timelineErrors[agentId] = nil
+        timelines.setLoadError(nil, for: agentId)
         timelines[agentId] = timeline
         SessionSwitchTrace.mark(agentId, "historyPublished", detail: "rows=\(timeline.rows.count) pages=\(pages)")
         let buffered = streamBuffer.removeValue(forKey: agentId) ?? []
         // 回放已进入同步后的时间线；否则 applyStream 会把它们再次放回缓冲区。
         catchingUp[agentId] = nil
-        timelineLoading.remove(agentId)
+        timelines.setLoading(false, for: agentId)
         // 诊断（实时推送时文字偶尔停在第一块）：只记补拉，不记正常推送。
         AppLog.shared.record("时间线", "\(agentId.prefix(8)) 补拉 endSeq \(startEnd.map(String.init) ?? "空")→\(timeline.endSeq.map(String.init) ?? "空")，\(pages) 页，回放缓冲 \(buffered.count) 条：\(buffered.compactMap { $0["seq"]?.doubleValue.map { String(Int($0)) } }.joined(separator: ","))")
-        for p in buffered { applyStream(agentId, p) }
+        await handleTimelineEvents(buffered, countPushes: false, checkSubscription: false)
     }
 
-    private func applyStream(_ agentId: String, _ payload: JSONValue) {
-        guard openAgents.contains(agentId) else { return }
-        if let item = payload["event"]?["item"], item["type"]?.stringValue == "tool_call",
-           item["detail"]?["type"]?.stringValue == "sub_agent" {
-            noteProviderSubagentLaunch(agentId)
+    func handleTimelineEvents(_ payloads: [JSONValue], countPushes: Bool = true, checkSubscription: Bool = true) async {
+        if countPushes { pushCounts["agent_stream", default: 0] += payloads.count }
+        var byAgent: [String: [JSONValue]] = [:]
+        for payload in payloads {
+            if checkSubscription, let sub = payload["subscriptionId"]?.stringValue,
+               sub != timelineSubscriptionId, !subscriptionIds.contains(sub), !terminalStreamSubs.values.contains(sub) { continue }
+            guard let agentId = payload["agentId"]?.stringValue, timelineWatchers[agentId] != nil else { continue }
+            if checkSubscription, let item = payload["event"]?["item"], item["type"]?.stringValue == "tool_call",
+               item["detail"]?["type"]?.stringValue == "sub_agent" {
+                noteProviderSubagentLaunch(agentId)
+            }
+            byAgent[agentId, default: []].append(payload)
         }
-        if catchingUp[agentId] != nil || timelines[agentId] == nil {
-            streamBuffer[agentId, default: []].append(payload)
-            return
+        var batches: [String: TimelineStreamBatch] = [:]
+        for (agentId, frames) in byAgent {
+            finishReducingStream(agentId)
+            guard catchingUp[agentId] == nil, streamBuffer[agentId] == nil, let timeline = timelines[agentId] else {
+                streamBuffer[agentId, default: []].append(contentsOf: frames)
+                continue
+            }
+            let batch = TimelineStreamBatch(timeline: timeline, payloads: frames)
+            reducingStreams[agentId] = batch
+            batches[agentId] = batch
         }
-        var t = timelines[agentId]!
-        let before = t.endSeq
-        let result = t.applyStream(payload)
-        timelines[agentId] = t
-        if result == .gap || result == .stale || result == .epochChanged {
-            let item = payload["event"]?["item"]
-            AppLog.shared.record("时间线", "\(agentId.prefix(8)) 推送 seq=\(payload["seq"]?.doubleValue.map { String(Int($0)) } ?? "无") endSeq=\(before.map(String.init) ?? "空") → \(result)（\(item?["type"]?.stringValue ?? payload["event"]?["type"]?.stringValue ?? "?")）")
+        guard !batches.isEmpty else { return }
+        let inputs = batches
+        let results = await Task.detached(priority: .userInitiated) {
+            inputs.mapValues { $0.reduce() }
+        }.value
+        for (agentId, result) in results where reducingStreams[agentId]?.id == inputs[agentId]?.id {
+            publishStream(agentId, result)
         }
-        switch result {
+    }
+
+    // A local edit, history response or connection teardown can arrive while reduction is in
+    // flight. Finish that session's accepted frames first and invalidate the detached result.
+    private func finishReducingStream(_ agentId: String) {
+        guard let batch = reducingStreams[agentId] else { return }
+        publishStream(agentId, batch.reduce())
+    }
+
+    private func publishStream(_ agentId: String, _ result: TimelineStreamBatch.Result) {
+        reducingStreams[agentId] = nil
+        if result.recovery != .epochChanged, let current = timelines[agentId],
+           current.revision != result.timeline.revision || current.endSeq != result.timeline.endSeq {
+            timelines[agentId] = result.timeline
+        }
+        switch result.recovery {
         case .gap:
-            streamBuffer[agentId, default: []].append(payload)
+            streamBuffer[agentId, default: []].append(contentsOf: result.remaining)
             if let c = connection { Task { await catchUp(agentId, c) } }
         case .epochChanged:
-            reloadTimeline(agentId)
+            replaceTimeline(agentId, replay: result.remaining)
         default:
             break
         }
@@ -769,27 +937,48 @@ public final class HostStore: Identifiable {
 
     /// Retry after a failed history load.
     public func retryTimeline(_ agentId: String) {
-        timelineErrors[agentId] = nil
+        timelines.setLoadError(nil, for: agentId)
         guard let c = connection else { return }
-        timelineLoading.insert(agentId)
+        timelines.setLoading(true, for: agentId)
         if timelineWatchers[agentId] != nil { scheduleTimelineSync() }
         else { Task { await catchUp(agentId, c) } }
     }
 
-    private func reloadTimeline(_ agentId: String) {
-        timelines[agentId] = nil
+    func reloadTimeline(_ agentId: String) {
+        finishReducingStream(agentId)
+        replaceTimeline(agentId, replay: [])
+    }
+
+    private func replaceTimeline(_ agentId: String, replay: ArraySlice<JSONValue>) {
+        catchingUp[agentId] = nil
+        timelines.setLoading(false, for: agentId)
+        timelines[agentId] = timelines[agentId]?.pendingOnly()
         streamBuffer[agentId] = nil
-        guard openAgents.contains(agentId), let c = connection else { return }
-        timelineLoading.insert(agentId)
+        guard timelineWatchers[agentId] != nil else { return }
+        streamBuffer[agentId] = Array(replay)
+        guard let c = connection else { return }
+        timelines.setLoading(true, for: agentId)
         Task { await catchUp(agentId, c) }
     }
 
     public func loadOlder(_ agentId: String) async {
+        finishReducingStream(agentId)
         guard let c = connection, let t = timelines[agentId], t.hasOlder, let cursor = t.startCursor else { return }
         guard let r = try? await c.request("fetch_agent_timeline_request", [
             "agentId": .string(agentId), "direction": "before", "cursor": cursor, "limit": 40, "projection": "projected",
-        ]), let p = r["payload"] else { return }
-        timelines[agentId]?.applyPage(p)
+        ]), let p = r["payload"], connection === c else { return }
+        editTimeline(agentId) { timeline in
+            guard timeline.startCursor == cursor else { return }
+            timeline.applyPage(p)
+        }
+    }
+
+    private func editTimeline(_ agentId: String, create: Bool = false, _ edit: @escaping (inout AgentTimeline) -> Void) {
+        finishReducingStream(agentId)
+        if let load = catchingUp[agentId] { load.localEdits.append(edit) }
+        guard var timeline = timelines[agentId] ?? (create ? AgentTimeline() : nil) else { return }
+        edit(&timeline)
+        timelines[agentId] = timeline
     }
 
     /// A subagent is nested under its parent only when the parent is on this host and still listed;
@@ -830,9 +1019,13 @@ public final class HostStore: Identifiable {
 
     public func send(_ text: String, to agentId: String, steer: Bool, images: [ImageAttachment] = [], attachments: [JSONValue] = [], messageID: String? = nil, timeout: Duration = .seconds(60)) async throws {
         let c = try conn()
+        await c.drainTimelineEvents()
+        try Task.checkCancellation()
+        guard connection === c, !(await c.isClosed), connection === c else { throw ActionError.notConnected }
         let messageId = messageID ?? "msg_" + UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
         if !images.isEmpty { sentImages[messageId] = images }
-        timelines[agentId, default: AgentTimeline()].appendPendingUserMessage(text: text, messageId: messageId)
+        let timestamp = Date()
+        editTimeline(agentId, create: true) { $0.appendPendingUserMessage(text: text, messageId: messageId, timestamp: timestamp) }
         var params: [String: JSONValue] = [
             "agentId": .string(agentId), "text": .string(text), "messageId": .string(messageId),
             "activeTurnBehavior": steer ? "steer" : "interrupt",
@@ -846,7 +1039,7 @@ public final class HostStore: Identifiable {
             try Task.checkCancellation()
             try check(try await c.request("send_agent_message_request", params, timeout: timeout))
         } catch {
-            timelines[agentId]?.dropPendingUserMessage(messageId)
+            editTimeline(agentId) { $0.dropPendingUserMessage(messageId) }
             sentImages[messageId] = nil
             throw error
         }

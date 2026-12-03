@@ -603,12 +603,8 @@ extension HostStore {
 
     /// Replaces the local timeline with the whole history (limit 0), for find and the prompt outline.
     public func loadFullTimeline(_ agentId: String) async {
-        guard let r = try? await connection?.request("fetch_agent_timeline_request", [
-            "agentId": .string(agentId), "direction": "tail", "limit": 0, "projection": "projected",
-        ], timeout: .seconds(120)), let p = r["payload"] else { return }
-        var t = AgentTimeline()
-        t.applyPage(p)
-        timelines[agentId] = t
+        guard let c = connection else { return }
+        await catchUp(agentId, c, full: true)
     }
 
     /// 搜索/大纲的独立快照，不替换正在同步的时间线，不触发聊天区全量布局。

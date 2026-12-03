@@ -1,7 +1,47 @@
+import Observation
+import Synchronization
 import Testing
 @testable import PaseoKit
 
 @Suite @MainActor struct TimelineLifecycleTests {
+    @Test func observationTracksOneSessionAndTaskChipsIgnoreText() {
+        let timelines = SessionTimelines()
+        let timelineChanges = Atomic(0)
+        let todoChanges = Atomic(0)
+        withObservationTracking {
+            _ = timelines["viewed"]
+        } onChange: {
+            _ = timelineChanges.add(1, ordering: .relaxed)
+        }
+        withObservationTracking {
+            _ = timelines.latestTodos("viewed")
+        } onChange: {
+            _ = todoChanges.add(1, ordering: .relaxed)
+        }
+
+        var timeline = AgentTimeline()
+        _ = timeline.applyStream(["event": ["type": "timeline", "item": ["type": "assistant_message", "text": "chunk"]]])
+        timelines["other"] = timeline
+        #expect(timelineChanges.load(ordering: .relaxed) == 0)
+        #expect(todoChanges.load(ordering: .relaxed) == 0)
+
+        // Establish the viewed timeline before observing task changes from text updates.
+        timelines["viewed"] = timeline
+        #expect(timelineChanges.load(ordering: .relaxed) == 1)
+        withObservationTracking {
+            _ = timelines.latestTodos("viewed")
+        } onChange: {
+            _ = todoChanges.add(1, ordering: .relaxed)
+        }
+        let changesBeforeText = todoChanges.load(ordering: .relaxed)
+        _ = timeline.applyStream(["event": ["type": "timeline", "item": ["type": "assistant_message", "text": " more"]]])
+        timelines["viewed"] = timeline
+        #expect(todoChanges.load(ordering: .relaxed) == changesBeforeText)
+        timeline.appendPendingUserMessage(text: "next", messageId: "next")
+        timelines["viewed"] = timeline
+        #expect(todoChanges.load(ordering: .relaxed) == changesBeforeText + 1)
+    }
+
     @Test func multipleViewsKeepTimelineAliveUntilLastCloseAndInactiveCacheIsBounded() {
         let host = HostStore(offer: .direct(serverId: "test", endpoint: "localhost:1", useTls: false, password: nil),
                              label: "测试", clientId: "test", appVersion: "test")
