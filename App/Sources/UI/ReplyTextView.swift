@@ -256,6 +256,7 @@ final class ReplyTextHostView: NSView {
         view.isEditable = false; view.isSelectable = true
         view.drawsBackground = false
         view.linkTextAttributes = [:]
+        view.selectedTextAttributes = [.backgroundColor: NSColor(Theme.textSelection)]
         view.textContainerInset = .zero
         view.textContainer?.lineFragmentPadding = 0
         view.isVerticallyResizable = false; view.isHorizontallyResizable = false

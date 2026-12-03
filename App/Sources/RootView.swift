@@ -17,7 +17,7 @@ struct RootView: View {
     #if DEBUG
     @State private var lightboxDemo: LightboxItem?
     #endif
-    @AppStorage("appearance", store: AppDefaults.store) private var appearance = "system"
+    @AppStorage(Appearance.key, store: AppDefaults.store) private var appearance = Appearance.defaultValue
     @AppStorage("fontStep", store: AppDefaults.store) private var fontStep = 0
     @AppStorage("contentWidth", store: AppDefaults.store) private var contentWidth = 820
     @AppStorage("dockBadge", store: AppDefaults.store) private var dockBadge = true
@@ -41,7 +41,6 @@ struct RootView: View {
             }
         }
         .modifier(CompactColumnFollower(destination: model.destination, reveal: model.revealDetail, column: $compactColumn))
-        .preferredColorScheme(appearance == "light" ? .light : appearance == "dark" ? .dark : nil)
         .onReceive(NotificationCenter.default.publisher(for: .cycleAppearance)) { _ in
             appearance = appearance == "system" ? "light" : appearance == "light" ? "dark" : "system"
         }

@@ -256,6 +256,7 @@ struct NativeFileSource: NSViewRepresentable {
         let text = NSTextView(frame: .zero)
         text.isEditable = false; text.isSelectable = true
         text.drawsBackground = false; text.isRichText = false
+        text.selectedTextAttributes = [.backgroundColor: NSColor(Theme.textSelection)]
         text.isVerticallyResizable = true; text.isHorizontallyResizable = true
         text.minSize = .zero
         text.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)

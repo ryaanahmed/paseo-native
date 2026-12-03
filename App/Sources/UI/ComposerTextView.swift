@@ -228,7 +228,8 @@ struct MacComposerTextView: NSViewRepresentable {
         scroll.borderType = .noBorder
         let view = MacComposerEditor(frame: .zero)
         view.isRichText = false
-        view.textColor = .labelColor
+        view.textColor = NSColor(Theme.foreground)
+        view.selectedTextAttributes = [.backgroundColor: NSColor(Theme.textSelection)]
         view.drawsBackground = false
         view.allowsUndo = true
         view.isAutomaticQuoteSubstitutionEnabled = false

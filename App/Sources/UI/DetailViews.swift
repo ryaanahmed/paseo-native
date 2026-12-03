@@ -619,7 +619,7 @@ struct PreferencesView: View {
         case .queue: String(localized: "Agent 运行时，Enter 会排队。⌘+Enter 会提交。", bundle: AppBuild.resources)
         }
     }
-    @AppStorage("appearance", store: AppDefaults.store) private var appearance = "system"
+    @AppStorage(Appearance.key, store: AppDefaults.store) private var appearance = Appearance.defaultValue
     @AppStorage("fontStep", store: AppDefaults.store) private var fontStep = 0
     @AppStorage("contentWidth", store: AppDefaults.store) private var contentWidth = 820
     @AppStorage("notifications.sound", store: AppDefaults.store) private var notificationSound = true

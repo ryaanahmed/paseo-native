@@ -1,4 +1,6 @@
-// Official design tokens (vendor/paseo/packages/app/src/styles/theme.ts). See docs/ui/01-official-layout.md §6.
+// Design tokens. Colours follow the owner's Zed themes: GitHub Light High Contrast (the github-theme
+// extension) in light mode and Zed's built-in Gruvbox Dark Soft in dark mode. Sizes follow the official
+// app's tokens (vendor/paseo/packages/app/src/styles/theme.ts, docs/ui/01-official-layout.md §6).
 
 import PaseoKit
 import SwiftUI
@@ -14,43 +16,70 @@ typealias PlatformView = UIView
 #endif
 
 extension Color {
-    init(light: UInt32, dark: UInt32) {
-        func make(_ hex: UInt32) -> PlatformColor {
+    init(light: UInt32, dark: UInt32, lightAlpha: CGFloat = 1, darkAlpha: CGFloat = 1) {
+        func make(_ hex: UInt32, _ alpha: CGFloat) -> PlatformColor {
             PlatformColor(red: CGFloat((hex >> 16) & 0xff) / 255, green: CGFloat((hex >> 8) & 0xff) / 255,
-                          blue: CGFloat(hex & 0xff) / 255, alpha: 1)
+                          blue: CGFloat(hex & 0xff) / 255, alpha: alpha)
         }
         #if os(macOS)
-        self.init(nsColor: NSColor(name: nil) { $0.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? make(dark) : make(light) })
+        self.init(nsColor: NSColor(name: nil) {
+            $0.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? make(dark, darkAlpha) : make(light, lightAlpha)
+        })
         #else
-        self.init(uiColor: UIColor { $0.userInterfaceStyle == .dark ? make(dark) : make(light) })
+        self.init(uiColor: UIColor { $0.userInterfaceStyle == .dark ? make(dark, darkAlpha) : make(light, lightAlpha) })
         #endif
     }
 }
 
 enum Theme {
-    static let surface0 = Color(light: 0xffffff, dark: 0x181B1A)
-    static let surface1 = Color(light: 0xfafafa, dark: 0x1E2120)
-    static let surface2 = Color(light: 0xf4f4f5, dark: 0x272A29)
-    static let surface3 = Color(light: 0xe4e4e7, dark: 0x434645)
-    static let surfaceSidebar = Color(light: 0xf4f4f5, dark: 0x141716)
-    /// Selected row in the sidebar: must read against the translucent sidebar in both modes.
-    static let selection = Color(light: 0xdedee3, dark: 0x343938)
-    static let foreground = Color(light: 0x1a1a1e, dark: 0xfafafa)
-    static let muted = Color(light: 0x71717a, dark: 0xA1A5A4)
-    static let extraMuted = Color(light: 0xa1a1aa, dark: 0x717574)
-    static let border = Color(light: 0xe4e4e7, dark: 0x252B2A)
-    static let borderAccent = Color(light: 0xececf1, dark: 0x2F3534)
-    static let accent = Color(light: 0x20744A, dark: 0x20744A)
-    static let accentBright = Color(light: 0x239956, dark: 0x7ccba0)
-    static let destructive = Color(light: 0xb04138, dark: 0xc64f43)
+    // Each token names the Zed theme key it comes from, light first, then dark.
 
-    static let dotSuccess = Color(light: 0x299f51, dark: 0x35c264)
-    static let dotDanger = Color(light: 0xf12e2f, dark: 0xf7796d)
-    static let dotWarning = Color(light: 0xb37824, dark: 0xdb932e)
-    static let dotRunning = Color(light: 0x268ae0, dark: 0x5caaf6)
+    // editor.background
+    static let surface0 = Color(light: 0xffffff, dark: 0x32302f)
+    // surface.background
+    static let surface1 = Color(light: 0xeff2f5, dark: 0x3b3735)
+    // editor.subheader.background (light), element.hover (dark): code blocks, chips, keycaps
+    static let surface2 = Color(light: 0xe6eaef, dark: 0x494340)
+    // element.background (light), element.selected (dark)
+    static let surface3 = Color(light: 0xe0e6eb, dark: 0x5b524c)
+    // panel.background
+    static let surfaceSidebar = Color(light: 0xeff2f5, dark: 0x3b3735)
+    /// Selected row in the sidebar and in lists: ghost_element.selected.
+    static let selection = Color(light: 0xe0e6eb, dark: 0x5b524c)
+    /// Selected text: the local player's selection colour.
+    static let textSelection = Color(light: 0x006edb, dark: 0x83a598, lightAlpha: 0x66 / 255.0, darkAlpha: 0x3d / 255.0)
+    // text
+    static let foreground = Color(light: 0x010409, dark: 0xfbf1c7)
+    // text.placeholder (light; the high-contrast theme's text.muted equals text), text.muted (dark)
+    static let muted = Color(light: 0x454c54, dark: 0xc5b597)
+    // text.disabled (light), text.placeholder (dark)
+    static let extraMuted = Color(light: 0x59636e, dark: 0x998b78)
+    // border
+    static let border = Color(light: 0x454c54, dark: 0x5b534d)
+    // border.variant
+    static let borderAccent = Color(light: 0x454c54, dark: 0x494340)
+    /// Prominent buttons and selected controls: border.focused (light), the blue of accents (dark),
+    /// which keeps white button text readable.
+    static let accent = Color(light: 0x0349b4, dark: 0x458588)
+    // text.accent: links and highlighted text
+    static let accentBright = Color(light: 0x023b95, dark: 0x83a598)
+    // error
+    static let destructive = Color(light: 0x86061d, dark: 0xfb4a35)
 
-    static let diffAdd = Color(light: 0x15803d, dark: 0x4ade80)
-    static let diffRemove = Color(light: 0xb91c1c, dark: 0xef4444)
+    // Status dots: the .border variants in light mode, where the plain status colours are near black.
+    // success
+    static let dotSuccess = Color(light: 0x26a148, dark: 0xb7bb26)
+    // error
+    static let dotDanger = Color(light: 0xee5a5d, dark: 0xfb4a35)
+    // warning
+    static let dotWarning = Color(light: 0xb58407, dark: 0xf9bd2f)
+    // info
+    static let dotRunning = Color(light: 0x368cf9, dark: 0x83a598)
+
+    // created
+    static let diffAdd = Color(light: 0x024c1a, dark: 0xb7bb26)
+    // deleted
+    static let diffRemove = Color(light: 0x86061d, dark: 0xfb4a35)
 
     /// Font size step from settings (-1 small … +2 largest); views refresh via RootView's `.id`.
     private static var fontStep: CGFloat { CGFloat(AppDefaults.store.integer(forKey: "fontStep")) }
@@ -68,6 +97,30 @@ enum Theme {
         let w = AppDefaults.store.integer(forKey: "contentWidth")
         return w == 0 ? (AppDefaults.store.object(forKey: "contentWidth") == nil ? 820 : .infinity) : CGFloat(w)
     }
+}
+
+/// Light, dark or the system's mode, from settings. The default is light: the owner's Zed is set to its
+/// light theme rather than to follow the system.
+enum Appearance {
+    static let key = "appearance"
+    static let defaultValue = "light"
+    static func colorScheme(_ value: String) -> ColorScheme? {
+        value == "light" ? .light : value == "dark" ? .dark : nil
+    }
+}
+
+/// Applies the chosen appearance to a window's content.
+struct AppTheme: ViewModifier {
+    @AppStorage(Appearance.key, store: AppDefaults.store) private var appearance = Appearance.defaultValue
+
+    func body(content: Content) -> some View {
+        content
+            .preferredColorScheme(Appearance.colorScheme(appearance))
+    }
+}
+
+extension View {
+    func appTheme() -> some View { modifier(AppTheme()) }
 }
 
 /// Leading status indicator: amber alert for needs_input, red/blue/green dots, nothing when done.

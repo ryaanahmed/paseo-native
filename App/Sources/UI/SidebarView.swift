@@ -56,6 +56,8 @@ struct SidebarView: View {
 
     var body: some View {
         dialogs(sidebarContent)
+            // Zed's panel background in place of the system's translucent sidebar.
+            .background(Theme.surfaceSidebar)
             .navigationSplitViewColumnWidth(min: 240, ideal: 300, max: 420)
     }
 

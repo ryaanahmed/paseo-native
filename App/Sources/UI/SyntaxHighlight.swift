@@ -152,10 +152,10 @@ enum SyntaxHighlight {
         return a
     }
 
-    // GitHub-ish palette that reads in light and dark.
-    static let keyword = Color(light: 0xcf222e, dark: 0xff7b72)
-    static let string = Color(light: 0x0a3069, dark: 0xa5d6ff)
-    static let comment = Color(light: 0x6e7781, dark: 0x8b949e)
-    static let number = Color(light: 0x0550ae, dark: 0x79c0ff)
-    static let type = Color(light: 0x8250df, dark: 0xd2a8ff)
+    // Syntax colours of the owner's Zed themes: GitHub Light High Contrast, then Gruvbox Dark Soft.
+    static let keyword = Color(light: 0xa0111f, dark: 0xfb4833)
+    static let string = Color(light: 0x032563, dark: 0xb8bb25)
+    static let comment = Color(light: 0x59636e, dark: 0xa89984)
+    static let number = Color(light: 0x023b95, dark: 0xd3869b)
+    static let type = Color(light: 0x702c00, dark: 0xfabd2e)
 }

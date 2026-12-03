@@ -35,6 +35,7 @@ public struct PaseoApp: App {
                 #endif
             }
                 .environment(model)
+                .appTheme()
                 .task {
                     #if DEBUG && os(macOS)
                     if AppDefaults.isTesting || ProcessInfo.processInfo.environment["PASEO_PREVIEW_LINKS"] == "1" { return }
@@ -67,12 +68,12 @@ public struct PaseoApp: App {
         .commands { AppCommands(model: model) }
         #if os(macOS)
         WindowGroup("会话", for: AgentRef.self) { $ref in
-            if let ref { MessageSessionWindow(initial: ref).environment(model) }
+            if let ref { MessageSessionWindow(initial: ref).environment(model).appTheme() }
         }
         .defaultSize(width: 900, height: 760)
         // 点开的图片：独立窗口，可以最大化、全屏。
         WindowGroup("图片", for: ImageWindowID.self) { $id in
-            if let id { ImageWindowContent(id: id.id) }
+            if let id { ImageWindowContent(id: id.id).appTheme() }
         }
         .defaultSize(width: 1100, height: 820)
         // 按图片比例开窗口（ImageWindowContent 给出理想尺寸），不超出屏幕可用区域。
@@ -83,7 +84,7 @@ public struct PaseoApp: App {
         }
         .restorationBehavior(.disabled)
         MenuBarExtra(isInserted: AppDefaults.isTesting ? .constant(false) : $menuBarExtra) {
-            MenuBarContent().environment(model)
+            MenuBarContent().environment(model).appTheme()
         } label: {
             MenuBarLabel().environment(model)
         }
