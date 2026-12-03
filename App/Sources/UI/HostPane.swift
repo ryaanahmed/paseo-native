@@ -69,10 +69,10 @@ struct ListDetail<List: View, Detail: View>: View {
 
 // MARK: Files
 
+/// The workspace's file tree. A file opens in a tab of the workspace's main tab bar, never beside the tree.
 struct FilesView: View {
     let host: HostStore
     let workspace: Workspace
-    var compact = false
     /// Loaded directory listings by relative path ("." is the root).
     @State private var children: [String: [FileEntry]] = [:]
     @State private var expanded: Set<String> = []
@@ -99,70 +99,68 @@ struct FilesView: View {
     }
 
     var body: some View {
-        ListDetail(compact: compact, showDetail: opened.map { !$0.isDirectory } ?? false, onBack: { opened = nil }) {
-            VStack(spacing: 0) {
-                header
-                Divider()
-                List(rows, selection: Binding(get: { opened?.id }, set: { id in open(rows.first { $0.id == id }?.entry) })) { row in
-                    let e = row.entry
-                    HStack(spacing: 6) {
-                        Group {
-                            if e.isDirectory {
-                                if loadingDirs.contains(e.path) { ProgressView().controlSize(.mini) }
-                                else { Image(systemName: "chevron.right").rotationEffect(.degrees(expanded.contains(e.path) ? 90 : 0)) }
-                            } else { Color.clear }
-                        }
-                        .font(.system(size: 9, weight: .semibold)).foregroundStyle(Theme.extraMuted).frame(width: 10)
-                        Image(systemName: e.isDirectory ? (expanded.contains(e.path) ? "folder" : "folder.fill") : icon(for: e.name))
-                            .foregroundStyle(e.isDirectory ? Theme.dotRunning.opacity(0.8) : Theme.muted)
-                            .frame(width: 18)
-                        Text(e.name).lineLimit(1).foregroundStyle(e.name.hasPrefix(".") ? Theme.muted : Theme.foreground)
-                        Spacer()
-                        if !e.isDirectory {
-                            Text(ByteCountFormatter.string(fromByteCount: Int64(e.size), countStyle: .file))
-                                .font(.system(size: 10)).foregroundStyle(Theme.extraMuted)
-                        }
+        VStack(spacing: 0) {
+            header
+            Divider()
+            List(rows, selection: Binding(get: { opened?.id }, set: { id in open(rows.first { $0.id == id }?.entry) })) { row in
+                let e = row.entry
+                HStack(spacing: 6) {
+                    Group {
+                        if e.isDirectory {
+                            if loadingDirs.contains(e.path) { ProgressView().controlSize(.mini) }
+                            else { Image(systemName: "chevron.right").rotationEffect(.degrees(expanded.contains(e.path) ? 90 : 0)) }
+                        } else { Color.clear }
                     }
-                    .font(.system(size: 13))
-                    .padding(.leading, CGFloat(row.depth) * 14)
-                    .tag(e.id)
-                    #if os(macOS)
-                    .if(!e.isDirectory) { $0.hostFileDrag(host: host, path: workspace.directory + "/" + e.path) }
-                    #endif
-                    .contextMenu {
-                        #if os(macOS)
-                        if !e.isDirectory {
-                            HostFileMenuItems(host: host, path: workspace.directory + "/" + e.path, quickLook: $quickLook)
-                            Divider()
-                        }
-                        #endif
-                        Button("添加到聊天", systemImage: "text.bubble") { NotificationCenter.default.post(name: .appendToComposer, object: "@" + e.path) }
-                        Button("复制相对路径", systemImage: "doc.on.doc") { Pasteboard.copy(e.path) }
-                        Button("复制完整路径", systemImage: "link") { Pasteboard.copy(workspace.directory + "/" + e.path) }
-                        if !e.isDirectory, let ref = Optional(WorkspaceRef(serverId: host.id, workspaceId: workspace.id)) {
-                            Button("在标签中打开", systemImage: "doc.text") {
-                                NotificationCenter.default.post(name: .openFileTab, object: (ref, workspace.directory + "/" + e.path))
-                            }
-                        }
+                    .font(.system(size: 9, weight: .semibold)).foregroundStyle(Theme.extraMuted).frame(width: 10)
+                    Image(systemName: e.isDirectory ? (expanded.contains(e.path) ? "folder" : "folder.fill") : icon(for: e.name))
+                        .foregroundStyle(e.isDirectory ? Theme.dotRunning.opacity(0.8) : Theme.muted)
+                        .frame(width: 18)
+                    Text(e.name).lineLimit(1).foregroundStyle(e.name.hasPrefix(".") ? Theme.muted : Theme.foreground)
+                    Spacer()
+                    if !e.isDirectory {
+                        Text(ByteCountFormatter.string(fromByteCount: Int64(e.size), countStyle: .file))
+                            .font(.system(size: 10)).foregroundStyle(Theme.extraMuted)
                     }
                 }
+                .font(.system(size: 13))
+                .padding(.leading, CGFloat(row.depth) * 14)
+                .tag(e.id)
                 #if os(macOS)
-                // Space previews the selected file, as in Finder.
-                .onKeyPress(.space) {
-                    guard let f = opened, !f.isDirectory else { return .ignored }
-                    preview(host: host, path: workspace.directory + "/" + f.path, into: $quickLook)
-                    return .handled
-                }
-                .quickLookPreview($quickLook)
+                .if(!e.isDirectory) { $0.hostFileDrag(host: host, path: workspace.directory + "/" + e.path) }
                 #endif
-                .overlay {
-                    if children["."] == nil && error == nil { ProgressView() }
-                    else if let error { Text(error).foregroundStyle(Theme.destructive).padding() }
+                .contextMenu {
+                    #if os(macOS)
+                    if !e.isDirectory {
+                        HostFileMenuItems(host: host, path: workspace.directory + "/" + e.path, quickLook: $quickLook)
+                        Divider()
+                    }
+                    #endif
+                    Button("添加到聊天", systemImage: "text.bubble") { NotificationCenter.default.post(name: .appendToComposer, object: "@" + e.path) }
+                    Button("复制相对路径", systemImage: "doc.on.doc") { Pasteboard.copy(e.path) }
+                    Button("复制完整路径", systemImage: "link") { Pasteboard.copy(workspace.directory + "/" + e.path) }
+                    if !e.isDirectory {
+                        Button("在标签中打开", systemImage: "doc.text") { openInTab(e) }
+                    }
                 }
             }
-        } detail: {
-            if let opened, !opened.isDirectory {
-                FileViewer(host: host, cwd: workspace.directory, path: opened.path).id(opened.id)
+            #if os(macOS)
+            // Space previews the selected file, as in Finder.
+            .onKeyPress(.space) {
+                guard let f = opened, !f.isDirectory else { return .ignored }
+                preview(host: host, path: workspace.directory + "/" + f.path, into: $quickLook)
+                return .handled
+            }
+            // Return opens the file the arrow keys moved to.
+            .onKeyPress(.return) {
+                guard let f = opened, !f.isDirectory else { return .ignored }
+                openInTab(f)
+                return .handled
+            }
+            .quickLookPreview($quickLook)
+            #endif
+            .overlay {
+                if children["."] == nil && error == nil { ProgressView() }
+                else if let error { Text(error).foregroundStyle(Theme.destructive).padding() }
             }
         }
         .task { await load(".") }
@@ -207,7 +205,22 @@ struct FilesView: View {
             }
         } else {
             opened = e
+            if !selectionMovedByKeyboard { openInTab(e) }
         }
+    }
+
+    private func openInTab(_ e: FileEntry) {
+        NotificationCenter.default.post(name: .openFileTab,
+                                        object: (WorkspaceRef(serverId: host.id, workspaceId: workspace.id), workspace.directory + "/" + e.path))
+    }
+
+    /// Arrow keys move the highlight without opening a tab for every file passed on the way.
+    private var selectionMovedByKeyboard: Bool {
+        #if os(macOS)
+        NSApp.currentEvent?.type == .keyDown
+        #else
+        false
+        #endif
     }
 
     private func load(_ dir: String) async {
