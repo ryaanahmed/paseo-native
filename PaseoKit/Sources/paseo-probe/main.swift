@@ -16,6 +16,38 @@ func fail(_ message: String) -> Never {
 
 let env = ProcessInfo.processInfo.environment
 let verifyDirectory = env["PASEO_VERIFY_DIRECTORY"] == "1"
+// This mode uses a direct address and prints only counts and display field names.
+if env["PASEO_ZEROSUB_USAGE"] == "1" {
+    guard let endpoint = env["PASEO_DIRECT"], !endpoint.isEmpty else { fail("set PASEO_DIRECT") }
+    let offer = PairingOffer.direct(serverId: "", endpoint: endpoint, useTls: false, password: nil)
+    let connection: DaemonConnection
+    do {
+        connection = try await DaemonConnection.connect(offer: offer, hello: HelloOptions(clientId: "cid_probe" + UUID().uuidString))
+    } catch {
+        fail("daemon connection failed")
+    }
+
+    do {
+        let response = try await connection.request("plugin.list.request", timeout: .seconds(10))
+        let running = (response["payload"]?["plugins"]?.arrayValue ?? []).filter {
+            $0["id"]?.stringValue == "zerosub" && $0["status"]?.stringValue == "running"
+        }.count
+        print("running ZeroSub plugins: \(running)")
+        if running > 0 {
+            let usage = try await connection.zeroSubUsage()
+            let windows = usage.accounts.reduce(0) { $0 + $1.windows.count }
+            print("accounts: \(usage.accounts.count), windows: \(windows)")
+            print("account fields: id family label status usage")
+            print("window fields: id label usedPercent resetsAt")
+        }
+    } catch {
+        await connection.close()
+        fail("ZeroSub usage read failed")
+    }
+    await connection.close()
+    exit(0)
+}
+
 var offer: PairingOffer
 if let endpoint = env["PASEO_DIRECT"], !endpoint.isEmpty {
     // An empty server id accepts whichever daemon answers; it is filled in from server_info below.
@@ -343,7 +375,7 @@ if let watch = env["PASEO_WATCH"], !watch.isEmpty {
     store.stop()
 }
 
-// PASEO_EXTRAS=1: schedules and usage reports through HostStore.
+// PASEO_EXTRAS=1: schedules and workspace queries through HostStore.
 if env["PASEO_EXTRAS"] == "1" {
     let store = HostStore(offer: offer, label: "probe", clientId: hello.clientId, appVersion: "paseo-native-probe/0.1")
     store.start()
@@ -356,15 +388,6 @@ if env["PASEO_EXTRAS"] == "1" {
         print("schedules \(schedules.count)")
         for s in schedules.prefix(5) { print("  \(s.id) \(s.status) \(s.isHeartbeat ? "heartbeat" : "schedule") \(s.cronExpression ?? "-") \(s.title.prefix(30))") }
     } catch { print("schedules error: \(error)") }
-    do {
-        var n = 0
-        try await store.usageReports { r in
-            n += 1
-            let w = r.windows.map { "\($0.shortLabel ?? $0.label) \(Int($0.usedPct ?? -1))%" }.joined(separator: ", ")
-            print("  usage \(r.sourceLabel) \(r.account ?? "") plan=\(r.planLabel ?? "-") \(w) \(r.problem ?? "")")
-        }
-        print("usage done")
-    } catch { print("usage error: \(error)") }
     if let w = store.workspaces.values.first(where: { $0.isGit }) {
         let b = await store.branchSuggestions(cwd: w.directory, query: "")
         print("branches in \(w.name): " + b.prefix(6).map { "\($0.label)(\($0.detail))" }.joined(separator: ", "))

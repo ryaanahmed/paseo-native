@@ -209,7 +209,11 @@ struct RootView: View {
         case .schedules:
             SchedulesView()
         case .usage:
-            UsageView()
+            if model.zeroSubHosts.isEmpty {
+                missing
+            } else {
+                UsageView()
+            }
         case .overview:
             SessionOverview()
         case nil:
