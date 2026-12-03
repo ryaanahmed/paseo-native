@@ -13,8 +13,12 @@ struct PaseoApp: App {
     static let mainWindowId = "main"
 
     init() {
-        AppBuild.prepareDevelopmentPreferences()
+        if !AppDefaults.isTesting { AppBuild.prepareDevelopmentPreferences() }
+        #if DEBUG
+        let model = AppDefaults.isTesting ? AppModel(testHosts: []) : AppModel()
+        #else
         let model = AppModel()
+        #endif
         _model = State(initialValue: model)
     }
 
@@ -22,7 +26,9 @@ struct PaseoApp: App {
         WindowGroup(id: Self.mainWindowId) {
             Group {
                 #if DEBUG && os(macOS)
-                if ProcessInfo.processInfo.environment["PASEO_PREVIEW_LINKS"] == "1" {
+                if AppDefaults.isTesting {
+                    EmptyView()
+                } else if ProcessInfo.processInfo.environment["PASEO_PREVIEW_LINKS"] == "1" {
                     WebLinkPreview()
                 } else { RootView() }
                 #else
@@ -32,7 +38,7 @@ struct PaseoApp: App {
                 .environment(model)
                 .task {
                     #if DEBUG && os(macOS)
-                    if ProcessInfo.processInfo.environment["PASEO_PREVIEW_LINKS"] == "1" { return }
+                    if AppDefaults.isTesting || ProcessInfo.processInfo.environment["PASEO_PREVIEW_LINKS"] == "1" { return }
                     #endif
                     #if os(macOS)
                     appDelegate.model = model

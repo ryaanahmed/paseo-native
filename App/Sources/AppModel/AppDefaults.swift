@@ -5,8 +5,14 @@ import Foundation
 /// （测试夹具把排序改成「创建时间」、清空手动顺序，用户再切回「手动」时就把错的顺序记了下来）。
 /// 测试时换成独立的一份。
 enum AppDefaults {
-    static let isTesting = ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
-        || NSClassFromString("XCTestCase") != nil
+    static let isTesting: Bool = {
+        let environment = ProcessInfo.processInfo.environment
+        #if DEBUG
+        // The test scheme can identify the host before XCTest loads its classes.
+        if environment["PASEO_HOSTS_KEY"] == "performance-tests" { return true }
+        #endif
+        return environment["XCTestConfigurationFilePath"] != nil || NSClassFromString("XCTestCase") != nil
+    }()
 
     // UserDefaults 本身线程安全，只是没标 Sendable。
     nonisolated(unsafe) static let store: UserDefaults = {
