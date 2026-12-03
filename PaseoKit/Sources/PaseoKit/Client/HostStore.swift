@@ -1521,7 +1521,19 @@ public final class HostStore: Identifiable {
     public func createAgent(workspace: Workspace, provider: String, model: String?, modeId: String?, thinkingOptionId: String? = nil,
                             prompt: String, images: [ImageAttachment] = [], attachments: [JSONValue] = [],
                             timeout: Duration = .seconds(60)) async throws -> String {
-        var config: [String: JSONValue] = ["provider": .string(provider), "cwd": .string(workspace.directory)]
+        try await createAgent(directory: workspace.directory, workspaceId: workspace.id, provider: provider, model: model,
+                              modeId: modeId, thinkingOptionId: thinkingOptionId, prompt: prompt, images: images,
+                              attachments: attachments, timeout: timeout)
+    }
+
+    /// Creates a session in `directory`, in the given workspace or, without one, in the daemon's workspace for that
+    /// directory, and sends the first prompt. `title` and `labels` are set at creation. Returns the new agent id.
+    public func createAgent(directory: String, workspaceId: String?, provider: String, model: String?, modeId: String?,
+                            thinkingOptionId: String? = nil, title: String? = nil, labels: [String: String] = [:],
+                            prompt: String, images: [ImageAttachment] = [], attachments: [JSONValue] = [],
+                            timeout: Duration = .seconds(60)) async throws -> String {
+        var config: [String: JSONValue] = ["provider": .string(provider), "cwd": .string(directory)]
+        if let title { config["title"] = .string(title) }
         if let model { config["model"] = .string(model) }
         if let modeId { config["modeId"] = .string(modeId) }
         if let thinkingOptionId { config["thinkingOptionId"] = .string(thinkingOptionId) }
@@ -1530,12 +1542,12 @@ public final class HostStore: Identifiable {
         if !images.isEmpty { sentImages[clientMessageId] = images }
         var params: [String: JSONValue] = [
             "idempotencyKey": .string("create-" + UUID().uuidString.lowercased()),
-            "workspaceId": .string(workspace.id),
             "config": .object(config),
             "initialPrompt": .string(prompt),
             "clientMessageId": .string(clientMessageId),
-            "labels": [:],
+            "labels": .object(labels.mapValues(JSONValue.string)),
         ]
+        if let workspaceId { params["workspaceId"] = .string(workspaceId) }
         if !images.isEmpty { params["images"] = .array(images.map(\.json)) }
         if !attachments.isEmpty { params["attachments"] = .array(attachments) }
         let r = try await conn().request("agent.create.request", params, timeout: timeout)
