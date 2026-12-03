@@ -1,0 +1,166 @@
+import Foundation
+@testable import PaseoKit
+
+// A deterministic wire peer. DaemonConnection still performs the real handshake, JSON
+// decoding and request routing. Large response bodies are encoded before the stopwatch.
+actor DailyUseDaemon: FrameTransport {
+    let id: String
+    private let workspaces: [String]
+    private let agents: [String]
+    private let timeline: String
+    private let tail: String
+    private let wholeTurns: Bool
+    private var incoming: [WireFrame] = []
+    private var receiver: CheckedContinuation<WireFrame, Error>?
+    private var closed = false
+    private(set) var counts: [String: Int] = [:]
+    private(set) var timelineEntriesServed = 0
+    private(set) var helloAt: ContinuousClock.Instant?
+    private let historySize: Int
+
+    init(id: String, historySize: Int, wholeTurns: Bool = false) throws {
+        self.id = id
+        self.historySize = historySize
+        self.wholeTurns = wholeTurns
+        // The fork asks the daemon to exclude background work at the source.
+        let allWorkspaces = (0..<620).map { Self.workspace($0, pool: id) }
+        let allAgents = (0..<213).map { Self.agent($0, pool: id) }
+        workspaces = try Self.directory(allWorkspaces, subscription: "workspaces")
+        agents = try Self.directory(allAgents.map { ["agent": $0] }, subscription: "agents")
+        timeline = try Self.history(0..<historySize, wholeTurn: wholeTurns)
+        tail = try Self.history(max(0, historySize - 40)..<historySize, wholeTurn: wholeTurns)
+    }
+
+    static func agent(_ index: Int, pool: String, status: String = "running") -> JSONValue {
+        let workspaceIndex = index < 2 ? 0 : index
+        return ["id": .string("agent-\(index)"), "workspaceId": .string("workspace-\(workspaceIndex)"),
+                "provider": "codex", "status": .string(status), "title": .string("Session \(index)"),
+                "cwd": .string("/fixture/\(pool)/\(workspaceIndex)"),
+                "createdAt": "2026-12-03T14:30:00Z", "updatedAt": "2026-12-03T15:00:00Z",
+                "background": .bool(index >= 13)]
+    }
+
+    static func workspace(_ index: Int, pool: String, title: String? = nil) -> JSONValue {
+        let root = "/fixture/\(pool)/project-\(index % 12)"
+        return ["id": .string("workspace-\(index)"), "title": .string(title ?? "Workspace \(index)"),
+                "projectId": .string("project-\(index % 12)"), "projectDisplayName": .string("Project \(index % 12)"),
+                "projectRootPath": .string(root), "workspaceDirectory": .string("/fixture/\(pool)/\(index)"),
+                "name": .string("Workspace \(index)"), "activityAt": "2026-12-03T15:00:00Z",
+                "background": .bool(index >= 420)]
+    }
+
+    private static func directory(_ entries: [JSONValue], subscription: String) throws -> [String] {
+        let filtered = entries.filter { ($0["agent"] ?? $0)["background"]?.boolValue != true }
+        return try stride(from: 0, to: filtered.count, by: 200).map { start in
+            let end = min(start + 200, filtered.count)
+            return try JSONValue.object([
+                "entries": .array(Array(filtered[start..<end])),
+                "subscriptionId": start == 0 ? .string(subscription) : .null,
+                "pageInfo": ["hasMore": .bool(end < filtered.count),
+                             "nextCursor": end < filtered.count ? .string(String(end / 200)) : .null],
+            ]).serialized()
+        }
+    }
+
+    static func history(_ range: Range<Int>, wholeTurn: Bool) throws -> String {
+        let entries: [JSONValue] = range.map { i in
+            let item: JSONValue
+            if i == 0 || (!wholeTurn && i.isMultiple(of: 2)) {
+                item = ["type": "user_message", "text": "Inspect the workspace.", "messageId": .string("user-\(i)")]
+            } else if i.isMultiple(of: 2) {
+                item = ["type": "reasoning", "text": "Check the **implementation** before changing the tests."]
+            } else {
+                item = ["type": "assistant_message", "text": "The workspace contains **the implementation** and its tests."]
+            }
+            let seq = JSONValue.number(Double(i + 1))
+            return ["seqStart": seq, "seqEnd": seq, "timestamp": "2026-12-03T15:00:00Z",
+                    "turnId": .string(wholeTurn ? "long-turn" : "turn-\(i / 2)"), "item": item]
+        }
+        return try JSONValue.object([
+            "direction": "tail", "epoch": "fixture", "entries": .array(entries),
+            "startCursor": ["seq": .number(Double(range.lowerBound + 1))],
+            "endCursor": ["seq": .number(Double(range.upperBound))],
+            "hasOlder": .bool(range.lowerBound > 0), "hasNewer": false,
+        ]).serialized()
+    }
+
+    static func push(_ type: String, _ payload: JSONValue) throws -> WireFrame {
+        .text(try JSONValue.object(["type": "session", "message": ["type": .string(type), "payload": payload]]).serialized())
+    }
+
+    func send(_ frame: WireFrame) throws {
+        guard !closed else { throw TransportClosed(code: 1001, reason: "fixture closed") }
+        guard case .text(let text) = frame else { return }
+        let value = try JSONValue.parse(text)
+        if value["type"]?.stringValue == "hello" {
+            helloAt = .now
+            let features: JSONValue = ["wholeTurnTimeline": .bool(wholeTurns)]
+            deliver(try Self.push("status", ["status": "server_info", "serverId": .string(id), "features": features]))
+            return
+        }
+        if value["type"]?.stringValue == "ping" {
+            counts["wirePing", default: 0] += 1
+            deliver(try Self.push("pong", [:]))
+            return
+        }
+        guard let request = value["message"], let type = request["type"]?.stringValue,
+              let requestID = request["requestId"]?.stringValue else { return }
+        counts[type, default: 0] += 1
+        let page = Int(request["page"]?["cursor"]?.stringValue ?? "0") ?? -1
+        let body: String
+        switch type {
+        case "fetch_workspaces_request":
+            guard workspaces.indices.contains(page), request["filter"]?["includeBackground"]?.boolValue == false
+            else { throw FixtureError.unexpectedRequest }
+            body = workspaces[page]
+        case "fetch_agents_request":
+            guard agents.indices.contains(page), request["filter"]?["includeBackground"]?.boolValue == false
+            else { throw FixtureError.unexpectedRequest }
+            body = agents[page]
+        case "fetch_agent_timeline_request" where request["direction"]?.stringValue != "after":
+            let full = request["limit"]?.doubleValue == 0 || request["wholeTurns"]?.boolValue == true
+            timelineEntriesServed += full ? historySize : min(40, historySize)
+            body = full ? timeline : tail
+        case "fetch_agent_timeline_request":
+            body = #"{"entries":[],"direction":"after","epoch":"fixture","hasNewer":false}"#
+        case "agent.timeline.set_subscription.request":
+            body = #"{"subscriptionId":"timeline"}"#
+        default:
+            body = #"{"fixture":true}"#
+        }
+        let response = type == "ping" ? "pong" : type + ".response"
+        let responseType = try JSONValue.string(response).serialized()
+        let encodedID = try JSONValue.string(requestID).serialized()
+        // Reuse the encoded payload and prepend the request ID without encoding the history again.
+        deliver(.text(#"{"type":"session","message":{"type":\#(responseType),"payload":{"requestId":\#(encodedID),\#(body.dropFirst())}}"#))
+    }
+
+    func receive() async throws -> WireFrame {
+        if !incoming.isEmpty { return incoming.removeFirst() }
+        if closed { throw TransportClosed(code: 1001, reason: "fixture closed") }
+        return try await withCheckedThrowingContinuation { receiver = $0 }
+    }
+
+    func deliver(_ frame: WireFrame) {
+        guard !closed else { return }
+        if let receiver {
+            self.receiver = nil
+            receiver.resume(returning: frame)
+        } else {
+            incoming.append(frame)
+        }
+    }
+
+    func deliver(_ frames: [WireFrame]) {
+        for frame in frames { deliver(frame) }
+    }
+
+    func close(code: Int, reason: String) {
+        closed = true
+        incoming.removeAll()
+        receiver?.resume(throwing: TransportClosed(code: code, reason: reason))
+        receiver = nil
+    }
+
+    private enum FixtureError: Error { case unexpectedRequest }
+}

@@ -23,6 +23,9 @@ struct RootView: View {
     @AppStorage("dockBadge", store: AppDefaults.store) private var dockBadge = true
 
     var body: some View {
+        #if DEBUG && os(macOS)
+        let _ = DailyUseBodyCounters.counts?.root += 1
+        #endif
         NavigationSplitView(columnVisibility: $columns, preferredCompactColumn: $compactColumn) {
             SidebarView(showSettings: $showSettings, showAddHost: $showAddHost)
         } detail: {

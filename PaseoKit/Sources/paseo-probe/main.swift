@@ -15,6 +15,15 @@ func fail(_ message: String) -> Never {
 }
 
 let env = ProcessInfo.processInfo.environment
+if env["PASEO_DAILY_USE"] == "1" {
+    guard let endpoint = env["PASEO_DIRECT"], !endpoint.isEmpty else { fail("set PASEO_DIRECT") }
+    do {
+        try await measureDailyUse(endpoint: endpoint)
+    } catch {
+        fail("daily-use measurement failed")
+    }
+    exit(0)
+}
 let verifyDirectory = env["PASEO_VERIFY_DIRECTORY"] == "1"
 // This mode uses a direct address and prints only counts and display field names.
 if env["PASEO_ZEROSUB_USAGE"] == "1" {
