@@ -10,12 +10,25 @@ import SwiftUI
     @ObservationIgnored var atBottom = true
     @ObservationIgnored var hasPosition = false
     @ObservationIgnored var firstRowID: String?
-    @ObservationIgnored var anchorID: String?
-    @ObservationIgnored var renderStartID: String?
+    @ObservationIgnored var anchor: TimelineReadingAnchor?
 
     func shouldRestorePosition(enabled: Bool, liveFirstRowID: String?) -> Bool {
         enabled && hasPosition && !atBottom &&
             (historyWindow != nil || firstRowID == liveFirstRowID)
+    }
+}
+
+enum TimelineSearch {
+    static func matches(_ query: String, in rows: [TimelineRow]) -> [String] {
+        guard !query.isEmpty else { return [] }
+        return rows.compactMap { row in
+            switch row.item {
+            case .userMessage(let text, _), .assistantMessage(let text, _):
+                return text.lowercased().contains(query) ? row.id : nil
+            default:
+                return nil
+            }
+        }
     }
 }
 
@@ -33,26 +46,28 @@ extension EnvironmentValues {
     @Entry var timelineReadingState: TimelineReadingState? = nil
 }
 
-/// Bounds initial layout without estimated lazy-stack heights. The stable first ID keeps
-/// the reading window fixed as live messages arrive; older items are revealed explicitly.
-struct TimelineRenderWindow {
-    static let pageSize = 16
-    var startID: String?
+struct TimelineReadingAnchor: Equatable {
+    let id: String
+    let top: CGFloat
+}
 
-    func start(in items: [DisplayItem]) -> Int {
-        if let startID, let i = items.firstIndex(where: { $0.id == startID }) { return i }
-        return max(0, items.count - Self.pageSize)
+/// Mounted rows report positions relative to the viewport. Reading offsets and
+/// SwiftUI's estimated content height can change as new rows are measured.
+@MainActor final class TimelineViewport {
+    var frames: [String: CGRect] = [:]
+    var offset: CGFloat = 0
+    var height: CGFloat = 0
+    private(set) var lastAnchor: TimelineReadingAnchor?
+
+    func record(_ frame: CGRect, for id: String) {
+        frames[id] = frame
+        if let anchor { lastAnchor = anchor }
     }
 
-    func visible(_ items: [DisplayItem]) -> ArraySlice<DisplayItem> { items[start(in: items)...] }
-
-    mutating func pin(_ items: [DisplayItem]) {
-        startID = visible(items).first?.id
-    }
-
-    mutating func revealOlder(_ items: [DisplayItem]) {
-        guard !items.isEmpty else { return }
-        startID = items[max(0, start(in: items) - Self.pageSize)].id
+    var anchor: TimelineReadingAnchor? {
+        frames.filter { $0.value.maxY > 0 && $0.value.minY < height }
+            .min { $0.value.minY < $1.value.minY }
+            .map { TimelineReadingAnchor(id: $0.key, top: $0.value.minY) }
     }
 }
 

@@ -799,7 +799,17 @@ struct MarkdownImage: View {
     @Environment(\.hostFileReader) private var reader
     @Environment(\.displayScale) private var displayScale
 
-    private var sourceKey: String { (reader?.cacheScope ?? "local") + "|" + (cacheKey ?? url) }
+    private var sourceKey: String { Self.sourceKey(url, snapshotKey: cacheKey, reader: reader) }
+
+    private static func sourceKey(_ url: String, snapshotKey: String?, reader: HostFileReader?) -> String {
+        (reader?.cacheScope ?? "local") + "|" + (snapshotKey ?? url)
+    }
+
+    static func galleryPage(alt: String, url: String, snapshotKey: String? = nil, reader: HostFileReader?) -> LightboxPage? {
+        if let scheme = URL(string: url)?.scheme, scheme == "http" || scheme == "https" { return nil }
+        let key = sourceKey(url, snapshotKey: snapshotKey, reader: reader)
+        return LightboxPage(id: key, title: alt, source: source(key: key, url: url, snapshotKey: snapshotKey, reader: reader))
+    }
     private var pixels: Int { Int(max(maxSize.width, maxSize.height) * displayScale) }
 
     var body: some View {

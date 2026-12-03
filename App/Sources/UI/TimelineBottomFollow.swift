@@ -32,6 +32,7 @@ struct TimelineBottomFollow: ViewModifier {
     @Binding var following: Bool
     @Binding var position: ScrollPosition
     var enabled: Bool
+    var bottomID: String? = nil
     @State private var phase: ScrollPhase = .idle
     @State private var selectingText = false
 
@@ -47,17 +48,23 @@ struct TimelineBottomFollow: ViewModifier {
                 // isPositionedByUser 兼容没有连续滚动 phase 的滚轮/键盘移动。
                 let userDriven = phase == .interacting || phase == .decelerating ||
                     (position.isPositionedByUser && old.height == new.height && old.viewport == new.viewport)
-                following = new.following(after: old, wasFollowing: following, userDriven: userDriven)
+                let next = new.following(after: old, wasFollowing: following, userDriven: userDriven)
+                if next != following { following = next }
                 if following, phase == .idle, !new.nearBottom,
                    old.height != new.height || old.viewport != new.viewport {
-                    position.scrollTo(edge: .bottom)
+                    scrollToBottom()
                 }
             }
             .onScrollPhaseChange { _, next, context in
                 phase = next
                 if enabled, !selectingText, following, next == .idle, !TimelineFollowGeometry(context.geometry).nearBottom {
-                    position.scrollTo(edge: .bottom)
+                    scrollToBottom()
                 }
             }
+    }
+
+    private func scrollToBottom() {
+        if let bottomID { position.scrollTo(id: bottomID, anchor: .bottom) }
+        else { position.scrollTo(edge: .bottom) }
     }
 }
