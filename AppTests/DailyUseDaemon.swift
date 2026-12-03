@@ -103,9 +103,9 @@ actor DailyUseDaemon: FrameTransport {
             deliver(try Self.push("pong", [:]))
             return
         }
-        guard let request = value["message"], let type = request["type"]?.stringValue,
-              let requestID = request["requestId"]?.stringValue else { return }
+        guard let request = value["message"], let type = request["type"]?.stringValue else { return }
         counts[type, default: 0] += 1
+        guard let requestID = request["requestId"]?.stringValue else { return }
         let page = Int(request["page"]?["cursor"]?.stringValue ?? "0") ?? -1
         let body: String
         switch type {

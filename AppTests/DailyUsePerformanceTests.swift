@@ -47,14 +47,14 @@ import Testing
                 model.open(ref)
                 let expected = wholeTurn ? total : 40
                 try await wait(surface) { host.timelines[ref.agentId]?.isLoaded == true }
-                let published = milliseconds(started.duration(to: .now))
-                let pipelineCPU = try MainThreadCPU.read() - before
                 #expect(host.timelines[ref.agentId]?.rows.count == expected)
                 #expect(await fixture.timelineEntriesServed == expected)
                 #expect(host.timelineErrors[ref.agentId] == nil)
-                try await wait(surface) { trace.layoutAt != nil && surface.editor != nil }
-                let firstContent = try #require(trace.layoutAt)
-                print("DAILY open total=\(total) wholeTurn=\(wholeTurn) entries=\(expected) reduced=\(host.timelines[ref.agentId]?.rows.count ?? 0) toPublishedMS=\(format(published)) toContentLayoutMS=\(format(milliseconds(started.duration(to: firstContent)))) mainThreadToPublishMS=\(format(pipelineCPU)) mainThreadThroughLayoutMS=\(format(try MainThreadCPU.read() - before))")
+                try await wait(surface) { trace.layout != nil && surface.editor != nil }
+                let published = try #require(trace.published)
+                let firstContent = try #require(trace.layout)
+                #expect(published.instant <= firstContent.instant)
+                print("DAILY open total=\(total) wholeTurn=\(wholeTurn) entries=\(expected) reduced=\(host.timelines[ref.agentId]?.rows.count ?? 0) toPublishedMS=\(format(milliseconds(started.duration(to: published.instant)))) toContentLayoutMS=\(format(milliseconds(started.duration(to: firstContent.instant)))) mainThreadToPublishMS=\(format(published.cpu - before)) mainThreadThroughLayoutMS=\(format(firstContent.cpu - before))")
 
                 // Compare an equivalent page's decoding and main-actor reduction without a view.
                 // Each measurement starts from pre-encoded payload bytes.
@@ -102,21 +102,25 @@ import Testing
         #expect(model.tabs(workspace).contains(.agent(second.agentId)))
 
         var switchTimes: [Double] = []
+        var selectionTimes: [Double] = []
+        var switchCPU = 0.0
         let trace = ContentTrace()
         defer { trace.stop() }
-        let switchCPU = try MainThreadCPU.read()
         for i in 0..<12 {
             let ref = i.isMultiple(of: 2) ? first : second
             try #require(host.timelines[ref.agentId]?.isLoaded == true)
-            let start = clock.now
             trace.begin(ref, cachedRows: 5_000)
+            let before = try MainThreadCPU.read()
+            let start = clock.now
             model.select(.agent(ref.agentId), in: workspace)
-            try await wait(surface) { trace.layoutAt != nil }
+            selectionTimes.append(milliseconds(start.duration(to: .now)))
+            try await wait(surface) { trace.layout != nil }
             try #require(model.selectedTab(workspace) == .agent(ref.agentId))
-            let content = try #require(trace.layoutAt)
-            switchTimes.append(milliseconds(start.duration(to: content)))
+            let content = try #require(trace.layout)
+            switchTimes.append(milliseconds(start.duration(to: content.instant)))
+            switchCPU += content.cpu - before
         }
-        print("DAILY switch samples=12 cachedRowsPerSession=5000 medianMS=\(format(percentile(switchTimes, 0.5))) p95MS=\(format(percentile(switchTimes, 0.95))) meanMainThreadMS=\(format((try MainThreadCPU.read() - switchCPU) / 12))")
+        print("DAILY switch samples=12 cachedRowsPerSession=5000 medianMS=\(format(percentile(switchTimes, 0.5))) p95MS=\(format(percentile(switchTimes, 0.95))) medianSelectionMS=\(format(percentile(selectionTimes, 0.5))) meanMainThreadMS=\(format(switchCPU / 12))")
 
         trace.stop()
         model.open(first)
@@ -176,7 +180,12 @@ import Testing
         let idleElapsed = milliseconds(idleStart.duration(to: .now)) / 1_000
         let idleRate = (try MainThreadCPU.read() - idleCPU) / idleElapsed
         let after = await primary.counts
-        print("DAILY idle seconds=\(format(idleElapsed)) mainThreadMSPerSecond=\(format(idleRate)) primaryWirePings=\((after["wirePing"] ?? 0) - (before["wirePing"] ?? 0)) primarySessionPings=\((after["ping"] ?? 0) - (before["ping"] ?? 0)) \(bodyReport())")
+        let wirePings = (after["wirePing"] ?? 0) - (before["wirePing"] ?? 0)
+        let sessionPings = (after["ping"] ?? 0) - (before["ping"] ?? 0)
+        let heartbeats = (after["client_heartbeat"] ?? 0) - (before["client_heartbeat"] ?? 0)
+        #expect(hosts.allSatisfy { $0.state == .connected })
+        #expect(wirePings > 0 && sessionPings > 0 && heartbeats > 0)
+        print("DAILY idle seconds=\(format(idleElapsed)) mainThreadMSPerSecond=\(format(idleRate)) primaryWirePings=\(wirePings) primarySessionPings=\(sessionPings) primaryHeartbeats=\(heartbeats) \(bodyReport())")
     }
 
     private func stream(_ name: String, surface: Surface, first: (HostStore, DailyUseDaemon),
@@ -291,12 +300,24 @@ import Testing
 // Observe the app's existing first-content layout marker. No renderer or scroll
 // implementation is swapped for the test.
 @MainActor private final class ContentTrace {
-    private(set) var layoutAt: ContinuousClock.Instant?
+    struct Sample {
+        let instant: ContinuousClock.Instant
+        let cpu: Double
+    }
+
+    private(set) var published: Sample?
+    private(set) var layout: Sample?
 
     func begin(_ ref: AgentRef, cachedRows: Int) {
-        layoutAt = nil
+        published = nil
+        layout = nil
         SessionSwitchTrace.testObserver = { [weak self] stage in
-            if stage == "contentGeometry" { self?.layoutAt = .now }
+            guard stage == "historyPublished" || stage == "contentGeometry" else { return }
+            let instant = ContinuousClock.now
+            guard let cpu = try? MainThreadCPU.read() else { return }
+            let sample = Sample(instant: instant, cpu: cpu)
+            if stage == "historyPublished" { self?.published = sample }
+            else { self?.layout = sample }
         }
         SessionSwitchTrace.begin(ref.agentId, cachedRows: cachedRows)
     }
