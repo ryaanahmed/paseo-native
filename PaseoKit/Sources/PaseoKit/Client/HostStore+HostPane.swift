@@ -882,12 +882,11 @@ extension HostStore {
     }
 
     public func importSession(_ s: RecentSession) async throws -> String {
-        let r = try await conn().request("import_agent_request", ["providerId": .string(s.providerId), "provider": .string(s.providerId),
-                                                                  "providerHandleId": .string(s.handleId), "cwd": .string(s.cwd)],
+        let r = try await conn().request("import_agent_request", ["providerId": .string(s.providerId), "providerHandleId": .string(s.handleId), "cwd": .string(s.cwd)],
                                          timeout: .seconds(180))
         let p = r["payload"]
         if p?["status"]?.stringValue == "agent_create_failed" { throw ActionError.rejected(p?["error"]?.stringValue ?? String(localized: "导入失败", bundle: .module)) }
-        if let a = p?["agent"].flatMap(Agent.init) { agents[a.id] = a }
+        if let a = p?["agent"].flatMap(Agent.init) { acceptAgentSnapshot(a) }
         guard let id = p?["agentId"]?.stringValue else { throw ActionError.rejected(String(localized: "导入失败", bundle: .module)) }
         return id
     }

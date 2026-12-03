@@ -15,6 +15,7 @@ func fail(_ message: String) -> Never {
 }
 
 let env = ProcessInfo.processInfo.environment
+let verifyDirectory = env["PASEO_VERIFY_DIRECTORY"] == "1"
 var offer: PairingOffer
 if let endpoint = env["PASEO_DIRECT"], !endpoint.isEmpty {
     // An empty server id accepts whichever daemon answers; it is filled in from server_info below.
@@ -24,14 +25,17 @@ if let endpoint = env["PASEO_DIRECT"], !endpoint.isEmpty {
     do { offer = try PairingOffer.parse(link) } catch { fail("pairing link: \(error)") }
 }
 if let pw = env["PASEO_PASSWORD"], !pw.isEmpty { offer.password = pw }
-if let endpoint = offer.directEndpoint {
-    print("direct  \(endpoint) tls=\(offer.useTls) password=\(offer.password != nil)")
-} else {
-    print("relay   \(offer.relayEndpoint) tls=\(offer.useTls) offerPinsProtected=\(offer.requireProtected) password=\(offer.password != nil)")
+if !verifyDirectory {
+    if let endpoint = offer.directEndpoint {
+        print("direct  \(endpoint) tls=\(offer.useTls) password=\(offer.password != nil)")
+    } else {
+        print("relay   \(offer.relayEndpoint) tls=\(offer.useTls) offerPinsProtected=\(offer.requireProtected) password=\(offer.password != nil)")
+    }
 }
 
 let hello = HelloOptions(clientId: "cid_probe" + UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased(),
-                         password: offer.password, appVersion: "paseo-native-probe/0.1")
+                         password: offer.password, appVersion: "paseo-native-probe/0.1",
+                         capabilities: verifyDirectory ? HostStore.capabilities.merging(["background_agents": true]) { _, new in new } : [:])
 let started = Date()
 let connection: DaemonConnection
 do {
@@ -44,6 +48,88 @@ do {
 let info = await connection.serverInfo!
 // Later HostStore connections must reach the same daemon.
 if offer.isDirect { offer.serverId = info.serverId }
+// PASEO_VERIFY_DIRECTORY=1 compares the app's default store with an inclusive control.
+// IDs are compared in memory. Output contains only counts.
+if verifyDirectory {
+    do {
+        func pages(_ request: String, sort: String, includeBackground: Bool, agents: Bool = false) async throws -> [JSONValue] {
+            var params: [String: JSONValue] = [
+                "filter": ["includeBackground": .bool(includeBackground)],
+                "sort": [["key": .string(sort), "direction": "desc"]],
+                "page": ["limit": 200],
+            ]
+            if agents {
+                params["scope"] = "active"
+                params["filter"] = ["includeBackground": .bool(includeBackground), "includeArchived": false]
+            }
+            var result: [JSONValue] = []
+            var cursors: Set<String> = []
+            while true {
+                let response = try await connection.request(request, params)
+                let payload = response["payload"] ?? [:]
+                result.append(contentsOf: payload["entries"]?.arrayValue ?? [])
+                let page = payload["pageInfo"]
+                guard page?["hasMore"]?.boolValue == true else { return result }
+                guard let cursor = page?["nextCursor"]?.stringValue, cursors.insert(cursor).inserted else {
+                    fail("invalid directory cursor")
+                }
+                params["page"] = ["limit": 200, "cursor": .string(cursor)]
+            }
+        }
+
+        guard info.hasFeature("backgroundAgents") else { fail("host lacks inclusive background-agent discovery") }
+        let workspaces = try await pages("fetch_workspaces_request", sort: "activity_at", includeBackground: true)
+            .compactMap(Workspace.init)
+        let workspaceByID = Dictionary(workspaces.map { ($0.id, $0) }, uniquingKeysWith: { _, last in last })
+        let agents = try await pages("fetch_agents_request", sort: "updated_at", includeBackground: true, agents: true)
+            .compactMap { Agent($0["agent"] ?? $0) }
+        let foreground = try await pages("fetch_agents_request", sort: "updated_at", includeBackground: false, agents: true)
+            .compactMap { Agent($0["agent"] ?? $0) }
+        let foregroundIDs = Set(foreground.map(\.id))
+        let backgroundAgents = agents.filter { !foregroundIDs.contains($0.id) }
+        let backgroundProjectIDs = Set(workspaces.filter(\.isBackground).map(\.projectId))
+            .subtracting(workspaces.filter { !$0.isBackground }.map(\.projectId))
+        // A registered project can have background workspaces and still be an empty foreground
+        // project. Use the daemon's foreground empty-project projection to distinguish those.
+        let firstPage = try await connection.request("fetch_workspaces_request", [
+            "filter": ["includeBackground": false], "page": ["limit": 1],
+        ])
+        let emptyProjectIDs = Set((firstPage["payload"]?["emptyProjects"]?.arrayValue ?? []).compactMap { Project($0)?.id })
+        let workerProjectIDs = backgroundProjectIDs.subtracting(emptyProjectIDs)
+        let workerIDs = Set(backgroundAgents.filter { agent in
+            agent.workspaceId.flatMap { workspaceByID[$0]?.projectId }.map { workerProjectIDs.contains($0) } == true
+        }.map(\.id))
+
+        let store = HostStore(offer: offer, label: "probe", clientId: hello.clientId + "_store", appVersion: hello.appVersion)
+        store.start()
+        for _ in 0..<600 where store.state != .connected {
+            if case .failed = store.state { break }
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        guard store.state == .connected else { store.stop(); fail("foreground store did not connect") }
+        let visibleAgents = Set(store.agents.keys)
+        let visibleProjects = Set(store.projects.keys)
+        let missingForeground = foregroundIDs.subtracting(visibleAgents).count
+        let unexpectedAgents = visibleAgents.subtracting(foregroundIDs).count
+        let leakedWorkers = visibleAgents.intersection(backgroundAgents.map(\.id)).count
+        let leakedWorkspaces = Set(store.workspaces.keys).intersection(workspaces.filter(\.isBackground).map(\.id)).count
+        let leakedProjects = visibleProjects.intersection(workerProjectIDs).count
+        print("daemon version=\(info.version ?? "?")")
+        print("control foreground agents=\(foregroundIDs.count) background agents=\(backgroundAgents.count) worker projects=\(workerProjectIDs.count) workers in those projects=\(workerIDs.count)")
+        print("default agents=\(visibleAgents.count) workspaces=\(store.workspaces.count) projects=\(visibleProjects.count)")
+        print("missing foreground=\(missingForeground) unexpected agents=\(unexpectedAgents) background agent leaks=\(leakedWorkers) background workspace leaks=\(leakedWorkspaces) worker project leaks=\(leakedProjects)")
+        store.stop()
+        await connection.close()
+        guard missingForeground == 0, unexpectedAgents == 0, leakedWorkers == 0, leakedWorkspaces == 0, leakedProjects == 0 else {
+            fail("foreground directory differs from control")
+        }
+        guard !workerIDs.isEmpty else { fail("live daemon has no active worker in a worker-only project for the control") }
+        exit(0)
+    } catch {
+        fail("directory control request failed")
+    }
+}
+
 print(String(format: "connected in %.0f ms → %@ (paseo %@)", Date().timeIntervalSince(started) * 1000,
              info.hostname ?? "?", info.version ?? "?"))
 print("features \(info.features.filter { $0.value.boolValue == true }.keys.sorted().joined(separator: " "))")

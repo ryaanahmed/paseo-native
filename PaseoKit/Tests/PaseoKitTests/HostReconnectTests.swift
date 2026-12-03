@@ -166,6 +166,49 @@ import Testing
         #expect(await driver.nextDelay() == 1.5)
     }
 
+    @Test func foregroundDirectoryFollowsBothCursorsAndIgnoresWorkerProjects() async throws {
+        let transport = RetryTransport(directoryFixture: true)
+        let host = HostStore(offer: .direct(serverId: "test", endpoint: "localhost:6767", useTls: false, password: nil), label: "test", clientId: "test-client", appVersion: "test")
+        host.openConnection = { _, hello in
+            let connection = DaemonConnection(channel: transport)
+            try await connection.handshake(hello: hello, expectedServerId: "test")
+            return connection
+        }
+        defer { host.stop() }
+        host.start()
+        try await eventually { host.state == .connected }
+        #expect(Set(host.agents.keys) == ["foreground-1", "foreground-2"])
+        #expect(Set(host.workspaces.keys) == ["workspace-1", "workspace-2"])
+        #expect(Set(host.projects.keys) == ["project-1", "project-2", "empty"])
+
+        let requests = await transport.directoryRequests
+        try #require(requests.count == 4)
+        for (first, last) in [(0, 1), (2, 3)] {
+            #expect(requests[first]["subscribe"] != nil)
+            #expect(requests[last]["subscribe"] == nil)
+            #expect(requests[last]["page"]?["cursor"]?.stringValue == "next")
+            #expect(requests[first]["filter"]?["includeBackground"]?.boolValue == false)
+            #expect(requests[last]["filter"] == requests[first]["filter"])
+        }
+
+        await transport.push("project.update", [
+            "kind": "upsert", "project": ["projectId": "worker-project"],
+        ])
+        await transport.push("workspace_update", [
+            "subscriptionId": "workspaces", "kind": "remove", "id": "workspace-1",
+            "emptyProject": ["projectId": "project-1", "projectDisplayName": "Empty now"],
+        ])
+        await transport.push("agent_update", [
+            "subscriptionId": "agents", "kind": "upsert",
+            "agent": ["id": "worker", "background": true, "workspaceId": "workspace-2"],
+        ])
+        try await eventually { host.pushCounts["agent_update"] == 1 }
+        #expect(host.projects["worker-project"] == nil)
+        #expect(host.workspaces["workspace-1"] == nil)
+        #expect(host.projects["project-1"]?.displayName == "Empty now")
+        #expect(host.agents["worker"] == nil)
+    }
+
     @Test func manualRetryRestartsImmediatelyButPauseCannotBeBypassed() async throws {
         let driver = RetryDriver()
         let host = makeHost(driver)
@@ -367,11 +410,14 @@ private actor RetryTransport: FrameTransport {
     private var receiver: CheckedContinuation<WireFrame, Error>?
     private(set) var closed = false
     private(set) var requests: [String] = []
+    private(set) var directoryRequests: [JSONValue] = []
     private let rejectBootstrap: Bool
+    private let directoryFixture: Bool
     private let receives: AsyncStream<Void>
     private let received: AsyncStream<Void>.Continuation
-    init(rejectBootstrap: Bool = false) {
+    init(rejectBootstrap: Bool = false, directoryFixture: Bool = false) {
         self.rejectBootstrap = rejectBootstrap
+        self.directoryFixture = directoryFixture
         (receives, received) = AsyncStream.makeStream(of: Void.self)
     }
     func send(_ frame: WireFrame) async throws {
@@ -382,11 +428,57 @@ private actor RetryTransport: FrameTransport {
             deliver(["type": "session", "message": ["type": "status", "payload": ["status": "server_info", "serverId": "test"]]])
         } else if let request = value["message"], let type = request["type"]?.stringValue, let id = request["requestId"] {
             requests.append(type)
+            if directoryFixture, let payload = directoryPayload(type, request: request) {
+                var reply = payload
+                reply["requestId"] = id
+                push(type.replacingOccurrences(of: "_request", with: "_response")
+                    .replacingOccurrences(of: ".request", with: ".response"), .object(reply))
+                return
+            }
             let reject = rejectBootstrap && type == "session.events.set_subscription.request"
             deliver(["type": "session", "message": ["type": .string(reject ? "rpc_error" : type + ".response"),
                 "payload": ["requestId": id, "entries": [], "projects": [], "error": reject ? "test bootstrap failure" : .null]]])
         }
     }
+    private func directoryPayload(_ type: String, request: JSONValue) -> [String: JSONValue]? {
+        let first = request["page"]?["cursor"] == nil
+        let pageInfo: JSONValue = ["hasMore": .bool(first), "nextCursor": first ? "next" : .null]
+        switch type {
+        case "fetch_workspaces_request":
+            if request["filter"]?["projectId"] != nil { return ["entries": [], "emptyProjects": []] }
+            directoryRequests.append(request)
+            return first ? [
+                "entries": [["id": "workspace-1", "projectId": "project-1"]],
+                "emptyProjects": [["projectId": "empty"]],
+                "pageInfo": pageInfo, "subscriptionId": "workspaces",
+            ] : [
+                "entries": [["id": "workspace-2", "projectId": "project-2"]],
+                "pageInfo": pageInfo,
+            ]
+        case "fetch_agents_request":
+            directoryRequests.append(request)
+            return first ? [
+                "entries": [
+                    ["agent": ["id": "foreground-1", "workspaceId": "workspace-1"]],
+                    ["agent": ["id": "worker", "background": true, "workspaceId": "workspace-2"]],
+                    ["agent": ["id": "archived", "archivedAt": "2026-12-01T10:00:00Z"]],
+                ],
+                "pageInfo": pageInfo, "subscriptionId": "agents",
+            ] : [
+                "entries": [["agent": ["id": "foreground-2", "workspaceId": "workspace-2"]]],
+                "pageInfo": pageInfo,
+            ]
+        case "project.list.request":
+            return ["projects": [["projectId": "project-1"], ["projectId": "worker-project"]]]
+        default:
+            return nil
+        }
+    }
+
+    func push(_ type: String, _ payload: JSONValue) {
+        deliver(["type": "session", "message": ["type": .string(type), "payload": payload]])
+    }
+
     func receive() async throws -> WireFrame {
         if !incoming.isEmpty { return incoming.removeFirst() }
         if closed { throw TransportClosed(code: 1001, reason: "test closed") }
