@@ -90,6 +90,15 @@ public struct AgentTimeline: Sendable {
 
     // MARK: Pages
 
+    typealias LocalEdit = @Sendable (inout AgentTimeline) -> Void
+
+    func applyingPage(_ payload: JSONValue, after edits: [LocalEdit]) -> AgentTimeline {
+        var timeline = self
+        for edit in edits { edit(&timeline) }
+        timeline.applyPage(payload)
+        return timeline
+    }
+
     /// Installs a `fetch_agent_timeline_response` payload. `tail` (or `reset`) replaces everything.
     public mutating func applyPage(_ payload: JSONValue) {
         defer {
