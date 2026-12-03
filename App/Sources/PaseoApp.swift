@@ -56,6 +56,8 @@ struct PaseoApp: App {
         }
         #if os(macOS)
         .defaultSize(width: 1320, height: 880)
+        // Tests run inside this app and build their own offscreen windows; a main window would land on the user's screen.
+        .defaultLaunchBehavior(AppDefaults.isTesting ? .suppressed : .automatic)
         #endif
         .commands { AppCommands(model: model) }
         #if os(macOS)
