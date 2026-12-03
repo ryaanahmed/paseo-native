@@ -49,7 +49,7 @@ import Testing
                 try await wait(surface) { host.timelines[ref.agentId]?.isLoaded == true }
                 #expect(host.timelines[ref.agentId]?.rows.count == expected)
                 #expect(await fixture.timelineEntriesServed == expected)
-                #expect(host.timelineErrors[ref.agentId] == nil)
+                #expect(host.timelines.loadError(ref.agentId) == nil)
                 try await wait(surface) { trace.layout != nil && surface.editor != nil }
                 let published = try #require(trace.published)
                 let firstContent = try #require(trace.layout)
