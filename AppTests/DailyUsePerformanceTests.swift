@@ -34,7 +34,8 @@ import Testing
                 let connectedWall = milliseconds(hello.duration(to: .now))
                 let requests = await fixture.counts
                 #expect(requests["fetch_workspaces_request"] == 3)
-                #expect(requests["fetch_agents_request"] == 1)
+                // One directory page, then two pages of the host-wide child read (13 sessions and 200 workers).
+                #expect(requests["fetch_agents_request"] == 3)
                 #expect(host.projects.count == 12)
                 print("DAILY bootstrap helloToDirectoryMS=\(format(directoryWall)) helloToConnectedMS=\(format(connectedWall)) mainThreadMS=\(format(directoryCPU)) workspacePages=3 agentPages=1 workspaces=420 agents=13 backgroundExcluded=200")
 

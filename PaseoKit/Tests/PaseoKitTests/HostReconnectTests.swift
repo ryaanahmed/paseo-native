@@ -207,6 +207,19 @@ import Testing
         #expect(host.workspaces["workspace-1"] == nil)
         #expect(host.projects["project-1"]?.displayName == "Empty now")
         #expect(host.agents["worker"] == nil)
+
+        // Children, background workspaces included, arrive on their own read and subscription and stay out of `agents`.
+        try await eventually { host.childSummaries["child"] != nil }
+        let childRequests = await transport.childSummaryRequests
+        #expect(childRequests.count == 1)
+        #expect(childRequests.first?["subscribe"] != nil)
+        #expect(Set(host.childSummaries.keys) == ["child"])
+        await transport.push("agent_update", [
+            "subscriptionId": "children", "kind": "upsert",
+            "agent": ["id": "child", "status": "error", "labels": ["paseo.parent-agent-id": "foreground-1"]],
+        ])
+        try await eventually { host.childSummaries["child"]?.status == .error }
+        #expect(host.agents["child"] == nil)
     }
 
     @Test func manualRetryRestartsImmediatelyButPauseCannotBeBypassed() async throws {
@@ -411,6 +424,8 @@ private actor RetryTransport: FrameTransport {
     private(set) var closed = false
     private(set) var requests: [String] = []
     private(set) var directoryRequests: [JSONValue] = []
+    /// The host-wide child-summary read, which includes background workspaces.
+    private(set) var childSummaryRequests: [JSONValue] = []
     private let rejectBootstrap: Bool
     private let directoryFixture: Bool
     private let receives: AsyncStream<Void>
@@ -454,6 +469,16 @@ private actor RetryTransport: FrameTransport {
             ] : [
                 "entries": [["id": "workspace-2", "projectId": "project-2"]],
                 "pageInfo": pageInfo,
+            ]
+        case "fetch_agents_request" where request["filter"]?["includeBackground"]?.boolValue == true:
+            childSummaryRequests.append(request)
+            return [
+                "entries": [
+                    ["agent": ["id": "foreground-1", "workspaceId": "workspace-1"]],
+                    ["agent": ["id": "child", "status": "running", "workspaceId": "worker-workspace",
+                               "labels": ["paseo.parent-agent-id": "foreground-1"]]],
+                ],
+                "pageInfo": ["hasMore": false], "subscriptionId": "children",
             ]
         case "fetch_agents_request":
             directoryRequests.append(request)

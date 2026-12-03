@@ -7,6 +7,7 @@ actor DailyUseDaemon: FrameTransport {
     let id: String
     private let workspaces: [String]
     private let agents: [String]
+    private let children: [String]
     private let timeline: String
     private let tail: String
     private let wholeTurns: Bool
@@ -27,6 +28,10 @@ actor DailyUseDaemon: FrameTransport {
         let allAgents = (0..<213).map { Self.agent($0, pool: id) }
         workspaces = try Self.directory(allWorkspaces, subscription: "workspaces")
         agents = try Self.directory(allAgents.map { ["agent": $0] }, subscription: "agents")
+        // The host-wide child read includes background workspaces: the 13 sessions and 200 workers dispatched from
+        // them, mostly closed, as on a seat's host.
+        let workers = (0..<200).map { Self.worker($0, pool: id) }
+        children = try Self.directory((allAgents.prefix(13) + workers).map { ["agent": $0] }, subscription: "children")
         timeline = try Self.history(0..<historySize, wholeTurn: wholeTurns)
         tail = try Self.history(max(0, historySize - 40)..<historySize, wholeTurn: wholeTurns)
     }
@@ -38,6 +43,14 @@ actor DailyUseDaemon: FrameTransport {
                 "cwd": .string("/fixture/\(pool)/\(workspaceIndex)"),
                 "createdAt": "2026-12-03T14:30:00Z", "updatedAt": "2026-12-03T15:00:00Z",
                 "background": .bool(index >= 13)]
+    }
+
+    static func worker(_ index: Int, pool: String) -> JSONValue {
+        ["id": .string("worker-\(index)"), "workspaceId": .string("workspace-\(420 + index)"), "provider": "claude",
+         "status": .string(index < 8 ? "running" : index == 8 ? "error" : "closed"), "title": .string("Worker \(index)"),
+         "cwd": .string("/fixture/\(pool)/worker-\(index)"), "createdAt": "2026-12-03T14:30:00Z", "updatedAt": "2026-12-03T15:00:00Z",
+         "requiresAttention": .bool(index >= 8), "attentionReason": index == 8 ? "error" : index > 8 ? "finished" : .null,
+         "labels": ["paseo.parent-agent-id": .string("agent-\(index % 13)")]]
     }
 
     static func workspace(_ index: Int, pool: String, title: String? = nil) -> JSONValue {
@@ -113,6 +126,9 @@ actor DailyUseDaemon: FrameTransport {
             guard workspaces.indices.contains(page), request["filter"]?["includeBackground"]?.boolValue == false
             else { throw FixtureError.unexpectedRequest }
             body = workspaces[page]
+        case "fetch_agents_request" where request["filter"]?["includeBackground"]?.boolValue == true:
+            guard children.indices.contains(page) else { throw FixtureError.unexpectedRequest }
+            body = children[page]
         case "fetch_agents_request":
             guard agents.indices.contains(page), request["filter"]?["includeBackground"]?.boolValue == false
             else { throw FixtureError.unexpectedRequest }

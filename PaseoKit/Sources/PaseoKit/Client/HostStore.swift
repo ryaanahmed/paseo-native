@@ -204,6 +204,10 @@ public final class HostStore: Identifiable {
     /// Sessions this client asked the daemon to archive and has not yet seen archived.
     public internal(set) var pendingArchive: Set<String> = []
     @ObservationIgnored var childSessionSubscriptions: [String: String] = [:]
+    /// Every child session on this host, by child id, in the few fields the sidebar counts. Read once per connection
+    /// with background workspaces included and kept current by one subscription. See HostStore+ChildSessions.swift.
+    public internal(set) var childSummaries: [String: ChildSessionSummary] = [:]
+    @ObservationIgnored var childSummarySubscriptionId: String?
     @ObservationIgnored var childSessionWatchers: [String: Int] = [:]
     /// 正在看的会话的后台任务（官方 background work），按 agent id；见 HostStore+BackgroundWork.swift。
     public internal(set) var backgroundWork: [String: BackgroundWorkState] = [:]
@@ -322,6 +326,7 @@ public final class HostStore: Identifiable {
         timelineSubscriptionId = nil
         providerSubagentSubscriptionId = nil
         childSessionSubscriptions.removeAll()
+        childSummarySubscriptionId = nil
         Task { await c?.close() }
         state = automaticConnectionPaused ? .paused : .idle
     }
@@ -496,6 +501,7 @@ public final class HostStore: Identifiable {
                     timelineSubscriptionId = nil
                     providerSubagentSubscriptionId = nil
                     childSessionSubscriptions.removeAll()
+                    childSummarySubscriptionId = nil
                 }
                 await c.close()
             }
@@ -607,6 +613,7 @@ public final class HostStore: Identifiable {
         }
         agents = nextAgents
         Task { await loadRecentIdleProviderSubagents() }
+        Task { await loadChildSummaries(c) }
 
         if serverInfo?.hasFeature("workspaceLabels") == true,
            let lr = try? await c.request("workspace.label.list.request", ["subscribe": [:]]) {
@@ -690,6 +697,8 @@ public final class HostStore: Identifiable {
         switch type {
         case "agent_update" where childSessionParent(forSubscription: p["subscriptionId"]?.stringValue) != nil:
             applyChildSessionUpdate(p)
+        case "agent_update" where childSummarySubscriptionId != nil && p["subscriptionId"]?.stringValue == childSummarySubscriptionId:
+            applyChildSummaryUpdate(p)
         case "agent_update":
             if let id = p["agentId"]?.stringValue ?? p["agent"]?["id"]?.stringValue, p["kind"]?.stringValue == "remove" || p["agent"]?["archivedAt"]?.dateValue != nil {
                 pendingArchive.remove(id)
