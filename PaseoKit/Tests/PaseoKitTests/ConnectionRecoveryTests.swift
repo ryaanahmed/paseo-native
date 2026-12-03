@@ -1,4 +1,6 @@
 import Foundation
+import Observation
+import Synchronization
 import Testing
 @testable import PaseoKit
 
@@ -156,6 +158,141 @@ import Testing
         #expect(host.timelines.loadError("agent") == nil)
         #expect(host.timelines["agent"]?.isLoaded == true)
         await connection.close()
+    }
+
+    @Test @MainActor func newerOpenWinsOverAnUnpublishedHistoryBuild() async throws {
+        let transport = RecoveryTransport()
+        let connection = try await connected(transport)
+        let host = makeHost()
+        host.connection = connection
+        host.openTimeline("agent")
+        let build = pauseFirstHistoryBuild(on: host)
+        defer { build.release.finish() }
+
+        let oldLoad = Task { await host.catchUp("agent", connection) }
+        let oldRequest = try #require(await transport.nextSent("fetch_agent_timeline_request"))
+        await transport.reply(to: oldRequest, type: "fetch_agent_timeline_response", payload: ["epoch": "old", "entries": []])
+        for await _ in build.started {}
+
+        host.closeTimeline("agent")
+        host.openTimeline("agent")
+        let newLoad = Task { await host.catchUp("agent", connection) }
+        let newRequest = try #require(await transport.nextSent("fetch_agent_timeline_request"))
+        await transport.reply(to: newRequest, type: "fetch_agent_timeline_response", payload: ["epoch": "new", "entries": []])
+        await newLoad.value
+        #expect(host.timelines["agent"]?.epoch == "new")
+
+        build.release.finish()
+        await oldLoad.value
+        #expect(host.timelines["agent"]?.epoch == "new")
+        #expect(!host.timelines.isLoading("agent"))
+        await connection.close()
+    }
+
+    @Test @MainActor func framesAndLocalEditsDuringHistoryBuildSurvivePublication() async throws {
+        let transport = RecoveryTransport()
+        let connection = try await connected(transport)
+        let host = makeHost()
+        host.connection = connection
+        host.openTimeline("agent")
+        let build = pauseFirstHistoryBuild(on: host)
+        defer { build.release.finish() }
+
+        let load = Task { await host.catchUp("agent", connection) }
+        let request = try #require(await transport.nextSent("fetch_agent_timeline_request"))
+        await transport.reply(to: request, type: "fetch_agent_timeline_response", payload: [
+            "epoch": "open", "startCursor": ["seq": 1], "endCursor": ["seq": 2], "entries": [
+                ["seqStart": 1, "seqEnd": 1, "item": ["type": "user_message", "messageId": "first", "text": "prompt"]],
+                ["seqStart": 2, "seqEnd": 2, "item": ["type": "assistant_message", "text": "answer"]],
+            ],
+        ])
+        for await _ in build.started {}
+
+        let send = Task { try await host.send("next", to: "agent", steer: true, messageID: "next") }
+        let sendRequest = try #require(await transport.nextSent("send_agent_message_request"))
+        await transport.reply(to: sendRequest, type: "send_agent_message_response", payload: ["accepted": true])
+        try await send.value
+        let tool: JSONValue = ["type": "tool_call", "callId": "lookup", "status": "completed"]
+        await host.handleTimelineEvents([historyFrame(2, ["type": "assistant_message", "text": "duplicate"]),
+                                         historyFrame(3, ["type": "user_message", "messageId": "next", "text": "next"])])
+        await host.handleTimelineEvents([historyFrame(4, tool), historyFrame(5, ["type": "assistant_message", "text": "done"])])
+        #expect(host.timelines["agent"]?.rows.map(\.id) == ["next"])
+        #expect(host.timelines["agent"]?.rows.first?.isPending == true)
+        let sentAt = try #require(host.timelines["agent"]?.rows.first?.timestamp)
+
+        build.release.finish()
+        await load.value
+        let timeline = try #require(host.timelines["agent"])
+        #expect(timeline.endSeq == 5)
+        #expect(timeline.rows.map(\.id) == ["first", "seq-2", "next", "tool-lookup", "seq-5"])
+        #expect(timeline.rows.allSatisfy { !$0.isPending })
+        #expect(timeline.rows.first(where: { $0.id == "next" })?.timestamp == sentAt)
+        if case .assistantMessage(let text, _) = timeline.rows.first(where: { $0.id == "seq-2" })?.item { #expect(text == "answer") }
+        else { Issue.record("Expected the projected answer") }
+        await connection.close()
+    }
+
+    @Test @MainActor func epochChangeDuringHistoryBuildSkipsObsoletePublication() async throws {
+        let transport = RecoveryTransport()
+        let connection = try await connected(transport)
+        let host = makeHost()
+        host.connection = connection
+        host.openTimeline("agent")
+        let build = pauseFirstHistoryBuild(on: host)
+        defer { build.release.finish() }
+
+        let load = Task { await host.catchUp("agent", connection) }
+        let request = try #require(await transport.nextSent("fetch_agent_timeline_request"))
+        await transport.reply(to: request, type: "fetch_agent_timeline_response", payload: [
+            "epoch": "old", "endCursor": ["seq": 10], "entries": [],
+        ])
+        for await _ in build.started {}
+        let published = Atomic(false)
+        withObservationTracking {
+            _ = host.timelines["agent"]
+        } onChange: {
+            published.store(true, ordering: .relaxed)
+        }
+        await host.handleTimelineEvents([historyFrame(1, ["type": "assistant_message", "text": "new"]),
+                                         historyFrame(2, ["type": "assistant_message", "text": " reply"])])
+        build.release.finish()
+        await load.value
+
+        let tail = try #require(await transport.nextSent("fetch_agent_timeline_request"))
+        #expect(tail["direction"] == "tail")
+        let publishedObsoleteHistory = published.load(ordering: .relaxed)
+        #expect(!publishedObsoleteHistory)
+        await transport.reply(to: tail, type: "fetch_agent_timeline_response", payload: [
+            "epoch": "open", "startCursor": ["seq": 1], "endCursor": ["seq": 1], "entries": [
+                ["seqStart": 1, "seqEnd": 1, "item": ["type": "assistant_message", "text": "new"]],
+            ],
+        ])
+        try await waitForTimeline(host, epoch: "open", seq: 2)
+        let row = try #require(host.timelines["agent"]?.rows.first)
+        if case .assistantMessage(let text, _) = row.item { #expect(text == "new reply") }
+        else { Issue.record("Expected the replayed reply") }
+        await connection.close()
+    }
+
+    private func historyFrame(_ seq: Int, _ item: JSONValue) -> JSONValue {
+        ["agentId": "agent", "seq": .number(Double(seq)), "epoch": "open",
+         "event": ["type": "timeline", "item": item]]
+    }
+
+    // Park a completed build before it returns to catch-up, with no timing dependency.
+    @MainActor private func pauseFirstHistoryBuild(on host: HostStore)
+        -> (started: AsyncStream<Void>, release: AsyncStream<Void>.Continuation) {
+        let (started, signal) = AsyncStream<Void>.makeStream()
+        let (resume, release) = AsyncStream<Void>.makeStream()
+        let reduce = host.reduceTimelinePage
+        host.reduceTimelinePage = { [weak host] timeline, page, edits in
+            host?.reduceTimelinePage = reduce
+            let result = await reduce(timeline, page, edits)
+            signal.finish()
+            for await _ in resume {}
+            return result
+        }
+        return (started, release)
     }
 
     @Test @MainActor func timelineBatchesMatchSingleFramesAcrossRecovery() async throws {

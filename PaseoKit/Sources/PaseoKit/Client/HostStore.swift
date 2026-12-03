@@ -157,14 +157,9 @@ private struct TimelineStreamBatch: Sendable {
 @MainActor
 private final class TimelineLoad {
     let connection: DaemonConnection
-    var localEdits: [(inout AgentTimeline) -> Void] = []
+    var localEdits: [AgentTimeline.LocalEdit] = []
 
     init(_ connection: DaemonConnection) { self.connection = connection }
-
-    func applyLocalEdits(to timeline: inout AgentTimeline) {
-        for edit in localEdits { edit(&timeline) }
-        localEdits.removeAll()
-    }
 }
 
 @MainActor @Observable
@@ -267,6 +262,11 @@ public final class HostStore: Identifiable {
     @ObservationIgnored private var streamBuffer: [String: [JSONValue]] = [:]
     @ObservationIgnored private var catchingUp: [String: TimelineLoad] = [:]
     @ObservationIgnored private var reducingStreams: [String: TimelineStreamBatch] = [:]
+    @ObservationIgnored var reduceTimelinePage: @MainActor (AgentTimeline, JSONValue, [AgentTimeline.LocalEdit]) async -> AgentTimeline = { base, page, edits in
+        await Task.detached(priority: .userInitiated) {
+            base.applyingPage(page, after: edits)
+        }.value
+    }
     @ObservationIgnored private var focusedAgentId: String?
     @ObservationIgnored var focusedTerminalId: String?
     @ObservationIgnored private var appVisible = true
@@ -742,6 +742,7 @@ public final class HostStore: Identifiable {
     /// Call when a session screen appears.
     public func openTimeline(_ agentId: String) {
         finishReducingStream(agentId)
+        if timelineWatchers[agentId] == nil { invalidateTimelineLoad(agentId) }
         focusedAgentId = agentId
         sendHeartbeat()
         timelineWatchers[agentId, default: 0] += 1
@@ -754,8 +755,12 @@ public final class HostStore: Identifiable {
     public func closeTimeline(_ agentId: String) {
         finishReducingStream(agentId)
         if focusedAgentId == agentId { focusedAgentId = nil; sendHeartbeat() }
-        if let count = timelineWatchers[agentId], count > 1 { timelineWatchers[agentId] = count - 1 }
-        else { timelineWatchers[agentId] = nil }
+        if let count = timelineWatchers[agentId], count > 1 {
+            timelineWatchers[agentId] = count - 1
+        } else {
+            timelineWatchers[agentId] = nil
+            invalidateTimelineLoad(agentId)
+        }
         timelineInterestRevision += 1
         scheduleTimelineSync()
         trimTimelineCache()
@@ -850,8 +855,26 @@ public final class HostStore: Identifiable {
                     timelines.setLoadError(error, for: agentId)
                     return
                 }
-                load.applyLocalEdits(to: &timeline)
-                timeline.applyPage(p)
+                let bufferedBeforeBuild = streamBuffer[agentId]?.count ?? 0
+                // Use the same page with all intervening local edits, in their original order.
+                // Applying them before the page lets history confirm an optimistic row.
+                while true {
+                    let edits = load.localEdits
+                    let reduced = await reduceTimelinePage(timeline, p, edits)
+                    guard connection === c, !Task.isCancelled, catchingUp[agentId] === load else { return }
+                    let arrivals = (streamBuffer[agentId] ?? []).dropFirst(bufferedBeforeBuild)
+                    if let latest = arrivals.last(where: { $0["seq"]?.doubleValue != nil && $0["epoch"]?.stringValue != nil }),
+                       let epoch = latest["epoch"]?.stringValue, epoch != reduced.epoch,
+                       let first = arrivals.firstIndex(where: { $0["seq"]?.doubleValue != nil && $0["epoch"]?.stringValue == epoch }) {
+                        // The fresh tail supersedes the frame that detected the epoch change.
+                        replaceTimeline(agentId, replay: arrivals.suffix(from: arrivals.index(after: first)))
+                        return
+                    }
+                    guard edits.count == load.localEdits.count else { continue }
+                    load.localEdits.removeAll()
+                    timeline = reduced
+                    break
+                }
                 pages += 1
                 if let a = p["agent"].flatMap(Agent.init) { acceptAgentSnapshot(a) }
                 guard p["hasNewer"]?.boolValue == true, let cursor = timeline.endCursor else { break }
@@ -939,6 +962,7 @@ public final class HostStore: Identifiable {
     public func retryTimeline(_ agentId: String) {
         timelines.setLoadError(nil, for: agentId)
         guard let c = connection else { return }
+        invalidateTimelineLoad(agentId)
         timelines.setLoading(true, for: agentId)
         if timelineWatchers[agentId] != nil { scheduleTimelineSync() }
         else { Task { await catchUp(agentId, c) } }
@@ -949,10 +973,13 @@ public final class HostStore: Identifiable {
         replaceTimeline(agentId, replay: [])
     }
 
+    private func invalidateTimelineLoad(_ agentId: String) {
+        if catchingUp.removeValue(forKey: agentId) != nil { timelines.setLoading(false, for: agentId) }
+    }
+
     private func replaceTimeline(_ agentId: String, replay: ArraySlice<JSONValue>) {
-        catchingUp[agentId] = nil
-        timelines.setLoading(false, for: agentId)
-        timelines[agentId] = timelines[agentId]?.pendingOnly()
+        invalidateTimelineLoad(agentId)
+        if let current = timelines[agentId] { timelines[agentId] = current.pendingOnly() }
         streamBuffer[agentId] = nil
         guard timelineWatchers[agentId] != nil else { return }
         streamBuffer[agentId] = Array(replay)
@@ -973,7 +1000,7 @@ public final class HostStore: Identifiable {
         }
     }
 
-    private func editTimeline(_ agentId: String, create: Bool = false, _ edit: @escaping (inout AgentTimeline) -> Void) {
+    private func editTimeline(_ agentId: String, create: Bool = false, _ edit: @escaping AgentTimeline.LocalEdit) {
         finishReducingStream(agentId)
         if let load = catchingUp[agentId] { load.localEdits.append(edit) }
         guard var timeline = timelines[agentId] ?? (create ? AgentTimeline() : nil) else { return }
