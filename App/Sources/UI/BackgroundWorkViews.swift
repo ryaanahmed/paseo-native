@@ -1,68 +1,26 @@
 import SwiftUI
 import PaseoKit
 
-/// 输入框上方的「后台任务」胶囊（官方 0.16.0 background work）：daemon 给出列表，可以单独停止。
-/// 只在 daemon 有 agentBackgroundWork 能力位时使用；列表为空且快照计数为 0 时不占位。
-struct BackgroundWorkPill: View {
+/// The background task list of one or more sessions (stock 0.16.0 background work): the daemon gives the list and
+/// each task can be stopped. Opened from the sidebar row's background task mark. While it is on screen it follows
+/// each session's list.
+struct BackgroundWorkList: View {
     let host: HostStore
-    let agentId: String
-    @State private var showList = false
-
-    private var state: BackgroundWorkState? { host.backgroundWork[agentId] }
-    private var items: [BackgroundWorkItem] { state?.items ?? [] }
-    /// 列表到手前用快照里的计数（官方同样：items.length || count）。
-    private var visibleCount: Int {
-        items.isEmpty ? (host.agents[agentId]?.backgroundWorkCount ?? 0) : items.count
-    }
+    let agentIds: [String]
 
     var body: some View {
-        let n = visibleCount
-        if n > 0 {
-            Button { showList.toggle() } label: {
-                Chip {
-                    Image(systemName: "terminal")
-                    ViewThatFits(in: .horizontal) {
-                        Text("\(n) 个后台任务").fixedSize()
-                        Text("\(n)").fixedSize()
-                    }
-                    ProgressView().controlSize(.mini)
-                }
-            }
-            .buttonStyle(.plain)
-            .help("\(n) 个后台任务运行中")
-            .accessibilityLabel("\(n) 个后台任务运行中")
-            .popover(isPresented: $showList, arrowEdge: .bottom) {
-                list.compactPopover()
-            }
-        }
-    }
-
-    private var list: some View {
         VStack(alignment: .leading, spacing: 0) {
             Text("后台任务").font(.ui(size: 13, weight: .medium))
                 .padding(.horizontal, 14).padding(.top, 12).padding(.bottom, 6)
-            if let error = state?.error {
-                HStack(spacing: 8) {
-                    Text("无法加载后台任务").font(.ui(size: 12)).foregroundStyle(Theme.muted).help(error)
-                    Spacer(minLength: 0)
-                    Button("重试") { Task { await host.loadBackgroundWork(agentId) } }
-                        .controlSize(.small)
-                }
-                .padding(.horizontal, 14).padding(.vertical, 8)
-            } else if state?.items == nil {
-                HStack(spacing: 8) {
-                    ProgressView().controlSize(.mini)
-                    Text("正在等待后台任务详情").font(.ui(size: 12)).foregroundStyle(Theme.muted)
-                }
-                .padding(.horizontal, 14).padding(.vertical, 8)
-            }
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
-                    ForEach(items) { item in
-                        BackgroundWorkRow(item: item, stop: item.stopToken.flatMap { state?.stops[$0] },
-                                          canStop: host.canStopBackgroundWork(item)) {
-                            Task { await host.stopBackgroundWork(agentId, item) }
+                    ForEach(agentIds, id: \.self) { agentId in
+                        if agentIds.count > 1, host.backgroundWorkCount(of: agentId) > 0 {
+                            Text(host.agents[agentId]?.displayTitle ?? "")
+                                .font(.ui(size: 11, weight: .medium)).foregroundStyle(Theme.muted).lineLimit(1)
+                                .padding(.horizontal, 14).padding(.top, 8)
                         }
+                        section(agentId)
                     }
                 }
                 .padding(.bottom, 6)
@@ -75,6 +33,36 @@ struct BackgroundWorkPill: View {
         .frame(width: 400)
         #endif
         .fixedSize(horizontal: false, vertical: true)
+        .task(id: host.state == .connected) {
+            await withTaskGroup(of: Void.self) { group in
+                for id in agentIds { group.addTask { await host.watchBackgroundWork(id) } }
+            }
+        }
+    }
+
+    @ViewBuilder private func section(_ agentId: String) -> some View {
+        let state = host.backgroundWork[agentId]
+        if let error = state?.error {
+            HStack(spacing: 8) {
+                Text("无法加载后台任务").font(.ui(size: 12)).foregroundStyle(Theme.muted).help(error)
+                Spacer(minLength: 0)
+                Button("重试") { Task { await host.loadBackgroundWork(agentId) } }
+                    .controlSize(.small)
+            }
+            .padding(.horizontal, 14).padding(.vertical, 8)
+        } else if state?.items == nil, host.backgroundWorkCount(of: agentId) > 0 {
+            HStack(spacing: 8) {
+                ProgressView().controlSize(.mini)
+                Text("正在等待后台任务详情").font(.ui(size: 12)).foregroundStyle(Theme.muted)
+            }
+            .padding(.horizontal, 14).padding(.vertical, 8)
+        }
+        ForEach(state?.items ?? []) { item in
+            BackgroundWorkRow(item: item, stop: item.stopToken.flatMap { state?.stops[$0] },
+                              canStop: host.canStopBackgroundWork(item)) {
+                Task { await host.stopBackgroundWork(agentId, item) }
+            }
+        }
     }
 }
 

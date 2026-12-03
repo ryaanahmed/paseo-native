@@ -12191,6 +12191,26 @@
           }
         }
       }
+    },
+    "%lld 个待查看": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld to review"
+          }
+        }
+      }
+    },
+    "需要输入：%@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Needs input: %@"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

@@ -91,6 +91,13 @@ extension HostStore {
         supportsBackgroundWorkStop && item.canStop && item.stopToken != nil
     }
 
+    /// A session's running background tasks: the list once it has loaded, before that the count in the session's
+    /// snapshot (the stock client does the same: `items.length || count`). The sidebar row and the task list both read it.
+    public func backgroundWorkCount(of agentId: String) -> Int {
+        if let items = backgroundWork[agentId]?.items, !items.isEmpty { return items.count }
+        return agents[agentId]?.backgroundWorkCount ?? 0
+    }
+
     /// 会话界面出现时调用（`.task(id: host.state == .connected)`）：拉一次列表，之后靠推送更新，界面消失时清掉。
     public func watchBackgroundWork(_ agentId: String) async {
         guard state == .connected, supportsBackgroundWork else { return }

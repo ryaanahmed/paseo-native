@@ -45,34 +45,106 @@ enum SessionChildren {
         return out
     }
 
-    /// What the pill says, by state, about a session's direct children and provider subagents.
+    /// What a session's workers are doing, by state: its direct children and its provider subagents.
     struct Counts: Equatable {
         var working = 0
         var failed = 0
         var needsInput = 0
+        var review = 0
         var total = 0
 
-        /// A child is working while its latest turn runs and failed when it errored. A child waiting on a
-        /// permission needs input. Read state is not counted: the stock pill reports what a child is doing,
-        /// not whether anyone has looked at it, so it never shows children ready to review.
-        init(children: [Agent], providerSubagents: [ProviderSubagent]) {
-            for child in children {
-                if child.status == .error { failed += 1 }
-                else if child.bucket == .needsInput { needsInput += 1 }
-                else if child.status == .running { working += 1 }
-            }
-            for sub in providerSubagents {
-                if sub.status == "failed" { failed += 1 }
-                else if !sub.isFinished { working += 1 }
-            }
-            total = children.count + providerSubagents.count
+        /// A child is working while its latest turn runs and failed when it errored. A child waiting on a permission
+        /// needs input. A finished child nobody has opened yet is ready to review.
+        mutating func add(status: AgentStatus, bucket: StatusBucket) {
+            total += 1
+            if status == .error { failed += 1 }
+            else if bucket == .needsInput { needsInput += 1 }
+            else if status == .running { working += 1 }
+            else if bucket == .attention { review += 1 }
         }
 
-        init(working: Int, failed: Int, needsInput: Int, total: Int) {
+        mutating func add(_ sub: ProviderSubagent) {
+            total += 1
+            if sub.status == "failed" { failed += 1 }
+            else if !sub.isFinished { working += 1 }
+        }
+
+        init(children: [Agent] = [], providerSubagents: [ProviderSubagent] = []) {
+            for child in children { add(status: child.status, bucket: child.bucket) }
+            for sub in providerSubagents { add(sub) }
+        }
+
+        init(working: Int = 0, failed: Int = 0, needsInput: Int = 0, review: Int = 0, total: Int) {
             self.working = working
             self.failed = failed
             self.needsInput = needsInput
+            self.review = review
             self.total = total
         }
+
+        static func + (a: Counts, b: Counts) -> Counts {
+            Counts(working: a.working + b.working, failed: a.failed + b.failed, needsInput: a.needsInput + b.needsInput,
+                   review: a.review + b.review, total: a.total + b.total)
+        }
+    }
+
+    /// One host's child summaries and the children it is archiving.
+    struct HostSummaries {
+        let serverId: String
+        let summaries: [ChildSessionSummary]
+        let pendingArchive: Set<String>
+    }
+
+    /// Direct-child counts for every parent, keyed `parentServerId|parentAgentId`; built once per sidebar update.
+    static func countsByParent(_ hosts: [HostSummaries]) -> [String: Counts] {
+        var out: [String: Counts] = [:]
+        for host in hosts {
+            for child in host.summaries where !host.pendingArchive.contains(child.id) {
+                out[(child.parentServerId ?? host.serverId) + "|" + child.parentAgentId, default: Counts()]
+                    .add(status: child.status, bucket: child.bucket)
+            }
+        }
+        return out
+    }
+}
+
+/// What runs underneath a session, shown on the sidebar row's second line: its workers by state, its background
+/// tasks, and the question or permission it is waiting on.
+struct SessionActivity: Equatable {
+    var workers = SessionChildren.Counts()
+    var backgroundTasks = 0
+    /// What the session is waiting on the owner for; nil while it is not waiting.
+    var question: String?
+
+    /// No workers, no background tasks and no question: the row has no second line.
+    var isEmpty: Bool { workers.total == 0 && backgroundTasks == 0 && question == nil }
+
+    /// One session's activity. `workerCounts` is the sidebar's index from `SessionChildren.countsByParent`.
+    static func of(_ session: Agent, serverId: String, workerCounts: [String: SessionChildren.Counts],
+                   providerSubagents: [ProviderSubagent], backgroundTasks: Int) -> SessionActivity {
+        var workers = workerCounts[serverId + "|" + session.id] ?? SessionChildren.Counts()
+        for sub in providerSubagents { workers.add(sub) }
+        return SessionActivity(workers: workers, backgroundTasks: backgroundTasks, question: question(of: session))
+    }
+
+    /// A collapsed workspace's line: its sessions' workers and tasks summed, and the first question waiting.
+    static func sum(_ sessions: [SessionActivity]) -> SessionActivity {
+        var out = SessionActivity()
+        for s in sessions {
+            out.workers = out.workers + s.workers
+            out.backgroundTasks += s.backgroundTasks
+            if out.question == nil { out.question = s.question }
+        }
+        return out
+    }
+
+    /// The pending permission or question in the session's own words, or a plain "needs input" when the daemon
+    /// reports the wait without the request.
+    static func question(of session: Agent) -> String? {
+        guard session.bucket == .needsInput else { return nil }
+        let request = session.pendingPermissions.first
+        let text = [request?.title, request?.description, request?.name]
+            .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }.first { !$0.isEmpty }
+        return text ?? ""
     }
 }

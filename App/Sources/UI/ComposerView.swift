@@ -99,7 +99,7 @@ struct ComposerView: View {
                 ComposerControls(summary: composerSummary(host, agent?.provider ?? "", agent?.model,
                                                           agent?.thinkingOptionId ?? agent?.effectiveThinkingOptionId)) { controls }
             } trailing: {
-                if !compact { ComposerSubagents(host: host, agentId: agentId) }
+                if !compact { ComposerWorkerPill(host: host, agentId: agentId) }
                 if let usage = agent?.lastUsage { ContextRing(usage: usage, compact: compact) }
                 if hasContent {
                     RoundButton(systemImage: "arrow.up", busy: sending, help: running ? behavior.label : String(localized: "发送", bundle: AppBuild.resources)) { send() }
@@ -125,7 +125,6 @@ struct ComposerView: View {
         .onDisappear { model.saveDraft(text, for: agentId); model.flushDrafts() }
         .task(id: host.state == .connected) { await host.watchProviderSubagents(agentId) }
         .task(id: host.state == .connected) { await host.watchBackgroundWork(agentId) }
-        .task(id: host.state == .connected) { await host.watchChildSessions(agentId) }
         .onChange(of: text) { _, t in autocomplete.update(text: t, host: host, agentId: agentId, cwd: agent?.cwd) }
         .onChange(of: agent?.status) { _, status in
             if status != .running { flushQueue() }
@@ -158,7 +157,7 @@ struct ComposerView: View {
         ComposerTaskChips(host: host, agentId: agentId)
         let branchMarker = BranchMarker(agent: agent, workspace: workspace, host: host)
         if branchMarker.showsChip { BranchChip(marker: branchMarker) }
-        if compact { ComposerSubagents(host: host, agentId: agentId) }
+        if compact { ComposerWorkerPill(host: host, agentId: agentId) }
     }
 
     /// Per-message settings, inside the input box like the official composer.
@@ -336,145 +335,7 @@ struct ComposerView: View {
     }
 }
 
-// 子会话和任务区独立观察数据，输入文字变化不再重建它们的派生列表。
-private struct ComposerSubagents: View {
-    @Environment(AppModel.self) private var model
-    let host: HostStore
-    let agentId: String
-    @State private var showSubagents = false
-    var body: some View {
-        subagentPill
-        #if DEBUG
-        .task { if model.debugPane == "subagents" { showSubagents = true } }
-        #endif
-    }
-    /// Direct children (on any host), with the host that owns each: archive and detach go to that host.
-    private var subagents: [(agent: Agent, host: HostStore)] {
-        descendants.filter { $0.depth == 0 }.map { ($0.agent, $0.host) }
-    }
-
-    /// Every descendant, depth first (depth 0 = direct child); the popover indents them into a tree. Children
-    /// come from each host's directory and from the children the composer watches, which include the workers
-    /// in background workspaces that the directory leaves out.
-    private var descendants: [(agent: Agent, host: HostStore, depth: Int)] {
-        let hosts = model.hosts.map { h in
-            SessionChildren.HostSessions(serverId: h.id, agents: Array(h.agents.values) + h.childSessions.values.flatMap(\.values),
-                                         pendingArchive: h.pendingArchive)
-        }
-        let byId = Dictionary(model.hosts.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
-        return SessionChildren.descendants(of: agentId, on: host.id, hosts: hosts).compactMap { child in
-            byId[child.serverId].map { (child.agent, $0, child.depth) }
-        }
-    }
-
-    /// Subagents live beside the context ring in the bottom row: both are this session's current state.
-    @ViewBuilder private var subagentPill: some View {
-        let providerSubs = host.providerSubagents(of: agentId)
-        let counts = SessionChildren.Counts(children: subagents.map(\.agent), providerSubagents: providerSubs)
-        if counts.total > 0 {
-            Button { showSubagents.toggle() } label: {
-                Chip {
-                    Image(systemName: "person.2")
-                    // Narrow composer (iPad portrait, split view): just the count.
-                    ViewThatFits(in: .horizontal) {
-                        Text(subagentPillLabel(counts)).fixedSize()
-                        Text("\(counts.total)").fixedSize()
-                    }
-                    if counts.working > 0 {
-                        ProgressView().controlSize(.mini)
-                    }
-                }
-            }
-            .buttonStyle(.plain)
-            .help(subagentPillLabel(counts))
-            .popover(isPresented: $showSubagents, arrowEdge: .bottom) {
-                // A real popover on iPhone too, not a full-height sheet with the list floating in it.
-                subagentList.compactPopover()
-            }
-        }
-    }
-
-    /// Like the stock pill: each active state with its count, otherwise the total.
-    private func subagentPillLabel(_ counts: SessionChildren.Counts) -> String {
-        var parts: [String] = []
-        if counts.needsInput > 0 { parts.append(String(localized: "\(counts.needsInput) 个需要输入", bundle: AppBuild.resources)) }
-        if counts.failed > 0 { parts.append(String(localized: "\(counts.failed) 个失败", bundle: AppBuild.resources)) }
-        if counts.working > 0 { parts.append(String(localized: "\(counts.working) 个运行中", bundle: AppBuild.resources)) }
-        return parts.isEmpty ? String(localized: "\(counts.total) 个子代理", bundle: AppBuild.resources) : parts.joined(separator: " · ")
-    }
-
-    private var finishedSubagentCount: Int {
-        host.providerSubagents(of: agentId).filter(\.isFinished).count
-            + subagents.filter { $0.agent.status == .idle || $0.agent.status == .error }.count
-    }
-
-    /// Clears finished provider subagents from the pill and archives finished child sessions.
-    private func archiveFinishedSubagents() {
-        host.hideProviderSubagents(host.providerSubagents(of: agentId).filter(\.isFinished).map(\.id))
-        let finished = subagents.filter { $0.agent.status == .idle || $0.agent.status == .error }
-        Task { for f in finished { try? await f.host.archive(f.agent.id) } }
-        showSubagents = false
-    }
-
-    private var subagentList: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            if finishedSubagentCount > 0 {
-                Button(action: archiveFinishedSubagents) {
-                    Label("归档已完成的子代理", systemImage: "archivebox")
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, 14).padding(.vertical, 10)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                Divider()
-            }
-            ScrollView {
-                VStack(alignment: .leading, spacing: 0) {
-                    ForEach(descendants, id: \.agent.id) { sub, subHost, depth in
-                        HStack(spacing: 0) {
-                            if depth > 0 {
-                                Image(systemName: "arrow.turn.down.right").font(.ui(size: 10)).foregroundStyle(Theme.muted)
-                                    .padding(.leading, 14 + CGFloat(depth - 1) * 16).padding(.trailing, -8)
-                            }
-                            SubagentRowButton(label: sub.displayTitle, detail: sub.status == .running ? String(localized: "运行中", bundle: AppBuild.resources) : nil,
-                                              tag: subHost.id == host.id ? nil : subHost.label) {
-                                StatusDot(bucket: sub.bucket)
-                            } action: {
-                                showSubagents = false
-                                model.open(AgentRef(serverId: subHost.id, agentId: sub.id))
-                            }
-                            Menu {
-                                Button("解除父子关系", systemImage: "link") { Task { try? await subHost.detach(sub.id) } }
-                                Button("归档", systemImage: "archivebox", role: .destructive) { Task { try? await subHost.archive(sub.id) } }
-                            } label: { Image(systemName: "ellipsis").frame(width: 24, height: 24) }
-                                .controlMenuStyle()
-                                .accessibilityLabel("更多操作")
-                                .padding(.trailing, 10)
-                        }
-                    }
-                    ForEach(host.providerSubagents(of: agentId)) { sub in
-                        SubagentRowButton(label: sub.label, detail: sub.detail) {
-                            ProviderSubagentStatusIcon(status: sub.status)
-                        } action: {
-                            showSubagents = false
-                            model.openProviderSubagent(serverId: host.id, parentAgentId: agentId, subagentId: sub.id)
-                        }
-                    }
-                }
-                .padding(.vertical, 6)
-            }
-            .frame(maxHeight: 420)
-        }
-        #if os(iOS)
-        .frame(width: 340)
-        #else
-        .frame(width: 400)
-        #endif
-        .fixedSize(horizontal: false, vertical: true)
-    }
-
-}
-
+// 任务区独立观察数据，输入文字变化不再重建它的派生列表。
 private struct ComposerTaskChips: View {
     let host: HostStore
     let agentId: String
@@ -495,8 +356,10 @@ private struct ComposerTaskChips: View {
             }
             .help(todos.map { ($0.completed ? "✓ " : "○ ") + $0.text }.joined(separator: "\n"))
         }
-        // daemon 提供后台任务列表（0.16.0 起）时用官方列表，能单独停止；旧 daemon 仍用时间线推出来的列表。
-        if host.supportsBackgroundWork { BackgroundWorkPill(host: host, agentId: agentId) } else { backgroundTaskPill }
+        // A daemon with the background work list (0.16.0 and later) puts the tasks on the sidebar row, where they can be
+        // stopped; this pill shows them only for a session without a row. An older daemon has no list and no count for
+        // the row, so its tasks stay here, read from the timeline.
+        if host.supportsBackgroundWork { ComposerBackgroundWorkPill(host: host, agentId: agentId) } else { backgroundTaskPill }
         }
     }
     /// The current turn's task list (official composer task pill).

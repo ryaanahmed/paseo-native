@@ -345,12 +345,10 @@ final class AppModel {
         let hosts = visibleHosts
         var matched: [(HostStore, Agent)] = []
         var workspaceSessions: [String: [String: [Agent]]] = [:]
-        var descendants: [String: [String: [Agent]]] = [:]
         // 每台机器只扫描一次；原先每个工作区都重扫所有会话和子任务，数据量大时接近平方增长。
         for h in hosts {
             // Schedule runs stay in the schedule's history, including before archiveOnFinish takes effect.
             for a in h.agents.values where a.archivedAt == nil && !a.isScheduledRun {
-                if let parent = a.parentAgentId { descendants[h.id, default: [:]][parent, default: []].append(a) }
                 guard !h.isNested(a) else { continue }
                 if let workspace = a.workspaceId { workspaceSessions[h.id, default: [:]][workspace, default: []].append(a) }
                 if matchesLabels(a, in: h) && (query.isEmpty || a.displayTitle.lowercased().contains(query)
@@ -366,7 +364,7 @@ final class AppModel {
             let pick = representative(list.map(\.1), host: h)
             // Status and order come from all the workspace's live sessions, not only the ones matching the search.
             let all = pick.workspaceId.flatMap { workspaceSessions[h.id]?[$0] } ?? [pick]
-            collapsed.append((h, pick, groupBucket(all, in: h, children: descendants[h.id] ?? [:]), all.map { sortKey($0) }.max() ?? sortKey(pick)))
+            collapsed.append((h, pick, Self.rowBucket(all), all.map { sortKey($0) }.max() ?? sortKey(pick)))
         }
         collapsed.sort { $0.key > $1.key }
         let rowsOf = { (list: [Row]) in list.map { (serverId: $0.host.id, agent: $0.agent, bucket: $0.bucket) } }
@@ -508,26 +506,49 @@ final class AppModel {
     /// Status of a workspace row: the most urgent of its sessions, where a session that waits for input or is
     /// running also counts when only one of its subagents (nested Paseo sessions or provider subagents such as
     /// Claude's Task tool) does — a parent idling while its children work is still running.
-    func groupBucket(_ roots: [Agent], in host: HostStore) -> StatusBucket {
-        let live = host.agents.values.filter { $0.archivedAt == nil && !$0.isScheduledRun && $0.parentAgentId != nil }
-        let children = Dictionary(grouping: live) { $0.parentAgentId! }
-        return groupBucket(roots, in: host, children: children)
+    /// A row's status: the most urgent of its sessions' own latest turns. Workers and provider subagents never
+    /// change it; what they are doing shows on the row's second line.
+    static func rowBucket(_ sessions: [Agent]) -> StatusBucket {
+        sessions.map(\.bucket).min() ?? .done
     }
 
-    /// A row's status: the most urgent of its sessions' own latest turns. Running subagents and child sessions
-    /// are background work and leave a finished row finished; a descendant waiting for input still shows,
-    /// because it needs the owner.
-    func groupBucket(_ roots: [Agent], in host: HostStore, children: [String: [Agent]]) -> StatusBucket {
-        var best = roots.map(\.bucket).min() ?? .done
-        var stack = roots.map(\.id)
-        var seen = Set(stack)
-        while let id = stack.popLast() {
-            for c in children[id] ?? [] where seen.insert(c.id).inserted {
-                if c.bucket == .needsInput { best = .needsInput }
-                stack.append(c.id)
+    /// The second line of every session that has one, keyed `serverId|agentId`: its workers, background tasks and
+    /// question. Built once per sidebar update, so a row with nothing underneath costs one lookup when it scrolls in.
+    func sidebarActivityIndex() -> [String: SessionActivity] {
+        let workers = SessionChildren.countsByParent(hosts.map {
+            SessionChildren.HostSummaries(serverId: $0.id, summaries: Array($0.childSummaries.values), pendingArchive: $0.pendingArchive)
+        })
+        var out: [String: SessionActivity] = [:]
+        for h in visibleHosts {
+            for a in h.agents.values where a.archivedAt == nil {
+                let key = h.id + "|" + a.id
+                let providerSubagents = h.providerSubagents[a.id] == nil ? [] : h.providerSubagents(of: a.id)
+                let activity = SessionActivity.of(a, serverId: h.id, workerCounts: workers, providerSubagents: providerSubagents,
+                                                  backgroundTasks: h.backgroundWorkCount(of: a.id))
+                if !activity.isEmpty { out[key] = activity }
             }
         }
-        return best
+        return out
+    }
+
+    /// Whether the sidebar gives this session a row (its own, or inside its workspace's row), where its workers and
+    /// background tasks show. A worker opened from a list has none: it lives in a background workspace.
+    func sidebarListsSession(_ agentId: String, on host: HostStore) -> Bool {
+        guard let agent = host.agents[agentId] else { return false }
+        return agent.archivedAt == nil && !agent.isScheduledRun && !host.isNested(agent)
+    }
+
+    /// One session's workers, from the same child summaries and counts the sidebar index uses.
+    func workerCounts(of agentId: String, on host: HostStore) -> SessionChildren.Counts {
+        var counts = SessionChildren.Counts()
+        for h in hosts {
+            for child in h.childSummaries.values where child.parentAgentId == agentId
+                && (child.parentServerId ?? h.id) == host.id && !h.pendingArchive.contains(child.id) {
+                counts.add(status: child.status, bucket: child.bucket)
+            }
+        }
+        for sub in host.providerSubagents(of: agentId) { counts.add(sub) }
+        return counts
     }
 
     /// 按 projectKey 自动合并的表（"serverId|项目名" → 组名），规则见 ProjectGrouping（对齐官方，worktree 并入主仓库）。

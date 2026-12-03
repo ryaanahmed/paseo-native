@@ -8,7 +8,33 @@ import Testing
 @Suite(.serialized) @MainActor struct SidebarPerformanceTests {
     @Test func reportLargeSidebarCost() throws {
         for count in [30, 60, 100] {
-            let model = try SidebarTestFixture.model(projects: count)
+            try measureSidebar(try SidebarTestFixture.model(projects: count), projects: count, label: "SIDEBAR")
+        }
+    }
+
+    /// The same sidebar with a second line on every workspace row: each workspace's first session has two workers
+    /// running, one failed and one finished, and two background tasks.
+    @Test func reportSidebarCostWithWorkerLines() throws {
+        let model = try SidebarTestFixture.model(projects: 100)
+        let host = try #require(model.hosts.first)
+        for p in 0..<100 {
+            for w in 0..<8 {
+                let parent = "p\(p)-w\(w)-s0"
+                var raw = try #require(host.agents[parent]?.raw.objectValue)
+                raw["backgroundWork"] = ["count": 2]
+                host.agents[parent] = Agent(.object(raw))
+                for (i, (status, bucket)) in [(AgentStatus.running, StatusBucket.running), (.running, .running),
+                                              (.error, .failed), (.closed, .attention)].enumerated() {
+                    host.childSummaries["\(parent)-c\(i)"] = ChildSessionSummary(id: "\(parent)-c\(i)", parentAgentId: parent,
+                                                                                status: status, bucket: bucket)
+                }
+            }
+        }
+        try measureSidebar(model, projects: 100, label: "SIDEBAR-LINES")
+    }
+
+    private func measureSidebar(_ model: AppModel, projects count: Int, label: String) throws {
+        do {
             let clock = ContinuousClock()
             var groups: [SessionGroup] = []
             let grouping = clock.measure { for _ in 0..<10 { groups = model.groups } }
@@ -29,7 +55,7 @@ import Testing
             }
             #expect(SidebarLayoutCounters.rowCount > 0)
             #expect(SidebarLayoutCounters.rowCount < count * 8)
-            print("SIDEBAR projects=\(count) grouping10=\(grouping) initialLayout=\(layout) groupsBuilt=\(SidebarLayoutCounters.groupCount) rowsBuilt=\(SidebarLayoutCounters.rowCount)")
+            print("\(label) projects=\(count) grouping10=\(grouping) initialLayout=\(layout) groupsBuilt=\(SidebarLayoutCounters.groupCount) rowsBuilt=\(SidebarLayoutCounters.rowCount)")
             if count == 100 {
                 func scrollViews(_ v: NSView) -> [NSScrollView] {
                     (v as? NSScrollView).map { [$0] } ?? v.subviews.flatMap(scrollViews)
@@ -51,7 +77,7 @@ import Testing
                 #expect(steps < 150)
                 #expect(SidebarLayoutCounters.rowCount > initialRows)
                 #expect(scroll.contentView.bounds.minY > 0)
-                print("SIDEBAR scroll100 steps=\(steps + 1) layoutWork=\(scrolling) rowsBuilt=\(SidebarLayoutCounters.rowCount)")
+                print("\(label) scroll100 steps=\(steps + 1) layoutWork=\(scrolling) rowsBuilt=\(SidebarLayoutCounters.rowCount)")
                 // 回到顶部后取原生视图截图，不依赖 ImageRenderer 对 ScrollView 的支持。
                 scroll.contentView.scroll(to: .zero)
                 scroll.reflectScrolledClipView(scroll.contentView)
@@ -59,9 +85,9 @@ import Testing
                 let bitmap = try #require(view.bitmapImageRepForCachingDisplay(in: view.bounds))
                 view.cacheDisplay(in: view.bounds, to: bitmap)
                 let png = try #require(bitmap.representation(using: .png, properties: [:]))
-                let path = FileManager.default.temporaryDirectory.appendingPathComponent("paseo-sidebar-1536.png")
+                let path = FileManager.default.temporaryDirectory.appendingPathComponent(label == "SIDEBAR" ? "paseo-sidebar-1536.png" : "paseo-sidebar-lines.png")
                 try png.write(to: path)
-                print("SIDEBAR screenshot=\(path.path)")
+                print("\(label) screenshot=\(path.path)")
             }
         }
     }
@@ -79,14 +105,15 @@ import Testing
         #expect(model.groups[0].rows[0].agent.id == "visible")
         #expect(model.groups[0].rows[0].bucket == .running)
         host.agents[other.id] = nil
-        // A running child is background work and leaves the row finished; a child waiting for input shows.
+        // The row's mark is its sessions' own turns: a running child and a child waiting for input both leave it
+        // finished, and show on the row's second line instead.
         let child = try #require(Agent(["id": "child", "title": "不匹配", "status": "running", "labels": ["paseo.parent-agent-id": "visible"]]))
         host.agents[child.id] = child
         #expect(model.groups[0].rows[0].bucket == .done)
         let asking = try #require(Agent(["id": "child", "title": "不匹配", "status": "idle", "attentionReason": "permission",
                                          "labels": ["paseo.parent-agent-id": "visible"]]))
         host.agents[child.id] = asking
-        #expect(model.groups[0].rows[0].bucket == .needsInput)
+        #expect(model.groups[0].rows[0].bucket == .done)
         host.agents[child.id] = nil
         #expect(model.groups[0].rows[0].bucket == .done)
         model.search = ""

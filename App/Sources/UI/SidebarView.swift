@@ -90,6 +90,8 @@ struct SidebarView: View {
                 let auto = model.autoProjectAliases
                 // 工作区子会话索引同理：整个侧栏算一次，每行查表
                 let kids = model.sidebarSessionIndex()
+                // Second lines likewise: one pass over every host's sessions and child summaries, then a lookup per row.
+                let activities = model.sidebarActivityIndex()
                 let unread = model.sidebarUnreadIndex()
                 let shortcuts = commandHeld ? Dictionary(groups.flatMap { $0.rows }.prefix(9).enumerated().map {
                     (AgentRef(serverId: $0.element.serverId, agentId: $0.element.agent.id), $0.offset + 1)
@@ -98,7 +100,7 @@ struct SidebarView: View {
                     // Let the outer stack lay out individual workspace rows even when a project is large.
                     let isCollapsed = collapsed.contains(group.id) && model.search.isEmpty
                     Section {
-                        groupRows(group, auto: auto, kids: kids, shortcuts: shortcuts, isCollapsed: isCollapsed)
+                        groupRows(group, auto: auto, kids: kids, activities: activities, shortcuts: shortcuts, isCollapsed: isCollapsed)
                     } header: {
                         groupHeader(group, all: groups, auto: auto, unread: AppModel.unread(in: group, index: unread),
                                     isCollapsed: isCollapsed)
@@ -431,7 +433,8 @@ struct SidebarView: View {
     }
 
     @ViewBuilder private func groupRows(_ group: SessionGroup, auto: [String: String], kids: [String: [Agent]],
-                                        shortcuts: [AgentRef: Int], isCollapsed: Bool) -> some View {
+                                        activities: [String: SessionActivity], shortcuts: [AgentRef: Int],
+                                        isCollapsed: Bool) -> some View {
         if !isCollapsed, group.rows.isEmpty, case .project = group.kind {
             let targets = sessionTargets(group, auto: auto)
             if targets.count > 1 {
@@ -466,11 +469,16 @@ struct SidebarView: View {
                 let children = row.agent.workspaceId.flatMap { kids[row.serverId + "|" + $0] } ?? []
                 let expandKey = row.id
                 let childrenOpen = children.count > 1 && model.expandedSessionRows.contains(expandKey)
+                // Collapsed, the second line sums the workspace's sessions; expanded, each session row carries its own.
+                let sessions = children.count > 1 ? children : [row.agent]
                 SessionRow(agent: row.agent, bucket: row.bucket, selected: isSelected(row.serverId, row.agent), workspace: workspace,
                            context: rowContext(group, row.agent, serverId: row.serverId),
                            shortcut: shortcuts[ref],
                            childCount: children.count > 1 ? children.count : 0, expanded: childrenOpen,
-                           onToggle: { toggleChildren(expandKey) }) {
+                           onToggle: { toggleChildren(expandKey) },
+                           serverId: row.serverId,
+                           activity: childrenOpen ? nil : activity(of: sessions, serverId: row.serverId, in: activities),
+                           activitySessionIds: sessions.map(\.id)) {
                     model.openRow(ref)
                 }
                 .contextMenu { rowMenu(row.agent, serverId: row.serverId, workspace: workspace) }
@@ -493,7 +501,7 @@ struct SidebarView: View {
                     }))
                 #endif
                 if childrenOpen {
-                    sessionRows(children, serverId: row.serverId)
+                    sessionRows(children, serverId: row.serverId, activities: activities)
                 }
             }
         }
@@ -532,6 +540,12 @@ struct SidebarView: View {
         }
     }
 
+    /// The second line of a row whose sessions these are; nil when there is nothing under them.
+    private func activity(of sessions: [Agent], serverId: String, in index: [String: SessionActivity]) -> SessionActivity? {
+        let parts = sessions.compactMap { index[serverId + "|" + $0.id] }
+        return parts.isEmpty ? nil : SessionActivity.sum(parts)
+    }
+
     private func archiveAgent(_ ref: AgentRef, on host: HostStore) {
         let title = host.agents[ref.agentId]?.displayTitle ?? ""
         Task { if (try? await host.archive(ref.agentId)) != nil { model.offerUndoArchive(ref, title: title, open: false) } }
@@ -544,12 +558,14 @@ struct SidebarView: View {
     }
 
     /// 展开后的工作区子会话行：缩进一级，点一下切到那个会话的标签页。只有这一层。
-    private func sessionRows(_ sessions: [Agent], serverId: String) -> some View {
+    private func sessionRows(_ sessions: [Agent], serverId: String, activities: [String: SessionActivity]) -> some View {
         ForEach(sessions, id: \.id) { session in
             let ref = AgentRef(serverId: serverId, agentId: session.id)
             // 不传工作区：改动数、分支、标题都是工作区的，和上面那行重复；子会话行只显示会话自己的标题和状态
-            SessionRow(agent: session, bucket: model.host(serverId).map { model.groupBucket([session], in: $0) } ?? session.bucket,
-                       selected: model.destination == .agent(ref), useAgentTitle: true, depth: 1) {
+            SessionRow(agent: session, bucket: session.bucket,
+                       selected: model.destination == .agent(ref), useAgentTitle: true, depth: 1,
+                       serverId: serverId, activity: activities[serverId + "|" + session.id],
+                       activitySessionIds: [session.id]) {
                 model.revealDetail += 1
                 model.open(ref)
             }
@@ -846,6 +862,12 @@ struct SessionRow: View {
     var childCount = 0
     var expanded = false
     var onToggle: (() -> Void)? = nil
+    /// Host of the row's sessions; the second line's lists are read there.
+    var serverId = ""
+    /// The second line: what runs underneath the row's sessions. Nil means the row has one line.
+    var activity: SessionActivity? = nil
+    /// The sessions the second line counts.
+    var activitySessionIds: [String] = []
     let action: () -> Void
 
     private var pullRequest: PullRequestInfo? { workspace?.pullRequest }
@@ -879,6 +901,39 @@ struct SessionRow: View {
         #if DEBUG
         let _ = SidebarLayoutCounters.rowCount += 1
         #endif
+        Group {
+            if let activity {
+                VStack(alignment: .leading, spacing: 0) {
+                    mainLine
+                    SessionRowActivity(activity: activity, serverId: serverId, sessionIds: activitySessionIds,
+                                       leading: titleInset, open: tapped)
+                }
+            } else {
+                mainLine
+            }
+        }
+        #if os(iOS)
+        .padding(.leading, CGFloat(depth) * 48)
+        #else
+        .padding(.leading, CGFloat(depth) * 16)
+        #endif
+        .background(selected ? Theme.selection : .clear, in: RoundedRectangle(cornerRadius: 10))
+        .padding(.horizontal, 4)
+        .help(hoverInfo)
+    }
+
+    /// Where the title starts: after the expand chevron or the leading inset, then the status mark.
+    private var titleInset: CGFloat {
+        #if os(iOS)
+        let chevron: CGFloat = 44
+        #else
+        let chevron: CGFloat = 12
+        #endif
+        return (childCount > 0 ? chevron : 12) + 16 + 8
+    }
+
+    /// Line 1: the session's own status mark, title, badges and the expand controls.
+    private var mainLine: some View {
         HStack(spacing: 0) {
             if childCount > 0 {
                 Button { onToggle?() } label: {
@@ -954,14 +1009,6 @@ struct SessionRow: View {
                 .accessibilityLabel(expanded ? String(localized: "收起会话列表", bundle: AppBuild.resources) : String(localized: "展开 \(childCount) 个会话", bundle: AppBuild.resources))
             }
         }
-        #if os(iOS)
-        .padding(.leading, CGFloat(depth) * 48)
-        #else
-        .padding(.leading, CGFloat(depth) * 16)
-        #endif
-        .background(selected ? Theme.selection : .clear, in: RoundedRectangle(cornerRadius: 10))
-        .padding(.horizontal, 4)
-        .help(hoverInfo)
     }
 
     private var hasBadges: Bool {
