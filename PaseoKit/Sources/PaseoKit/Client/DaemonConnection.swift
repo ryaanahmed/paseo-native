@@ -62,9 +62,30 @@ public actor DaemonConnection {
     /// The E2EE relay channel, or the bare socket for direct hosts.
     private let channel: any FrameTransport
     private let eventSink: AsyncStream<JSONValue>.Continuation
-    private var pending: [String: CheckedContinuation<JSONValue, Error>] = [:]
+    private struct PendingRequest {
+        let type: String
+        let continuation: CheckedContinuation<JSONValue, Error>
+    }
+    private var pending: [String: PendingRequest] = [:]
     /// Streaming RPCs: `….update` messages sharing the request id before the final response.
     private var updateHandlers: [String: @Sendable (JSONValue) -> Void] = [:]
+    private func isResponse(_ type: String, status: String?, to request: String) -> Bool {
+        if type == "rpc_error" { return true }
+        // These acknowledgements share message types with pushed events.
+        switch request {
+        case "archive_agent_request":
+            return type == "agent_archived"
+        case "agent_permission_response":
+            return type == "agent_permission_resolved"
+        case "refresh_agent_request":
+            return type == "status" && status == "agent_refreshed"
+        case "import_agent_request":
+            return type == "status" && (status == "agent_resumed" || status == "agent_create_failed")
+        default:
+            return type == "pong" || type.hasSuffix("_response") || type.hasSuffix(".response") || type.hasSuffix("/response")
+        }
+    }
+
     /// App-level binary frames (file transfer 0x10–0x12, terminal 0x01–0x05).
     private var binaryHandler: (@Sendable (Data) -> Void)?
 
@@ -181,7 +202,7 @@ public actor DaemonConnection {
         defer { timeoutTask.cancel(); sendTask?.cancel() }
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { cont in
-                pending[requestId] = cont
+                pending[requestId] = PendingRequest(type: type, continuation: cont)
                 sendTask = Task {
                     do {
                         try Task.checkCancellation()
@@ -218,7 +239,7 @@ public actor DaemonConnection {
 
     private func resolve(_ requestId: String, _ result: Result<JSONValue, Error>) {
         updateHandlers[requestId] = nil
-        pending.removeValue(forKey: requestId)?.resume(with: result)
+        pending.removeValue(forKey: requestId)?.continuation.resume(with: result)
     }
 
     // MARK: Loops
@@ -244,8 +265,8 @@ public actor DaemonConnection {
                 handler(inner)
                 continue
             }
-            let isResponse = type == "rpc_error" || type.hasSuffix("_response") || type.hasSuffix(".response") || type.hasSuffix("/response")
-            if isResponse, let requestId = inner["payload"]?["requestId"]?.stringValue, pending[requestId] != nil {
+            if let requestId = inner["payload"]?["requestId"]?.stringValue, let request = pending[requestId],
+               isResponse(type, status: inner["payload"]?["status"]?.stringValue, to: request.type) {
                 if type == "rpc_error" {
                     let p = inner["payload"]
                     resolve(requestId, .failure(DaemonConnectionError.rpc(
@@ -255,10 +276,6 @@ public actor DaemonConnection {
                 } else {
                     resolve(requestId, .success(inner))
                 }
-                continue
-            }
-            if type == "pong", let requestId = inner["payload"]?["requestId"]?.stringValue, pending[requestId] != nil {
-                resolve(requestId, .success(inner))
                 continue
             }
             eventSink.yield(inner)
@@ -341,7 +358,7 @@ public actor DaemonConnection {
         pingLoop?.cancel()
         let waiting = pending
         pending.removeAll()
-        waiting.values.forEach { $0.resume(throwing: DaemonConnectionError.closed(reason)) }
+        waiting.values.forEach { $0.continuation.resume(throwing: DaemonConnectionError.closed(reason)) }
         pongWaiters.values.forEach { $0.resume(returning: false) }
         pongWaiters.removeAll()
         eventSink.finish()

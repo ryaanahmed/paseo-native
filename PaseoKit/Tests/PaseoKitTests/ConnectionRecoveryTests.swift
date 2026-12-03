@@ -40,6 +40,30 @@ import Testing
         await connection.close()
     }
 
+    @Test(arguments: [
+        ["archive_agent_request", "agent_archived"],
+        ["agent_permission_response", "agent_permission_resolved"],
+        ["refresh_agent_request", "status", "agent_refreshed"],
+        ["import_agent_request", "status", "agent_resumed"],
+        ["import_agent_request", "status", "agent_create_failed"],
+    ])
+    func legacyAcknowledgementsCompleteTheirRequests(fixture: [String]) async throws {
+        let transport = RecoveryTransport()
+        let connection = try await connected(transport)
+        let request = Task { try await connection.request(fixture[0], timeout: .seconds(2)) }
+        let sent = try #require(await transport.nextSent(fixture[0]))
+        await transport.reply(to: sent, type: "status", payload: ["status": "daemon_config_changed"])
+        let payload: [String: JSONValue] = fixture.count == 3 ? ["status": .string(fixture[2])] : [:]
+        await transport.reply(to: sent, type: fixture[1], payload: payload)
+
+        let reply = try await request.value
+        #expect(reply["type"]?.stringValue == fixture[1])
+        if fixture.count == 3 { #expect(reply["payload"]?["status"]?.stringValue == fixture[2]) }
+        var events = connection.events.makeAsyncIterator()
+        #expect(await events.next()?["payload"]?["status"]?.stringValue == "daemon_config_changed")
+        await connection.close()
+    }
+
     @Test func foregroundTimeoutClosesStaleConnectionAndFinishesEvents() async {
         let transport = RecoveryTransport()
         let connection = DaemonConnection(channel: transport)

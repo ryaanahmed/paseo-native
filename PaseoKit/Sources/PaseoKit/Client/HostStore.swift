@@ -338,7 +338,7 @@ public final class HostStore: Identifiable {
                 startHeartbeat()
                 for await message in c.events {
                     guard !Task.isCancelled, connectionRun == run, connection === c else { break }
-                    handle(message)
+                    await handle(message, connection: c)
                 }
             } catch { failure = error }
             // Bootstrap can fail after a socket has opened. Release that socket
@@ -433,26 +433,36 @@ public final class HostStore: Identifiable {
             await recheckUnavailableProviders()
         }
 
-        let ws = try await c.request("fetch_workspaces_request", [
-            "includeBackground": false,
-            "sort": [["key": "activity_at", "direction": "desc"]],
-            "page": ["limit": 200],
-            "subscribe": [:],
-        ])
-        track(ws)
-        var nextWorkspaces: [String: Workspace] = [:]
-        for e in ws["payload"]?["entries"]?.arrayValue ?? [] { if let w = Workspace(e) { nextWorkspaces[w.id] = w } }
-        workspaces = nextWorkspaces
+        let workspacePages = try await directoryPages(c, request: "fetch_workspaces_request", sort: "activity_at")
+        let agentPages = try await directoryPages(c, request: "fetch_agents_request", sort: "updated_at",
+                                                  filter: ["includeArchived": false, "includeBackground": false], activeOnly: true)
+        let projectList = try? await c.request("project.list.request")
+        guard connection === c, !Task.isCancelled else { throw CancellationError() }
 
-        let ag = try await c.request("fetch_agents_request", [
-            "scope": "active",
-            "sort": [["key": "updated_at", "direction": "desc"]],
-            "page": ["limit": 200],
-            "subscribe": [:],
-        ])
-        track(ag)
+        // A project in project.list may only have background workspaces. Foreground membership
+        // comes from the workspace directory and its explicit list of empty projects.
+        workspaces = [:]
+        projects = [:]
+        for page in workspacePages {
+            for entry in page["emptyProjects"]?.arrayValue ?? [] {
+                if let project = Project(entry) { projects[project.id] = project }
+            }
+            for entry in page["entries"]?.arrayValue ?? [] {
+                if let workspace = Workspace(entry) { acceptWorkspace(workspace) }
+            }
+        }
+        for entry in projectList?["payload"]?["projects"]?.arrayValue ?? [] {
+            if let project = Project(entry), projects[project.id] != nil { projects[project.id] = project }
+        }
+
         var nextAgents: [String: Agent] = [:]
-        for e in ag["payload"]?["entries"]?.arrayValue ?? [] { if let a = Agent(e["agent"] ?? e) { nextAgents[a.id] = a } }
+        for page in agentPages {
+            for entry in page["entries"]?.arrayValue ?? [] {
+                if let agent = Agent(entry["agent"] ?? entry), !agent.isBackground, agent.archivedAt == nil {
+                    nextAgents[agent.id] = agent
+                }
+            }
+        }
         agents = nextAgents
         Task { await loadRecentIdleProviderSubagents() }
 
@@ -464,13 +474,57 @@ public final class HostStore: Identifiable {
         if let cr = try? await c.request("get_daemon_config_request") { daemonConfig = cr["payload"]?["config"] }
         await loadPlugins()
 
-        if let pl = try? await c.request("project.list.request") {
-            var next: [String: Project] = [:]
-            for p in pl["payload"]?["projects"]?.arrayValue ?? [] { if let p = Project(p) { next[p.id] = p } }
-            projects = next
-        }
-
         // 时间线在进入 connected 后独立补齐，不阻塞全局状态和通知的事件消费。
+    }
+
+    private func directoryPages(_ c: DaemonConnection, request: String, sort: String,
+                                filter: [String: JSONValue] = ["includeBackground": false], activeOnly: Bool = false) async throws -> [JSONValue] {
+        var params: [String: JSONValue] = [
+            "filter": .object(filter),
+            "sort": [["key": .string(sort), "direction": "desc"]],
+            "page": ["limit": 200],
+            "subscribe": [:],
+        ]
+        if activeOnly { params["scope"] = "active" }
+        var pages: [JSONValue] = []
+        var cursors: Set<String> = []
+        while true {
+            let response = try await c.request(request, params)
+            guard connection === c, !Task.isCancelled else { throw CancellationError() }
+            try check(response)
+            track(response)
+            let payload = response["payload"] ?? [:]
+            pages.append(payload)
+            let pageInfo = payload["pageInfo"]
+            guard pageInfo?["hasMore"]?.boolValue == true else { return pages }
+            guard let cursor = pageInfo?["nextCursor"]?.stringValue, !cursor.isEmpty, cursors.insert(cursor).inserted else {
+                throw ActionError.rejected(String(localized: "目录分页游标无效", bundle: .module))
+            }
+            params["page"] = ["limit": 200, "cursor": .string(cursor)]
+            params["subscribe"] = nil
+        }
+    }
+
+    private func acceptWorkspace(_ workspace: Workspace) {
+        guard !workspace.isBackground else { return }
+        workspaces[workspace.id] = workspace
+        if let project = Project(workspace.raw), projects[project.id] == nil { projects[project.id] = project }
+    }
+
+    private func removeWorkspaceFromDirectory(_ id: String) {
+        guard let workspace = workspaces.removeValue(forKey: id) else { return }
+        if !workspaces.values.contains(where: { $0.projectId == workspace.projectId }) {
+            projects[workspace.projectId] = nil
+        }
+    }
+
+    // Exact reads can return workers even while discovery excludes them. Only enrich a
+    // directory entry or add a foreground agent whose workspace is already visible.
+    func acceptAgentSnapshot(_ agent: Agent) {
+        guard !agent.isBackground, agent.archivedAt == nil else { return }
+        if agents[agent.id] != nil || agent.workspaceId.flatMap({ workspaces[$0] }) != nil {
+            agents[agent.id] = agent
+        }
     }
 
     func track(_ response: JSONValue) {
@@ -479,7 +533,7 @@ public final class HostStore: Identifiable {
 
     // MARK: Push handling
 
-    private func handle(_ m: JSONValue) {
+    private func handle(_ m: JSONValue, connection c: DaemonConnection) async {
         guard let type = m["type"]?.stringValue else { return }
         pushCounts[type, default: 0] += 1
         let p = m["payload"] ?? .null
@@ -497,14 +551,16 @@ public final class HostStore: Identifiable {
                 if let id = p["agentId"]?.stringValue { agents[id] = nil }
             } else if let a = p["agent"].flatMap(Agent.init) {
                 let wasRunning = agents[a.id]?.status == .running
-                agents[a.id] = a
+                agents[a.id] = a.isBackground || a.archivedAt != nil ? nil : a
                 if wasRunning, a.status != .running { providerSubagentTurnEnded(a.id) }
             }
         case "workspace_update":
             if p["kind"]?.stringValue == "remove" {
-                if let id = p["id"]?.stringValue { workspaces[id] = nil }
+                if let id = p["id"]?.stringValue { removeWorkspaceFromDirectory(id) }
+                if let project = p["emptyProject"].flatMap(Project.init) { projects[project.id] = project }
+                if let id = p["removedProjectId"]?.stringValue { projects[id] = nil }
             } else if let w = p["workspace"].flatMap(Workspace.init) {
-                workspaces[w.id] = w
+                acceptWorkspace(w)
             }
         case "providers_snapshot_update":
             // Full entries (we do not advertise the compact snapshot capability).
@@ -513,7 +569,20 @@ public final class HostStore: Identifiable {
             if p["kind"]?.stringValue == "remove" {
                 if let id = p["projectId"]?.stringValue { projects[id] = nil }
             } else if let pr = p["project"].flatMap(Project.init) {
-                projects[pr.id] = pr
+                if workspaces.values.contains(where: { $0.projectId == pr.id }) {
+                    projects[pr.id] = pr
+                } else {
+                    // Project upserts also carry worker-only parents. Ask the foreground directory
+                    // whether this project is visible, including newly registered empty projects.
+                    let response = try? await c.request("fetch_workspaces_request", [
+                        "filter": ["projectId": .string(pr.id), "includeBackground": false],
+                        "page": ["limit": 1],
+                    ], timeout: .seconds(10))
+                    guard connection === c, !Task.isCancelled, let payload = response?["payload"] else { return }
+                    let visible = !(payload["entries"]?.arrayValue ?? []).isEmpty
+                        || (payload["emptyProjects"]?.arrayValue ?? []).contains { $0["projectId"]?.stringValue == pr.id }
+                    projects[pr.id] = visible ? pr : nil
+                }
             }
         case "agent_stream":
             guard let agentId = p["agentId"]?.stringValue else { return }
@@ -645,7 +714,7 @@ public final class HostStore: Identifiable {
                 }
                 timeline.applyPage(p)
                 pages += 1
-                if let a = p["agent"].flatMap(Agent.init) { agents[a.id] = a }
+                if let a = p["agent"].flatMap(Agent.init) { acceptAgentSnapshot(a) }
                 guard p["hasNewer"]?.boolValue == true, let cursor = timeline.endCursor else { break }
                 params["direction"] = "after"
                 params["cursor"] = cursor
@@ -791,18 +860,19 @@ public final class HostStore: Identifiable {
     /// timeline subscriptions, sidebar filter, or pagination.
     public func fetchRecentAgents(limit: Int = 60, timeout: Duration = .seconds(10)) async throws -> [Agent] {
         let r = try await conn().request("fetch_agents_request", [
-            "scope": "active", "sort": [["key": "updated_at", "direction": "desc"]],
-            "page": ["limit": .number(Double(limit))],
+            "scope": "active", "filter": ["includeArchived": false, "includeBackground": false], "sort": [["key": "updated_at", "direction": "desc"]],
+            "page": ["limit": .number(Double(min(max(limit, 1), 200)))],
         ], timeout: timeout)
         try check(r)
         return (r["payload"]?["entries"]?.arrayValue ?? []).compactMap { Agent($0["agent"] ?? $0) }
+            .filter { !$0.isBackground && $0.archivedAt == nil }
     }
 
     public func fetchAgentSnapshot(_ agentId: String, timeout: Duration = .seconds(8)) async throws -> Agent {
         let r = try await conn().request("fetch_agent_request", ["agentId": .string(agentId)], timeout: timeout)
         try check(r)
         guard let agent = r["payload"]?["agent"].flatMap(Agent.init) else { throw ActionError.rejected(String(localized: "会话已不存在", bundle: .module)) }
-        if agent.archivedAt == nil { agents[agent.id] = agent }
+        acceptAgentSnapshot(agent)
         return agent
     }
 
@@ -820,13 +890,10 @@ public final class HostStore: Identifiable {
     /// `response` is e.g. `["behavior": "allow"]` or `["behavior": "deny", "message": "Denied by user"]`.
     public func respond(to permission: PermissionRequest, agentId: String, response: [String: JSONValue]) async throws {
         let c = try conn()
-        // The permission id doubles as the RPC correlation key; the reply is `agent_permission_resolved`.
-        let text = try JSONValue.object(["type": "session", "message": [
-            "type": "agent_permission_response", "agentId": .string(agentId),
-            "requestId": .string(permission.id), "response": .object(response),
-        ]]).serialized()
-        try await c.sendRaw(text)
-        try? await Task.sleep(for: .milliseconds(300))
+        // The permission ID is also the correlation ID of the daemon's resolution.
+        _ = try await c.request("agent_permission_response", [
+            "agentId": .string(agentId), "response": .object(response),
+        ], timeout: .seconds(15), requestId: permission.id)
         refreshAgent(agentId)
     }
 
@@ -1001,8 +1068,8 @@ public final class HostStore: Identifiable {
         let r = try await conn().request("workspace.create.request", params, timeout: .seconds(900))
         let p = r["payload"]
         if let e = p?["error"], e != .null { throw ActionError.rejected(e.stringValue ?? e["message"]?.stringValue ?? String(localized: "创建工作区失败", bundle: .module)) }
-        if let w = p?["workspace"].flatMap(Workspace.init) { workspaces[w.id] = w }
-        if let a = p?["agent"].flatMap(Agent.init) { agents[a.id] = a }
+        if let w = p?["workspace"].flatMap(Workspace.init) { acceptWorkspace(w) }
+        if let a = p?["agent"].flatMap(Agent.init) { acceptAgentSnapshot(a) }
         return (p?["workspace"]?["id"]?.stringValue, p?["agent"]?["id"]?.stringValue)
     }
 
@@ -1110,7 +1177,7 @@ public final class HostStore: Identifiable {
         let r = try await conn().request("archive_workspace_request", ["workspaceId": .string(id)], timeout: .seconds(120))
         if r["payload"]?["canceled"]?.boolValue == true { return false }
         if let e = r["payload"]?["error"], e != .null { throw ActionError.rejected(e.stringValue ?? String(localized: "归档失败", bundle: .module)) }
-        workspaces[id] = nil
+        removeWorkspaceFromDirectory(id)
         return true
     }
 
@@ -1248,12 +1315,17 @@ public final class HostStore: Identifiable {
 
     /// One page of the history (newest first); `nextCursor` is nil on the last page.
     public func fetchHistoryPage(search: String?, cursor: String?, limit: Int = 100) async throws -> (agents: [Agent], nextCursor: String?) {
-        var page: [String: JSONValue] = ["limit": .number(Double(min(limit, 200)))]
+        var page: [String: JSONValue] = ["limit": .number(Double(min(max(limit, 1), 200)))]
         if let cursor { page["cursor"] = .string(cursor) }
-        var params: [String: JSONValue] = ["sort": [["key": "updated_at", "direction": "desc"]], "page": .object(page)]
+        var params: [String: JSONValue] = [
+            "filter": ["includeArchived": true, "includeBackground": false],
+            "sort": [["key": "updated_at", "direction": "desc"]],
+            "page": .object(page),
+        ]
         if let search, !search.isEmpty { params["search"] = .string(search) }
         let r = try await conn().request("fetch_agent_history_request", params)
         let agents = (r["payload"]?["entries"]?.arrayValue ?? []).compactMap { Agent($0["agent"] ?? $0) }
+            .filter { !$0.isBackground }
         let info = r["payload"]?["pageInfo"]
         let next = info?["hasMore"]?.boolValue == true ? info?["nextCursor"]?.stringValue : nil
         return (agents, next)
@@ -1275,7 +1347,7 @@ public final class HostStore: Identifiable {
         Task {
             guard let r = try? await c.request("fetch_agent_request", ["agentId": .string(agentId)]),
                   let a = r["payload"]?["agent"].flatMap(Agent.init) else { return }
-            if a.archivedAt == nil { agents[a.id] = a }
+            if connection === c { acceptAgentSnapshot(a) }
         }
     }
 

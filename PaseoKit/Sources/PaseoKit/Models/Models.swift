@@ -190,6 +190,7 @@ public struct Agent: Sendable, Identifiable {
     public var parentAgentId: String? { labels["paseo.parent-agent-id"] }
     /// Host of the parent agent; nil means the same host.
     public var parentServerId: String? { labels["paseo.parent-server-id"] }
+    public var isBackground: Bool { raw["background"]?.boolValue == true }
     public var isSubagent: Bool { parentAgentId != nil }
     /// A session created for a schedule run. Heartbeats target existing sessions without these labels.
     public var isScheduledRun: Bool { labels["paseo.schedule-id"] != nil || labels["paseo.schedule-run"] != nil }
@@ -234,6 +235,7 @@ public struct Workspace: Sendable, Identifiable {
     public let pullRequest: PullRequestInfo?
     public let remoteUrl: String?
     public let raw: JSONValue
+    public var isBackground: Bool { raw["background"]?.boolValue == true }
 
     public init?(_ v: JSONValue) {
         guard let id = v["id"]?.stringValue else { return nil }
