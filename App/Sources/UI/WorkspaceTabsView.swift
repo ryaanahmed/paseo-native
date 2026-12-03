@@ -51,6 +51,7 @@ struct WorkspaceTabsView: View {
     private var selectedIsAgent: Bool { if case .agent = selected { true } else { false } }
     private var tabs: [WorkspaceTab] { model.tabs(ref) }
     private var selected: WorkspaceTab? { model.selectedTab(ref) }
+    private var hasClosableDocuments: Bool { tabs.contains { $0.closesWithDocuments } }
 
     var body: some View {
         #if DEBUG && os(macOS)
@@ -82,6 +83,10 @@ struct WorkspaceTabsView: View {
             if let workspace {
                 explorer(workspace).presentationDetents([.medium, .large])
             }
+        }
+        // Narrow: a file opened from the explorer sheet shows in its tab, so the sheet gets out of the way.
+        .onChange(of: selected) { _, tab in
+            if case .file = tab { explorerSheet = false }
         }
         .sheet(isPresented: $showSetupLog) {
             if let s = host.setupStatus[ref.workspaceId] { SetupLogSheet(setup: s) }
@@ -292,7 +297,7 @@ struct WorkspaceTabsView: View {
             .padding(.horizontal, 12).frame(height: 42)
             Divider()
             if explorerTab == "files" {
-                FilesView(host: host, workspace: workspace, compact: true)
+                FilesView(host: host, workspace: workspace)
             } else if explorerTab == "pr", let pr = workspace.pullRequest {
                 PRPanel(host: host, workspace: workspace, pr: host.prStatus[workspace.directory]?.pullRequest ?? pr)
             } else if explorerTab == "outline" {
@@ -332,6 +337,9 @@ struct WorkspaceTabsView: View {
                 }
             }
             .pickerStyle(.inline)
+            if hasClosableDocuments {
+                Button("关闭文档标签", systemImage: "xmark.square") { perform(.closeDocuments) }
+            }
             Section("新标签") { newTabItems }
             if let selected, let i = tabs.firstIndex(of: selected) {
                 Section { Menu("这个标签") { menu(selected, index: i) } }
@@ -372,18 +380,24 @@ struct WorkspaceTabsView: View {
             ScrollViewReader { proxy in
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 4) {
+                        // Sessions, then a divider, then the quieter documents; `tabs` is already in that order.
                         ForEach(Array(tabs.enumerated()), id: \.element) { i, tab in
-                            TabChip(icon: { icon(tab) }, title: title(tab), selected: tab == selected,
+                            if i > 0, tab.isDocument, !tabs[i - 1].isDocument {
+                                Divider().frame(height: 18).padding(.horizontal, 4)
+                            }
+                            TabChip(icon: { icon(tab) }, title: title(tab), selected: tab == selected, quiet: tab.isDocument,
                                     onSelect: { model.select(tab, in: ref) }, onClose: { close([tab]) })
                                 .contextMenu { menu(tab, index: i) }
                                 .id(tab)
                                 .draggable(TabDrag(index: i))
                                 .dropDestination(for: TabDrag.self) { items, _ in
-                                    guard let from = items.first?.index else { return false }
+                                    guard let from = items.first?.index, tabs.indices.contains(from),
+                                          tabs[from].isDocument == tab.isDocument else { return false }
                                     model.moveTab(from: from, to: i, in: ref)
                                     return true
                                 }
                         }
+                        if hasClosableDocuments { closeDocumentsButton }
                         if includeNew { newTabMenu.padding(.leading, 2) }
                     }
                     .padding(.vertical, 2)
@@ -393,6 +407,20 @@ struct WorkspaceTabsView: View {
             .fixedSize(horizontal: false, vertical: true)
         }
         .padding(.horizontal, 4)
+    }
+
+    /// Ends the documents group: closes every file and web page tab at once.
+    private var closeDocumentsButton: some View {
+        Button { perform(.closeDocuments) } label: {
+            Image(systemName: "xmark.square")
+                .font(.system(size: 13))
+                .foregroundStyle(Theme.muted)
+                .frame(width: 28, height: 28)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help("关闭文档标签（⌥⌘W）")
+        .accessibilityLabel("关闭文档标签")
     }
 
     private var newTabMenu: some View {
@@ -457,6 +485,7 @@ struct WorkspaceTabsView: View {
         Button("关闭左侧标签") { close(Array(tabs.prefix(index))) }.disabled(index == 0)
         Button("关闭右侧标签") { close(Array(tabs.dropFirst(index + 1))) }.disabled(index >= tabs.count - 1)
         Button("关闭其他标签") { close(tabs.filter { $0 != tab }) }.disabled(tabs.count < 2)
+        Button("关闭文档标签") { perform(.closeDocuments) }.disabled(!hasClosableDocuments)
         Button(closeLabel(tab), role: .destructive) { close([tab]) }
     }
 
@@ -537,6 +566,7 @@ struct WorkspaceTabsView: View {
         case .files: model.select(.files, in: ref)
         case .browser: askBrowserURL()
         case .closeCurrent: if let selected { close([selected]) }
+        case .closeDocuments: model.closeDocuments(in: ref)
         case .toggleExplorer: toggleExplorer()
         case .scripts: showScripts = true
         case .step(let d):
@@ -668,7 +698,7 @@ struct TabDrag: Codable, Transferable {
 }
 
 enum WorkspaceTabCommand {
-    case newAgent, newTerminal, changes, files, browser, closeCurrent, toggleExplorer, scripts
+    case newAgent, newTerminal, changes, files, browser, closeCurrent, closeDocuments, toggleExplorer, scripts
     case step(Int)
     case index(Int)
 }
@@ -1068,6 +1098,8 @@ private struct TabChip<Icon: View>: View {
     @ViewBuilder let icon: Icon
     let title: String
     let selected: Bool
+    /// Document tabs: a lighter fill so the sessions stand out.
+    var quiet = false
     let onSelect: () -> Void
     let onClose: () -> Void
     @State private var hovering = false
@@ -1095,10 +1127,16 @@ private struct TabChip<Icon: View>: View {
         .foregroundStyle(selected ? Theme.foreground : Theme.muted)
         .padding(.leading, 10).padding(.trailing, 6)
         .frame(height: 30)
-        .background(selected ? Theme.surface2 : (hovering ? Theme.surface2.opacity(0.5) : .clear), in: RoundedRectangle(cornerRadius: 8))
+        .background(fill, in: RoundedRectangle(cornerRadius: 8))
         .contentShape(RoundedRectangle(cornerRadius: 8))
         .onTapGesture(perform: onSelect)
         .onHover { hovering = $0 }
+    }
+
+    private var fill: Color {
+        if selected { return quiet ? Theme.surface2.opacity(0.6) : Theme.surface2 }
+        if hovering { return Theme.surface2.opacity(quiet ? 0.35 : 0.5) }
+        return .clear
     }
 }
 

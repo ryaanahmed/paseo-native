@@ -46,8 +46,26 @@ enum WorkspaceTab: Hashable, Codable, Sendable {
     case draft(String)
     /// A provider-internal subagent (e.g. Claude's Task tool) of an agent, read-only.
     case subagent(parent: String, id: String)
+
+    /// Files, web pages, changes and the file tree form the documents group, drawn after the sessions.
+    var isDocument: Bool {
+        switch self {
+        case .file, .browser, .changes, .files: true
+        case .agent, .terminal, .draft, .subagent: false
+        }
+    }
+
+    /// The tabs `Close documents` removes: single files and web pages, which pile up as they are opened.
+    var closesWithDocuments: Bool {
+        switch self {
+        case .file, .browser: true
+        default: false
+        }
+    }
 }
 
+/// One remembered order per workspace; the session and document groups are derived from it, so the stored shape
+/// is unchanged.
 struct WorkspaceTabState: Codable, Sendable {
     var order: [WorkspaceTab] = []
     var selected: WorkspaceTab?
@@ -814,6 +832,7 @@ final class AppModel {
 
     /// Like the official app: every live top-level agent and terminal of the workspace has a tab,
     /// plus whatever was opened by hand; remembered order first, new ones appended.
+    /// Sessions come first and documents after them, each group in its remembered order.
     func tabs(_ ws: WorkspaceRef) -> [WorkspaceTab] {
         guard let host = host(ws.serverId) else { return [] }
         let terminals = host.terminals[ws.workspaceId]
@@ -835,7 +854,8 @@ final class AppModel {
         for t in terminals ?? [] where !result.contains(.terminal(t.id)) && !closingTabs.contains(.terminal(t.id)) { result.append(.terminal(t.id)) }
         // 以前替换草稿时留下的重复标签（已存进 tabState），按首次出现去重。
         var seen = Set<WorkspaceTab>()
-        return result.filter { seen.insert($0).inserted }
+        let unique = result.filter { seen.insert($0).inserted }
+        return unique.filter { !$0.isDocument } + unique.filter { $0.isDocument }
     }
 
     func selectedTab(_ ws: WorkspaceRef) -> WorkspaceTab? {
@@ -854,9 +874,11 @@ final class AppModel {
         else { destination = .workspace(ws) }
     }
 
+    /// Reorders within a group only; a session never moves among the documents or the reverse.
     func moveTab(from: Int, to: Int, in ws: WorkspaceRef) {
         var order = tabs(ws)
         guard order.indices.contains(from), order.indices.contains(to), from != to else { return }
+        guard order[from].isDocument == order[to].isDocument else { return }
         let t = order.remove(at: from)
         order.insert(t, at: to)
         tabState[key(ws), default: WorkspaceTabState()].order = order
@@ -882,6 +904,25 @@ final class AppModel {
             let i = all.firstIndex(of: tab) ?? 0
             let next = order.indices.contains(i) ? order[i] : order.last
             if let next { select(next, in: ws) } else { state.selected = nil; tabState[key(ws)] = state; destination = .workspace(ws) }
+        }
+    }
+
+    /// Closes every file and web page tab of the workspace. If the selection was a document, the last session
+    /// tab takes over; a selected session stays selected.
+    func closeDocuments(in ws: WorkspaceRef) {
+        let all = tabs(ws)
+        let previous = selectedTab(ws)
+        var state = tabState[key(ws)] ?? WorkspaceTabState()
+        state.order = all.filter { !$0.closesWithDocuments }
+        tabState[key(ws)] = state
+
+        if let previous, !previous.isDocument { return }
+        if let next = state.order.last(where: { !$0.isDocument }) ?? state.order.first {
+            select(next, in: ws)
+        } else {
+            state.selected = nil
+            tabState[key(ws)] = state
+            destination = .workspace(ws)
         }
     }
 
