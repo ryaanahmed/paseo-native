@@ -57,11 +57,6 @@ struct AgentView: View {
                            collapse: collapseTurns && reading.historyWindow == nil, separateReasoning: autoExpandReasoning)
     }
 
-    private var visibleDisplayItems: ArraySlice<DisplayItem> {
-        let items = allDisplayItems
-        return reading.historyWindow == nil ? renderWindow.visible(items) : items[...]
-    }
-
     private func loadEarlier() {
         guard reading.historyWindow == nil, !loadingOlder, restoreOffset == nil else { return }
         let items = allDisplayItems
@@ -432,7 +427,10 @@ struct AgentView: View {
     }
 
     var body: some View {
-        VStack(spacing: 0) {
+        let items = allDisplayItems
+        let start = reading.historyWindow == nil ? renderWindow.start(in: items) : items.startIndex
+        let visibleItems = items[start...]
+        return VStack(spacing: 0) {
             ScrollView {
                 // Plain VStack, not LazyVStack: lazy height estimates made the bottom anchor scroll past the end now and
                 // then after switching sessions (blank page until touched, seen on an iPhone; docs/STATUS.md).
@@ -454,7 +452,7 @@ struct AgentView: View {
                         ContentUnavailableView("还没有消息", systemImage: "bubble.left", description: Text("在下面输入要做的事"))
                             .frame(maxWidth: .infinity).padding(.top, 60)
                     }
-                    if reading.historyWindow == nil, renderWindow.start(in: allDisplayItems) > 0 || timeline?.hasOlder == true {
+                    if reading.historyWindow == nil, start > 0 || timeline?.hasOlder == true {
                         if loadingOlder { ProgressView().frame(maxWidth: .infinity) }
                         else { Button("加载更早", action: loadEarlier).frame(maxWidth: .infinity) }
                     }
@@ -469,7 +467,7 @@ struct AgentView: View {
                             Button("返回最新消息") { returnToLatest() }
                         }
                     }
-                    ForEach(visibleDisplayItems) { item in
+                    ForEach(visibleItems) { item in
                         TimelineItemView(item: item)
                             .modifier(LayoutProbe(label: "item " + item.id))
                             .padding(4)
@@ -565,7 +563,7 @@ struct AgentView: View {
                 TimelineGeometry(offset: g.contentOffset.y, height: g.contentSize.height, viewport: g.containerSize.height)
             } action: { _, geometry in
                 if SessionSwitchTrace.enabled, displayedTimeline?.isLoaded == true, geometry.viewport > 0 {
-                    SessionSwitchTrace.mark(agentId, "contentGeometry", detail: "rows=\(displayedTimeline?.rows.count ?? 0) rendered=\(visibleDisplayItems.count)")
+                    SessionSwitchTrace.mark(agentId, "contentGeometry", detail: "rows=\(displayedTimeline?.rows.count ?? 0) rendered=\(visibleItems.count)")
                     let generation = SessionSwitchTrace.generation(for: agentId)
                     DispatchQueue.main.async { SessionSwitchTrace.mark(agentId, "layoutYield", generation: generation) }
                 }
