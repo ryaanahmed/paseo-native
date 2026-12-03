@@ -1,6 +1,226 @@
 {
   "sourceLanguage": "zh-Hans",
   "strings": {
+    "账号": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Account"
+          }
+        }
+      }
+    },
+    "5 小时": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "5-hour"
+          }
+        }
+      }
+    },
+    "每周": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Weekly"
+          }
+        }
+      }
+    },
+    "在线会话": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Live agents"
+          }
+        }
+      }
+    },
+    "Fable 已用尽，仍有共享额度": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fable spent, shared quota left"
+          }
+        }
+      }
+    },
+    "建议重置 %@ · 额度将用尽，%lld 个在线会话": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Spend a reset on %1$@ · quota runs out, %2$lld live"
+          }
+        }
+      }
+    },
+    "建议重置 %@ · 额度将用尽": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Spend a reset on %@ · quota runs out"
+          }
+        }
+      }
+    },
+    "无需重置": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No reset needed"
+          }
+        }
+      }
+    },
+    "暂不重置 Claude · Opus 仍有额度": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Keep Claude resets · Opus still has quota"
+          }
+        }
+      }
+    },
+    "额度将用尽 · 当前没有可用的重置次数": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Quota runs out · no eligible reset right now"
+          }
+        }
+      }
+    },
+    "暂无法判断是否需要重置": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Not enough readings for reset advice"
+          }
+        }
+      }
+    },
+    "%@ 剩余 %lld 次重置 · 最近到期 %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ · %2$lld banked · next expiry %3$@"
+          }
+        }
+      }
+    },
+    "%@ 剩余 %lld 次重置": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ · %2$lld banked"
+          }
+        }
+      }
+    },
+    "Claude Fable": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Claude Fable"
+          }
+        }
+      }
+    },
+    "Claude 共享周额度（仅 Opus）": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Claude shared weekly (Opus only)"
+          }
+        }
+      }
+    },
+    "Codex": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Codex"
+          }
+        }
+      }
+    },
+    "%lld/%lld 个账号可用": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$lld/%2$lld accounts ready"
+          }
+        }
+      }
+    },
+    "剩余 %lld%%": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld%% left"
+          }
+        }
+      }
+    },
+    "额度已用尽": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Out now"
+          }
+        }
+      }
+    },
+    "约 %@ 用尽": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Runs out about %@"
+          }
+        }
+      }
+    },
+    "可用至下次重置": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Holds until the next reset"
+          }
+        }
+      }
+    },
+    "读数暂不足": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Not enough readings yet"
+          }
+        }
+      }
+    },
     "ZeroSub 用量暂不可用": {
       "localizations": {
         "en": {
