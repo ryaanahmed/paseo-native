@@ -104,23 +104,23 @@ struct FilesView: View {
             Divider()
             List(rows, selection: Binding(get: { opened?.id }, set: { id in open(rows.first { $0.id == id }?.entry) })) { row in
                 let e = row.entry
+                let content = FileTreeRowContent(name: e.name, isDirectory: e.isDirectory,
+                                                 expanded: expanded.contains(e.path), loading: loadingDirs.contains(e.path))
                 HStack(spacing: 6) {
                     Group {
-                        if e.isDirectory {
-                            if loadingDirs.contains(e.path) { ProgressView().controlSize(.mini) }
-                            else { Image(systemName: "chevron.right").rotationEffect(.degrees(expanded.contains(e.path) ? 90 : 0)) }
-                        } else { Color.clear }
+                        switch content.leading {
+                        case .loading:
+                            ProgressView().controlSize(.mini)
+                        case .caret(let isExpanded):
+                            Image(systemName: "chevron.right").rotationEffect(.degrees(isExpanded ? 90 : 0))
+                                .font(.ui(size: 9, weight: .semibold)).foregroundStyle(Theme.extraMuted)
+                        case .fileIcon(let symbol):
+                            Image(systemName: symbol).foregroundStyle(Theme.muted)
+                        }
                     }
-                    .font(.ui(size: 9, weight: .semibold)).foregroundStyle(Theme.extraMuted).frame(width: 10)
-                    Image(systemName: e.isDirectory ? (expanded.contains(e.path) ? "folder" : "folder.fill") : icon(for: e.name))
-                        .foregroundStyle(e.isDirectory ? Theme.dotRunning.opacity(0.8) : Theme.muted)
-                        .frame(width: 18)
-                    Text(e.name).lineLimit(1).foregroundStyle(e.name.hasPrefix(".") ? Theme.muted : Theme.foreground)
+                    .frame(width: 16)
+                    Text(content.name).lineLimit(1).foregroundStyle(content.muted ? Theme.muted : Theme.foreground)
                     Spacer()
-                    if !e.isDirectory {
-                        Text(ByteCountFormatter.string(fromByteCount: Int64(e.size), countStyle: .file))
-                            .font(.ui(size: 10)).foregroundStyle(Theme.extraMuted)
-                    }
                 }
                 .font(.ui(size: 13))
                 .padding(.leading, CGFloat(row.depth) * 14)
@@ -234,13 +234,33 @@ struct FilesView: View {
         await load(".")
         for d in expanded { await load(d) }
     }
+}
 
-    private func meta(_ e: FileEntry) -> String {
-        let date = e.modifiedAt.map { $0.formatted(date: .numeric, time: .omitted) } ?? ""
-        return e.isDirectory ? date : date + " · " + ByteCountFormatter.string(fromByteCount: Int64(e.size), countStyle: .file)
+/// What a files-tree row shows, as in the stock tree: one leading mark and the name. A folder's mark is its
+/// disclosure caret; a file's is its file-type icon. Rows carry no size, date or other metadata.
+struct FileTreeRowContent: Equatable {
+    enum Leading: Equatable {
+        case caret(expanded: Bool)
+        case loading
+        case fileIcon(String)
     }
 
-    private func icon(for name: String) -> String {
+    let leading: Leading
+    let name: String
+    /// Dotfiles draw in the muted colour.
+    let muted: Bool
+
+    init(name: String, isDirectory: Bool, expanded: Bool, loading: Bool) {
+        if isDirectory {
+            leading = loading ? .loading : .caret(expanded: expanded)
+        } else {
+            leading = .fileIcon(Self.icon(for: name))
+        }
+        self.name = name
+        muted = name.hasPrefix(".")
+    }
+
+    static func icon(for name: String) -> String {
         switch (name as NSString).pathExtension.lowercased() {
         case "png", "jpg", "jpeg", "gif", "webp", "svg", "heic": "photo"
         case "md", "txt": "doc.text"
