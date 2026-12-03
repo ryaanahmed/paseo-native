@@ -42,7 +42,7 @@ struct DaemonSettingsView: View {
                 }
                 VStack(alignment: .leading, spacing: 6) {
                     Text("追加到每个会话的系统提示词")
-                    TextEditor(text: $systemPrompt).font(.system(size: 12, design: .monospaced)).frame(minHeight: 70)
+                    TextEditor(text: $systemPrompt).font(.ui(size: 12)).frame(minHeight: 70)
                         .scrollContentBackground(.hidden).padding(6).background(Theme.surface2, in: RoundedRectangle(cornerRadius: 8))
                     HStack {
                         Spacer()
@@ -63,11 +63,11 @@ struct DaemonSettingsView: View {
                         HStack {
                             Text(snapshot(id)?["label"]?.stringValue ?? id)
                             if let st = snapshot(id)?["status"]?.stringValue, st != "available", st != "ready" {
-                                Text(st).font(.caption).foregroundStyle(Theme.muted)
+                                Text(st).font(.ui(.caption)).foregroundStyle(Theme.muted)
                             }
                             Spacer()
                             Button("诊断") { Task { diagnostic = (id, (try? await host.providerDiagnostic(id)) ?? String(localized: "诊断失败", bundle: AppBuild.resources)) } }
-                                .buttonStyle(.borderless).font(.caption)
+                                .buttonStyle(.borderless).font(.ui(.caption))
                         }
                     }
                 }
@@ -99,7 +99,7 @@ struct DaemonSettingsView: View {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(p["name"]?.stringValue ?? "")
                             Text(([p["command"]?.stringValue ?? ""] + (p["args"]?.arrayValue?.compactMap(\.stringValue) ?? [])).joined(separator: " "))
-                                .font(.system(size: 11, design: .monospaced)).foregroundStyle(Theme.muted).lineLimit(1)
+                                .font(.ui(size: 11)).foregroundStyle(Theme.muted).lineLimit(1)
                         }
                         Spacer()
                         Button { move(i, by: -1) } label: { Image(systemName: "arrow.up") }.buttonStyle(.plain).disabled(i == 0).help("上移")
@@ -125,7 +125,7 @@ struct DaemonSettingsView: View {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(p["name"]?.stringValue ?? "")
                             Text([p["provider"]?.stringValue, p["model"]?.stringValue, p["modeId"]?.stringValue].compactMap { $0 }.joined(separator: " · "))
-                                .font(.caption).foregroundStyle(Theme.muted)
+                                .font(.ui(.caption)).foregroundStyle(Theme.muted)
                         }
                         Spacer()
                         Button { editingAgentProfile = AgentProfileDraft(index: i, p) } label: { Image(systemName: "pencil") }.buttonStyle(.plain)
@@ -244,8 +244,8 @@ private struct TerminalProfileEditor: View {
         NavigationStack {
             Form {
                 TextField("名字", text: $draft.name)
-                TextField("命令（如 claude）", text: $draft.command).font(.system(.body, design: .monospaced))
-                TextField("参数（空格分隔，可用 {{{prompt}}}）", text: $draft.args).font(.system(.body, design: .monospaced))
+                TextField("命令（如 claude）", text: $draft.command).font(.ui(.body))
+                TextField("参数（空格分隔，可用 {{{prompt}}}）", text: $draft.args).font(.ui(.body))
             }
             .formStyle(.grouped)
             .navigationTitle("终端 profile")

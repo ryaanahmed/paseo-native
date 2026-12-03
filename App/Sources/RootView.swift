@@ -226,8 +226,8 @@ struct RootView: View {
     /// Start page with the common first steps (official welcome / open-project screen).
     private var missing: some View {
         VStack(spacing: 18) {
-            Image(systemName: "bubble.left.and.bubble.right").font(.system(size: 40, weight: .light)).foregroundStyle(Theme.muted)
-            Text(model.hosts.isEmpty ? "先添加一台机器" : "从左侧选一个会话，或者开始新的").font(.system(size: 17, weight: .medium))
+            Image(systemName: "bubble.left.and.bubble.right").font(.ui(size: 40, weight: .light)).foregroundStyle(Theme.muted)
+            Text(model.hosts.isEmpty ? "先添加一台机器" : "从左侧选一个会话，或者开始新的").font(.ui(size: 17, weight: .medium))
             HStack(spacing: 10) {
                 if model.hosts.isEmpty {
                     Button("添加机器…") { showAddHost = true }.compatibleGlassButtonStyle(prominent: true).tint(Theme.accent)
@@ -237,7 +237,7 @@ struct RootView: View {
                     Button("项目") { model.destination = .projects }.compatibleGlassButtonStyle()
                 }
             }
-            Text("⌘K 命令面板 · ⌘/ 快捷键").font(.system(size: 12)).foregroundStyle(Theme.extraMuted)
+            Text("⌘K 命令面板 · ⌘/ 快捷键").font(.ui(size: 12)).foregroundStyle(Theme.extraMuted)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
@@ -292,7 +292,7 @@ struct UndoArchiveToast: View {
                     }
                     .buttonStyle(.borderless).fontWeight(.semibold)
                 }
-                .font(.system(size: 13))
+                .font(.ui(size: 13))
                 .padding(.horizontal, 16).padding(.vertical, 9)
                 .compatibleGlassEffect(in: Capsule())
                 .padding(.bottom, 28)

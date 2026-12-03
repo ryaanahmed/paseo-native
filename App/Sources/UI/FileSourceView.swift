@@ -87,11 +87,7 @@ struct FileSourceView: View {
         }
         .task(id: text) {
             document = nil
-            #if os(macOS)
-            let fontName = NSFont.monospacedSystemFont(ofSize: Theme.code, weight: .regular).fontName
-            #else
-            let fontName = UIFont.monospacedSystemFont(ofSize: Theme.code, weight: .regular).fontName
-            #endif
+            let fontName = AppFont.platform(size: Theme.code).fontName
             let fontSize = Theme.code
             let task = Task.detached(priority: .userInitiated) { try FileSourceDocument(text, fontName: fontName, fontSize: fontSize) }
             let result = await withTaskCancellationHandler {

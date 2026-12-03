@@ -33,7 +33,7 @@ private struct SelectableText: View {
     var body: some View {
         ScrollView {
             Text(text)
-                .font(.system(size: Theme.content))
+                .font(.ui(size: Theme.content))
                 .textSelection(.enabled)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(20)
@@ -50,7 +50,7 @@ private struct SelectableText: UIViewRepresentable {
         v.isEditable = false
         v.isSelectable = true
         v.backgroundColor = .clear
-        v.font = .systemFont(ofSize: Theme.content)
+        v.font = AppFont.platform(size: Theme.content)
         v.textColor = .label
         v.textContainerInset = UIEdgeInsets(top: 16, left: 12, bottom: 24, right: 12)
         v.alwaysBounceVertical = true

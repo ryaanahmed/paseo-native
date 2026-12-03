@@ -65,7 +65,7 @@ struct ComposerTextView: UIViewRepresentable {
 
     func updateUIView(_ v: ComposerUITextView, context: Context) {
         context.coordinator.parent = self
-        let font = UIFont.systemFont(ofSize: fontSize)
+        let font = AppFont.platform(size: fontSize)
         if v.font != font { v.font = font; v.placeholderLabel.font = font }
         // Never overwrite while the input method holds text: that would throw the composition away.
         if v.markedTextRange == nil, v.text != text { v.text = text }
@@ -92,7 +92,7 @@ struct ComposerTextView: UIViewRepresentable {
     /// Grows with the text from `minLines` to `maxLines`, then scrolls (like `.lineLimit(3...12)`).
     func sizeThatFits(_ proposal: ProposedViewSize, uiView v: ComposerUITextView, context: Context) -> CGSize? {
         let width = proposal.width ?? 300
-        let line = v.font?.lineHeight ?? UIFont.systemFont(ofSize: fontSize).lineHeight
+        let line = v.font?.lineHeight ?? AppFont.platform(size: fontSize).lineHeight
         let fit = v.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude)).height
         let scroll = fit > line * maxLines + 1
         if v.isScrollEnabled != scroll { DispatchQueue.main.async { v.isScrollEnabled = scroll } }
@@ -252,7 +252,7 @@ struct MacComposerTextView: NSViewRepresentable {
     func updateNSView(_ scroll: NSScrollView, context: Context) {
         guard let view = scroll.documentView as? MacComposerEditor else { return }
         context.coordinator.parent = self
-        let font = NSFont.systemFont(ofSize: fontSize)
+        let font = AppFont.platform(size: fontSize)
         if view.appliedFontSize != fontSize {
             view.font = font
             view.appliedFontSize = fontSize
@@ -327,7 +327,7 @@ struct MacComposerTextView: NSViewRepresentable {
     }
     func size(_ text: String, width: CGFloat, fontSize: CGFloat) -> CGSize {
         if let cached, text == lastText, width == lastWidth, fontSize == lastFont { return cached }
-        let font = NSFont.systemFont(ofSize: fontSize)
+        let font = AppFont.platform(size: fontSize)
         let line = layout.defaultLineHeight(for: font)
         if text != lastText || fontSize != lastFont {
             storage.setAttributedString(NSAttributedString(string: text, attributes: [.font: font]))
@@ -354,7 +354,7 @@ final class MacComposerEditor: NSTextView {
         super.draw(dirtyRect)
         if string.isEmpty, !hasMarkedText() {
             (placeholder as NSString).draw(in: bounds, withAttributes: [
-                .font: font ?? NSFont.systemFont(ofSize: 14), .foregroundColor: NSColor.placeholderTextColor
+                .font: font ?? AppFont.platform(size: 14), .foregroundColor: NSColor.placeholderTextColor
             ])
         }
     }

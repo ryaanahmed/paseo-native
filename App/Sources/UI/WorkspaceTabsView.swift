@@ -245,7 +245,7 @@ struct WorkspaceTabsView: View {
                 Text(s.status == "running" ? String(localized: "正在初始化 worktree（\(done)/\(max(s.commands.count, 1))）", bundle: AppBuild.resources)
                      : s.status == "blocked" ? String(localized: "worktree 初始化被拦下，需要你确认后手动运行", bundle: AppBuild.resources)
                      : (s.error.map { String(localized: "worktree 初始化失败：\($0)", bundle: AppBuild.resources) } ?? String(localized: "worktree 初始化失败", bundle: AppBuild.resources)))
-                    .font(.system(size: 12)).lineLimit(1)
+                    .font(.ui(size: 12)).lineLimit(1)
                 Spacer()
                 Button("查看日志") { showSetupLog = true }.controlSize(.small)
                 if s.status != "running" {
@@ -355,9 +355,9 @@ struct WorkspaceTabsView: View {
 
     private var compactTitle: some View {
         VStack(alignment: .leading, spacing: 1) {
-            Text(headerTitle).font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.foreground).lineLimit(1)
+            Text(headerTitle).font(.ui(size: 15, weight: .semibold)).foregroundStyle(Theme.foreground).lineLimit(1)
             let sub = [workspace?.projectDisplayName, host.label].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
-            if !sub.isEmpty { Text(sub).font(.system(size: 11)).foregroundStyle(Theme.muted).lineLimit(1) }
+            if !sub.isEmpty { Text(sub).font(.ui(size: 11)).foregroundStyle(Theme.muted).lineLimit(1) }
         }
         // Left-aligned like the official header. The title slot shrinks to its content and centers it, and does not
         // clamp what is too wide (it then runs under the back button). So: the room between the back button (~72pt
@@ -400,7 +400,7 @@ struct WorkspaceTabsView: View {
             newTabItems
         } label: {
             Image(systemName: "plus")
-                .font(.system(size: 13, weight: .medium))
+                .font(.ui(size: 13, weight: .medium))
                 .frame(width: 28, height: 28)
                 .background(Theme.surface2.opacity(0.6), in: RoundedRectangle(cornerRadius: 8))
                 .contentShape(Rectangle())
@@ -695,10 +695,10 @@ private struct PRPanel: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 Button { if let u = URL(string: pr.url) { openURL(u) } } label: {
-                    Text((pr.number.map { "#\($0) " } ?? "") + pr.title).font(.system(size: 14, weight: .semibold)).multilineTextAlignment(.leading)
+                    Text((pr.number.map { "#\($0) " } ?? "") + pr.title).font(.ui(size: 14, weight: .semibold)).multilineTextAlignment(.leading)
                 }
                 .buttonStyle(.plain)
-                Text("\(pr.headRefName) → \(pr.baseRefName)").font(.system(size: 11, design: .monospaced)).foregroundStyle(Theme.muted)
+                Text("\(pr.headRefName) → \(pr.baseRefName)").font(.ui(size: 11)).foregroundStyle(Theme.muted)
                 if !pr.checks.isEmpty { checks }
                 Divider()
                 conversation
@@ -710,34 +710,34 @@ private struct PRPanel: View {
 
     private var checks: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text("检查").font(.system(size: 11, weight: .semibold)).foregroundStyle(Theme.extraMuted)
+            Text("检查").font(.ui(size: 11, weight: .semibold)).foregroundStyle(Theme.extraMuted)
             ForEach(pr.checks) { c in
                 VStack(alignment: .leading, spacing: 6) {
                     HStack(spacing: 6) {
                         ChecksDot(status: c.status)
-                        Text(c.name).font(.system(size: 12)).lineLimit(1)
+                        Text(c.name).font(.ui(size: 12)).lineLimit(1)
                         Spacer()
-                        if let d = c.duration { Text(d).font(.system(size: 11)).foregroundStyle(Theme.extraMuted) }
+                        if let d = c.duration { Text(d).font(.ui(size: 11)).foregroundStyle(Theme.extraMuted) }
                         if c.status == "failure" {
-                            Button(expanded == c.id ? "收起" : "详情") { toggle(c) }.buttonStyle(.plain).font(.system(size: 11)).foregroundStyle(Theme.accent)
+                            Button(expanded == c.id ? "收起" : "详情") { toggle(c) }.buttonStyle(.plain).font(.ui(size: 11)).foregroundStyle(Theme.accent)
                         }
                     }
                     if expanded == c.id {
                         if let d = details[c.id] {
                             VStack(alignment: .leading, spacing: 4) {
-                                if let t = d.title { Text(t).font(.system(size: 12, weight: .medium)) }
-                                if !d.failedJobs.isEmpty { Text(String(localized: "失败的 job：\(d.failedJobs.joined(separator: String(localized: "、", bundle: AppBuild.resources, comment: "列举时的分隔符（顿号）")))", bundle: AppBuild.resources)).font(.system(size: 11)) }
+                                if let t = d.title { Text(t).font(.ui(size: 12, weight: .medium)) }
+                                if !d.failedJobs.isEmpty { Text(String(localized: "失败的 job：\(d.failedJobs.joined(separator: String(localized: "、", bundle: AppBuild.resources, comment: "列举时的分隔符（顿号）")))", bundle: AppBuild.resources)).font(.ui(size: 11)) }
                                 ForEach(d.annotations.prefix(12), id: \.self) { a in
                                     Text([a.path.map { $0 + (a.line.map { ":\($0)" } ?? "") }, a.message].compactMap { $0 }.joined(separator: " "))
-                                        .font(.system(size: 11, design: .monospaced)).foregroundStyle(Theme.muted).lineLimit(3)
+                                        .font(.ui(size: 11)).foregroundStyle(Theme.muted).lineLimit(3)
                                 }
-                                if let s = d.summary, !s.isEmpty { Text(String(s.prefix(1200))).font(.system(size: 11)).foregroundStyle(Theme.muted).lineLimit(12) }
+                                if let s = d.summary, !s.isEmpty { Text(String(s.prefix(1200))).font(.ui(size: 11)).foregroundStyle(Theme.muted).lineLimit(12) }
                                 Button("添加到聊天", systemImage: "text.bubble") { NotificationCenter.default.post(name: .appendToComposer, object: d.asPrompt) }
                                     .controlSize(.small)
                             }
                             .padding(8).background(Theme.surface1, in: RoundedRectangle(cornerRadius: 8))
                         } else if let e = detailError[c.id] {
-                            Text(e).font(.caption).foregroundStyle(Theme.destructive)
+                            Text(e).font(.ui(.caption)).foregroundStyle(Theme.destructive)
                         } else {
                             ProgressView().controlSize(.small)
                         }
@@ -749,16 +749,16 @@ private struct PRPanel: View {
 
     @ViewBuilder private var conversation: some View {
         HStack {
-            Text("评论").font(.system(size: 11, weight: .semibold)).foregroundStyle(Theme.extraMuted)
+            Text("评论").font(.ui(size: 11, weight: .semibold)).foregroundStyle(Theme.extraMuted)
             Spacer()
-            Toggle("显示已解决", isOn: $showResolved).checkboxOnMac().font(.system(size: 11))
+            Toggle("显示已解决", isOn: $showResolved).checkboxOnMac().font(.ui(size: 11))
             Button { Task { await load() } } label: { Image(systemName: "arrow.clockwise") }.buttonStyle(.plain)
                 .accessibilityLabel("刷新评论")
         }
-        if let error { Text(error).font(.caption).foregroundStyle(Theme.destructive) }
+        if let error { Text(error).font(.ui(.caption)).foregroundStyle(Theme.destructive) }
         else if let items {
             let shown = items.filter { showResolved || !$0.isResolved }
-            if shown.isEmpty { Text("还没有评论").font(.caption).foregroundStyle(Theme.muted) }
+            if shown.isEmpty { Text("还没有评论").font(.ui(.caption)).foregroundStyle(Theme.muted) }
             ForEach(shown) { item in commentCard(item) }
         } else { ProgressView().controlSize(.small) }
     }
@@ -766,26 +766,26 @@ private struct PRPanel: View {
     private func commentCard(_ item: PRTimelineItem) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 6) {
-                Text(item.author).font(.system(size: 12, weight: .semibold))
+                Text(item.author).font(.ui(size: 12, weight: .semibold))
                 if item.kind == "review", let s = item.reviewState {
                     Text(s == "approved" ? "批准" : s == "changes_requested" ? "要求修改" : "评审")
-                        .font(.system(size: 10, weight: .semibold))
+                        .font(.ui(size: 10, weight: .semibold))
                         .foregroundStyle(s == "approved" ? Theme.dotSuccess : s == "changes_requested" ? Theme.destructive : Theme.muted)
                 }
-                if item.isResolved { Text("已解决").font(.system(size: 10)).foregroundStyle(Theme.muted) }
-                if item.isOutdated { Text("已过时").font(.system(size: 10)).foregroundStyle(Theme.muted) }
+                if item.isResolved { Text("已解决").font(.ui(size: 10)).foregroundStyle(Theme.muted) }
+                if item.isOutdated { Text("已过时").font(.ui(size: 10)).foregroundStyle(Theme.muted) }
                 Spacer()
-                if let d = item.createdAt { Text(formatTimestamp(d)).font(.system(size: 10)).foregroundStyle(Theme.extraMuted) }
+                if let d = item.createdAt { Text(formatTimestamp(d)).font(.ui(size: 10)).foregroundStyle(Theme.extraMuted) }
             }
             if let p = item.path {
-                Text(p + (item.line.map { ":\($0)" } ?? "")).font(.system(size: 11, design: .monospaced)).foregroundStyle(Theme.muted)
+                Text(p + (item.line.map { ":\($0)" } ?? "")).font(.ui(size: 11)).foregroundStyle(Theme.muted)
             }
             if !item.body.isEmpty { MarkdownView(text: item.body) }
             HStack(spacing: 10) {
                 Button("添加到聊天") { NotificationCenter.default.post(name: .appendToComposer, object: prompt(item)) }
                 if let u = URL(string: item.url), !item.url.isEmpty { Button("在网页上看") { openURL(u) } }
             }
-            .buttonStyle(.plain).font(.system(size: 11)).foregroundStyle(Theme.accent)
+            .buttonStyle(.plain).font(.ui(size: 11)).foregroundStyle(Theme.accent)
         }
         .padding(10)
         .background(Theme.surface1, in: RoundedRectangle(cornerRadius: 10))
@@ -824,7 +824,7 @@ private struct OutlineColumn: View {
 
     var body: some View {
         VStack {
-        if let error { Text(error).font(.caption).foregroundStyle(Theme.destructive) }
+        if let error { Text(error).font(.ui(.caption)).foregroundStyle(Theme.destructive) }
         if loading { ProgressView() }
         if let agentId {
             let snapshot = historyCache.snapshot(history, live: host.timelines[agentId])
@@ -840,8 +840,8 @@ private struct OutlineColumn: View {
                         }
                     } label: {
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(text(r)).lineLimit(3).font(.system(size: 12))
-                            if let t = r.timestamp { Text(formatTimestamp(t)).font(.system(size: 10)).foregroundStyle(Theme.extraMuted) }
+                            Text(text(r)).lineLimit(3).font(.ui(size: 12))
+                            if let t = r.timestamp { Text(formatTimestamp(t)).font(.ui(size: 10)).foregroundStyle(Theme.extraMuted) }
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .contentShape(Rectangle())
@@ -908,7 +908,7 @@ private struct BrowserTab: View {
             if let failure = web.failure {
                 VStack(alignment: .leading, spacing: 8) {
                     Label("网页未能在应用内打开", systemImage: "exclamationmark.triangle")
-                    Text(failure).font(.caption).foregroundStyle(.secondary)
+                    Text(failure).font(.ui(.caption)).foregroundStyle(.secondary)
                     HStack {
                         Button("重试") { if let url = web.externalURL { web.load(url) } }
                         Button("用默认浏览器打开") { if let url = web.externalURL { openURL(url) } }
@@ -1008,7 +1008,7 @@ private struct SetupLogSheet: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack {
-                Text(setup.branchName.map { String(localized: "worktree 初始化 · \($0)", bundle: AppBuild.resources) } ?? String(localized: "worktree 初始化", bundle: AppBuild.resources)).font(.headline)
+                Text(setup.branchName.map { String(localized: "worktree 初始化 · \($0)", bundle: AppBuild.resources) } ?? String(localized: "worktree 初始化", bundle: AppBuild.resources)).font(.ui(.headline))
                 Spacer()
                 Button("完成") { dismiss() }.keyboardShortcut(.cancelAction)
             }
@@ -1022,10 +1022,10 @@ private struct SetupLogSheet: View {
                                 Image(systemName: c.status == "completed" ? "checkmark.circle.fill" : c.status == "failed" ? "xmark.circle.fill" : "circle.dotted")
                                     .foregroundStyle(c.status == "completed" ? Theme.dotSuccess : c.status == "failed" ? Theme.destructive : Theme.muted)
                                     .accessibilityLabel(c.status == "completed" ? "完成" : c.status == "failed" ? "失败" : "未完成")
-                                Text("$ " + c.command).font(.system(size: 12, design: .monospaced))
+                                Text("$ " + c.command).font(.ui(size: 12))
                                 Spacer()
-                                if let ms = c.durationMs { Text(formatDuration(ms / 1000)).font(.caption).foregroundStyle(Theme.muted) }
-                                if let code = c.exitCode, code != 0 { Text("退出码 \(code)").font(.caption).foregroundStyle(Theme.destructive) }
+                                if let ms = c.durationMs { Text(formatDuration(ms / 1000)).font(.ui(.caption)).foregroundStyle(Theme.muted) }
+                                if let code = c.exitCode, code != 0 { Text("退出码 \(code)").font(.ui(.caption)).foregroundStyle(Theme.destructive) }
                             }
                             if !c.log.isEmpty { CodeBlock(code: String(c.log.suffix(8000))) }
                         }
@@ -1079,10 +1079,10 @@ private struct TabChip<Icon: View>: View {
 
     var body: some View {
         HStack(spacing: 6) {
-            icon.font(.system(size: 11)).frame(width: 14, height: 14)
+            icon.font(.ui(size: 11)).frame(width: 14, height: 14)
             Text(title).lineLimit(1).frame(maxWidth: Self.maxTitleWidth, alignment: .leading).fixedSize(horizontal: true, vertical: false)
             Button(action: onClose) {
-                Image(systemName: "xmark").font(.system(size: 9, weight: .semibold))
+                Image(systemName: "xmark").font(.ui(size: 9, weight: .semibold))
                     .frame(width: 16, height: 16)
                     .contentShape(Rectangle())
             }
@@ -1091,7 +1091,7 @@ private struct TabChip<Icon: View>: View {
             .help("关闭标签")
             .accessibilityLabel("关闭标签")
         }
-        .font(.system(size: 12.5))
+        .font(.ui(size: 12.5))
         .foregroundStyle(selected ? Theme.foreground : Theme.muted)
         .padding(.leading, 10).padding(.trailing, 6)
         .frame(height: 30)
@@ -1140,21 +1140,21 @@ private struct DraftTabView: View {
 
     @ViewBuilder private var intro: some View {
         Spacer()
-        Text("要做点什么？").font(.system(size: 26, weight: .semibold))
+        Text("要做点什么？").font(.ui(size: 26, weight: .semibold))
         Text(workspace.name.isEmpty ? workspace.directory : workspace.name)
-            .font(.system(size: 13)).foregroundStyle(Theme.muted).padding(.top, 6)
+            .font(.ui(size: 13)).foregroundStyle(Theme.muted).padding(.top, 6)
         Menu {
             Button("终端") { start(nil) }
             ForEach(Array(host.terminalProfiles.enumerated()), id: \.offset) { _, p in
                 Button(p["name"]?.stringValue ?? "") { start(p) }
             }
         } label: {
-            Label("或者直接开终端", systemImage: "apple.terminal").font(.system(size: 12))
+            Label("或者直接开终端", systemImage: "apple.terminal").font(.ui(size: 12))
         }
         .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
         .foregroundStyle(Theme.muted)
         .padding(.top, 10)
-        if let error { Text(error).font(.caption).foregroundStyle(Theme.destructive) }
+        if let error { Text(error).font(.ui(.caption)).foregroundStyle(Theme.destructive) }
         Spacer()
     }
 

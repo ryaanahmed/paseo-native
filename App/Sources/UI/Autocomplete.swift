@@ -143,8 +143,8 @@ struct SuggestionList: View {
                         HStack { ProgressView().controlSize(.small); Text("正在加载命令…"); Spacer() }.padding(12)
                     } else if let error = model.error {
                         VStack(alignment: .leading, spacing: 8) {
-                            Text("加载命令失败").font(.headline)
-                            Text(error).font(.caption).textSelection(.enabled)
+                            Text("加载命令失败").font(.ui(.headline))
+                            Text(error).font(.ui(.caption)).textSelection(.enabled)
                             Button("重试") { model.retry?() }
                         }.padding(12)
                     }
@@ -152,9 +152,9 @@ struct SuggestionList: View {
                         Button { onPick(s) } label: {
                             HStack(spacing: 10) {
                                 Image(systemName: s.systemImage).frame(width: 18).foregroundStyle(Theme.muted)
-                                Text(s.title).font(.system(size: 13, design: s.systemImage == "doc" || s.systemImage == "folder" ? .monospaced : .default))
+                                Text(s.title).font(.ui(size: 13))
                                     .lineLimit(1)
-                                Text(s.detail).font(.system(size: 12)).foregroundStyle(Theme.muted).lineLimit(1)
+                                Text(s.detail).font(.ui(size: 12)).foregroundStyle(Theme.muted).lineLimit(1)
                                 Spacer(minLength: 0)
                             }
                             .padding(.horizontal, 12)

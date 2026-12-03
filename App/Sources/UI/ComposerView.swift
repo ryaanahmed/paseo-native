@@ -213,7 +213,7 @@ struct ComposerView: View {
                         .accessibilityLabel("移出队列")
                 }
                 .buttonStyle(.plain)
-                .font(.system(size: 12))
+                .font(.ui(size: 12))
                 .padding(.horizontal, 14).padding(.vertical, 6)
                 .compatibleGlassEffect(in: Capsule())
             }
@@ -436,7 +436,7 @@ private struct ComposerSubagents: View {
                     ForEach(descendants, id: \.agent.id) { sub, subHost, depth in
                         HStack(spacing: 0) {
                             if depth > 0 {
-                                Image(systemName: "arrow.turn.down.right").font(.system(size: 10)).foregroundStyle(Theme.muted)
+                                Image(systemName: "arrow.turn.down.right").font(.ui(size: 10)).foregroundStyle(Theme.muted)
                                     .padding(.leading, 14 + CGFloat(depth - 1) * 16).padding(.trailing, -8)
                             }
                             SubagentRowButton(label: sub.displayTitle, detail: sub.status == .running ? String(localized: "运行中", bundle: AppBuild.resources) : nil,
@@ -582,7 +582,7 @@ struct FeatureChip: View {
         if feature.isToggle, inSheet {
             Toggle(isOn: Binding(get: { feature.boolValue }, set: { onChange(.bool($0)) })) {
                 HStack(spacing: 12) {
-                    Image(systemName: "bolt").font(.system(size: 15)).foregroundStyle(Theme.accent).frame(width: 24)
+                    Image(systemName: "bolt").font(.ui(size: 15)).foregroundStyle(Theme.accent).frame(width: 24)
                     Text(feature.label)
                 }
             }
@@ -622,13 +622,13 @@ struct SubagentRowButton<Icon: View>: View {
                 icon.frame(width: 16)
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 6) {
-                        Text(label).font(.system(size: 13)).lineLimit(1)
+                        Text(label).font(.ui(size: 13)).lineLimit(1)
                         if let tag {
-                            Label(tag, systemImage: "desktopcomputer").font(.system(size: 11)).foregroundStyle(Theme.muted)
+                            Label(tag, systemImage: "desktopcomputer").font(.ui(size: 11)).foregroundStyle(Theme.muted)
                                 .lineLimit(1).fixedSize()
                         }
                     }
-                    if let detail { Text(detail).font(.system(size: 11)).foregroundStyle(Theme.muted).lineLimit(1) }
+                    if let detail { Text(detail).font(.ui(size: 11)).foregroundStyle(Theme.muted).lineLimit(1) }
                 }
                 Spacer(minLength: 0)
             }
@@ -694,28 +694,28 @@ struct PastedTextAttachmentCard: View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .top, spacing: 10) {
                 Image(systemName: "doc.text")
-                    .font(.system(size: 19)).foregroundStyle(Theme.accentBright)
+                    .font(.ui(size: 19)).foregroundStyle(Theme.accentBright)
                     .frame(width: 36, height: 40)
                     .background(Theme.accent.opacity(0.08), in: RoundedRectangle(cornerRadius: 7))
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(item.name).font(.system(size: 13, weight: .medium)).lineLimit(1)
+                    Text(item.name).font(.ui(size: 13, weight: .medium)).lineLimit(1)
                     HStack(spacing: 5) {
                         Text("TXT").fontWeight(.medium)
                         Text("·")
                         Text(ByteCountFormatter.string(fromByteCount: Int64(attachment.data.count), countStyle: .file))
                         if !item.done, item.error == nil { ProgressView().controlSize(.mini) }
-                    }.font(.system(size: 11)).foregroundStyle(Theme.muted)
+                    }.font(.ui(size: 11)).foregroundStyle(Theme.muted)
                 }
                 Spacer(minLength: 0)
-                Button(action: remove) { Image(systemName: "xmark").font(.system(size: 10, weight: .semibold)).frame(width: 20, height: 20) }
+                Button(action: remove) { Image(systemName: "xmark").font(.ui(size: 10, weight: .semibold)).frame(width: 20, height: 20) }
                     .buttonStyle(.plain).foregroundStyle(Theme.muted).accessibilityLabel("移除附件")
             }
             HStack(spacing: 8) {
                 Text(item.error ?? attachment.preview)
-                    .font(.system(size: 11)).foregroundStyle(item.error == nil ? Theme.muted : Theme.destructive)
+                    .font(.ui(size: 11)).foregroundStyle(item.error == nil ? Theme.muted : Theme.destructive)
                     .lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
                 if item.error != nil, let retry {
-                    Button("重试", action: retry).font(.system(size: 11)).buttonStyle(.plain).foregroundStyle(Theme.accentBright)
+                    Button("重试", action: retry).font(.ui(size: 11)).buttonStyle(.plain).foregroundStyle(Theme.accentBright)
                 }
             }
         }
@@ -753,12 +753,12 @@ struct UploadTray: View {
                         Button { remove(item) } label: { Image(systemName: "xmark") }.buttonStyle(.plain)
                             .accessibilityLabel("移除附件")
                     }
-                    .font(.system(size: 12))
+                    .font(.ui(size: 12))
                     .padding(.horizontal, 10).frame(height: 28)
                     .background(Theme.surface2, in: Capsule())
                     .help(item.error ?? item.name)
                     if let error = item.error {
-                        Text(error).font(.caption2).foregroundStyle(Theme.destructive)
+                        Text(error).font(.ui(.caption2)).foregroundStyle(Theme.destructive)
                             .frame(maxWidth: 280, alignment: .leading).fixedSize(horizontal: false, vertical: true)
                     }
                     }
@@ -864,7 +864,7 @@ struct DraftComposerView: View {
                     Button { app.forkDraft = nil } label: { Image(systemName: "xmark") }.buttonStyle(.plain)
                         .accessibilityLabel("取消带上下文")
                 }
-                .font(.system(size: 12))
+                .font(.ui(size: 12))
                 .foregroundStyle(Theme.muted)
                 .padding(.horizontal, 14).frame(height: 28)
                 .compatibleGlassEffect(in: Capsule())
@@ -1180,8 +1180,8 @@ struct ModelMenu: View {
                         Button { onSelect(id); browsing = false; query = "" } label: {
                             HStack {
                                 VStack(alignment: .leading, spacing: 1) {
-                                    Text(m["label"]?.stringValue ?? id).font(.system(size: 13))
-                                    if let d = m["description"]?.stringValue { Text(d).font(.system(size: 11)).foregroundStyle(Theme.muted).lineLimit(1) }
+                                    Text(m["label"]?.stringValue ?? id).font(.ui(size: 13))
+                                    if let d = m["description"]?.stringValue { Text(d).font(.ui(size: 11)).foregroundStyle(Theme.muted).lineLimit(1) }
                                 }
                                 Spacer()
                                 if id == selection { Image(systemName: "checkmark").foregroundStyle(Theme.accent) }
@@ -1295,7 +1295,7 @@ struct ControlLabel: View {
     private var row: some View {
         HStack(spacing: 12) {
             Image(systemName: systemImage)
-                .font(.system(size: 15))
+                .font(.ui(size: 15))
                 .foregroundStyle(Theme.accent)
                 .frame(width: 24)
             Text(rowTitle ?? title).foregroundStyle(.primary)
@@ -1304,21 +1304,21 @@ struct ControlLabel: View {
                 Text(title).foregroundStyle(Theme.muted).lineLimit(1)
             }
             if chevron {
-                Image(systemName: "chevron.up.chevron.down").font(.system(size: 11, weight: .medium)).foregroundStyle(Theme.muted)
+                Image(systemName: "chevron.up.chevron.down").font(.ui(size: 11, weight: .medium)).foregroundStyle(Theme.muted)
             }
         }
-        .font(.body)
+        .font(.ui(.body))
         .frame(maxWidth: .infinity, minHeight: 32, alignment: .leading)
         .contentShape(Rectangle())
     }
 
     private var capsule: some View {
         HStack(spacing: 4) {
-            Image(systemName: systemImage).font(.system(size: 11))
+            Image(systemName: systemImage).font(.ui(size: 11))
             Text(title).lineLimit(1)
-            if chevron { Image(systemName: "chevron.down").font(.system(size: 8, weight: .semibold)).opacity(0.6) }
+            if chevron { Image(systemName: "chevron.down").font(.ui(size: 8, weight: .semibold)).opacity(0.6) }
         }
-        .font(.system(size: 12, weight: .medium))
+        .font(.ui(size: 12, weight: .medium))
         .foregroundStyle(on ? Theme.accent : Theme.muted)
         .padding(.horizontal, 8)
         .frame(height: 26)
@@ -1334,7 +1334,7 @@ struct Chip<Content: View>: View {
 
     var body: some View {
         HStack(spacing: 5) { content }
-            .font(.system(size: 12, weight: .medium))
+            .font(.ui(size: 12, weight: .medium))
             .foregroundStyle(Theme.muted)
             .padding(.horizontal, 12)
             .frame(height: 28)
@@ -1421,7 +1421,7 @@ struct ComposerShell<Chips: View, Controls: View, Trailing: View>: View {
     var body: some View {
         CompatibleGlassEffectContainer {
             VStack(alignment: .leading, spacing: 8) {
-                if let error { Text(error).font(.caption).foregroundStyle(Theme.destructive).padding(.leading, 8) }
+                if let error { Text(error).font(.ui(.caption)).foregroundStyle(Theme.destructive).padding(.leading, 8) }
                 if let autocomplete, autocomplete.isActive {
                     SuggestionList(model: autocomplete) { onPick?($0) }
                 }
@@ -1491,7 +1491,7 @@ struct ComposerShell<Chips: View, Controls: View, Trailing: View>: View {
                             Button("全屏编辑", systemImage: "arrow.up.left.and.arrow.down.right") { fullscreen = true }
                             #endif
                         } label: {
-                            Image(systemName: "plus").font(.system(size: 15, weight: .medium)).frame(width: 28, height: 28)
+                            Image(systemName: "plus").font(.ui(size: 15, weight: .medium)).frame(width: 28, height: 28)
                                 .foregroundStyle(Theme.muted)
                         }
                         .menuOrder(.fixed)
@@ -1538,10 +1538,10 @@ struct ComposerShell<Chips: View, Controls: View, Trailing: View>: View {
         }
         .sheet(isPresented: $fullscreen) {
             VStack(spacing: 0) {
-                TextEditor(text: $text).font(.system(size: Theme.content)).padding(12)
+                TextEditor(text: $text).font(.ui(size: Theme.content)).padding(12)
                 Divider()
                 HStack {
-                    Text("\(text.count) 字").font(.system(size: 12)).foregroundStyle(Theme.muted)
+                    Text("\(text.count) 字").font(.ui(size: 12)).foregroundStyle(Theme.muted)
                     Spacer()
                     Button("完成") { fullscreen = false }.keyboardShortcut(.cancelAction)
                     Button("发送") { fullscreen = false; onSubmit() }.keyboardShortcut(.return, modifiers: .command).buttonStyle(.borderedProminent)
@@ -1593,7 +1593,7 @@ struct ComposerShell<Chips: View, Controls: View, Trailing: View>: View {
             Divider()
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
-                    if let forgeError { Text(forgeError).font(.caption).foregroundStyle(Theme.destructive).padding(10) }
+                    if let forgeError { Text(forgeError).font(.ui(.caption)).foregroundStyle(Theme.destructive).padding(10) }
                     ForEach(forgeResults) { item in
                         Button {
                             uploads?.wrappedValue.append(UploadItem(name: "#\(item.number) " + item.title,
@@ -1603,18 +1603,18 @@ struct ComposerShell<Chips: View, Controls: View, Trailing: View>: View {
                             HStack(spacing: 8) {
                                 Image(systemName: item.isChangeRequest ? "arrow.triangle.pull" : "smallcircle.filled.circle")
                                     .foregroundStyle(item.state.lowercased() == "open" ? Theme.dotSuccess : Theme.muted)
-                                Text("#\(item.number)").font(.system(size: 12, design: .monospaced)).foregroundStyle(Theme.muted)
+                                Text("#\(item.number)").font(.ui(size: 12)).foregroundStyle(Theme.muted)
                                 Text(item.title).lineLimit(1)
                                 Spacer()
                             }
-                            .font(.system(size: 13))
+                            .font(.ui(size: 13))
                             .padding(.horizontal, 10).padding(.vertical, 6)
                             .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
                     }
                     if forgeResults.isEmpty && forgeError == nil {
-                        Text(forgeQuery.isEmpty ? "输入关键词搜索" : "没有结果").font(.caption).foregroundStyle(Theme.muted).padding(10)
+                        Text(forgeQuery.isEmpty ? "输入关键词搜索" : "没有结果").font(.ui(.caption)).foregroundStyle(Theme.muted).padding(10)
                     }
                 }
             }
@@ -1682,7 +1682,7 @@ struct RoundButton: View {
             ZStack {
                 Circle().fill(fill)
                 if busy { ProgressView().controlSize(.mini).tint(.white) }
-                else { Image(systemName: systemImage).font(.system(size: 13, weight: .bold)).foregroundStyle(.white) }
+                else { Image(systemName: systemImage).font(.ui(size: 13, weight: .bold)).foregroundStyle(.white) }
             }
             .frame(width: 32, height: 32)
         }
@@ -1726,7 +1726,7 @@ private struct BackgroundTaskRow: View {
         HStack(alignment: .top, spacing: 10) {
             icon.frame(width: 16).padding(.top, 2)
             VStack(alignment: .leading, spacing: 3) {
-                Text(task.command).font(.system(size: 12, design: .monospaced)).lineLimit(2)
+                Text(task.command).font(.ui(size: 12)).lineLimit(2)
                 Group {
                     if task.state == .running, let start = task.startedAt {
                         // 每 30 秒刷新「已运行」。
@@ -1737,7 +1737,7 @@ private struct BackgroundTaskRow: View {
                         Text([stateLabel, task.summary].compactMap { $0 }.joined(separator: " · "))
                     }
                 }
-                .font(.system(size: 11)).foregroundStyle(Theme.muted).lineLimit(2)
+                .font(.ui(size: 11)).foregroundStyle(Theme.muted).lineLimit(2)
             }
             Spacer(minLength: 0)
         }

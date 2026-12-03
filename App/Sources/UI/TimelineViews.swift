@@ -370,10 +370,10 @@ private struct TurnSummaryView: View {
             } } label: {
                 HStack(spacing: 4) {
                     Text(label).lineLimit(1).truncationMode(.middle)
-                    Image(systemName: "chevron.right").font(.system(size: 11, weight: .semibold))
+                    Image(systemName: "chevron.right").font(.ui(size: 11, weight: .semibold))
                         .rotationEffect(.degrees(expanded ? 90 : 0))
                 }
-                .font(.system(size: Theme.base))
+                .font(.ui(size: Theme.base))
                 .foregroundStyle(Theme.muted)
                 .contentShape(Rectangle())
             }
@@ -613,7 +613,7 @@ struct MessageSenderButton: View {
     /// 跨会话卡片的标题：把来源名放进整句（如「…」发来消息），名字用强调色表示可点；nil 时是用户消息下的「由…发送」。
     var phrase: ((String) -> String)? = nil
     /// 整句的字体和颜色（工具步骤里用更小、更淡的字）。
-    var phraseFont: Font = .system(size: 13, weight: .medium)
+    var phraseFont: Font = .ui(size: 13, weight: .medium)
     var phraseColor: Color = Theme.foreground
     var phraseLineLimit = 2
     @Environment(\.messageSender) private var lookup
@@ -648,7 +648,7 @@ struct MessageSenderButton: View {
                     .contentShape(Rectangle())
             } else {
                 Label("由「\(fullName)」发送", systemImage: "bubble.left.and.text.bubble.right")
-                    .font(.system(size: 11)).foregroundStyle(Theme.muted)
+                    .font(.ui(size: 11)).foregroundStyle(Theme.muted)
                     .lineLimit(2).multilineTextAlignment(textAlignment)
                     .padding(.vertical, 6)
                     #if os(iOS)
@@ -706,7 +706,7 @@ struct MessageSenderDetails: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     Text(fetchedName ?? source?.name ?? sender["title"]?.stringValue ?? sender["id"]?.stringValue ?? String(localized: "其他会话", bundle: AppBuild.resources))
-                        .font(.headline).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                        .font(.ui(.headline)).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
                     if let host { Text(host.label).foregroundStyle(Theme.muted) }
                     if host == nil {
                         Text("发送方主机尚未添加。请先从侧栏添加对应主机。")
@@ -824,7 +824,7 @@ struct UserBubble: View {
 
     private func senderLabel(_ name: String) -> some View {
         Label("由「\(name)」发送", systemImage: "bubble.left.and.text.bubble.right")
-            .font(.system(size: 11)).foregroundStyle(Theme.muted)
+            .font(.ui(size: 11)).foregroundStyle(Theme.muted)
             .lineLimit(2).multilineTextAlignment(.trailing)
             .contentShape(Rectangle())
     }
@@ -861,14 +861,14 @@ struct UserBubble: View {
                         MarkdownView(text: text, renderMedia: false)
                     } else {
                         Text({ var a = AttributedString(text); highlight(&a, findQuery); return a }())
-                        .font(.system(size: Theme.content))
+                        .font(.ui(size: Theme.content))
                         .lineSpacing(MarkdownView.lineSpacing)
                         .textSelection(.enabled)
                         .lineLimit(long && !expanded && findQuery.isEmpty ? Self.foldLines : nil)
                     }
                     if long && !hasTable {
                         Button(expanded ? "收起" : "显示全部") { withAnimation(.snappy(duration: 0.2)) { expanded.toggle() } }
-                            .buttonStyle(.plain).font(.system(size: 12)).foregroundStyle(Theme.accent)
+                            .buttonStyle(.plain).font(.ui(size: 12)).foregroundStyle(Theme.accent)
                     }
                 }
                 .padding(.horizontal, 16).padding(.vertical, 12)
@@ -899,7 +899,7 @@ struct PendingStartView: View {
                 UserBubble(text: pending.text, pending: true)
                 HStack(spacing: 8) {
                     ProgressView().controlSize(.small)
-                    Text("正在启动会话…").font(.system(size: 13)).foregroundStyle(Theme.muted)
+                    Text("正在启动会话…").font(.ui(size: 13)).foregroundStyle(Theme.muted)
                     Spacer()
                 }
                 .padding(.top, 8)
@@ -961,7 +961,7 @@ private struct RowView: View {
                     if !row.isPending { MessageMenu(text: text, messageId: row.id) }
                     if let t = row.timestamp { Text(row.isPending ? String(localized: "发送中…", bundle: AppBuild.resources) : formatTimestamp(t)) }
                 }
-                .font(.system(size: 11))
+                .font(.ui(size: 11))
                 .foregroundStyle(Theme.extraMuted)
             }
             .padding(.top, 16)
@@ -970,7 +970,7 @@ private struct RowView: View {
                 MarkdownView(text: text, continuousSelection: true)
                 if footer {
                     HStack(spacing: 14) { footerActions(text: text, messageId: messageId) }
-                    .font(.system(size: 12))
+                    .font(.ui(size: 12))
                     .foregroundStyle(Theme.extraMuted)
                 }
             }
@@ -1003,7 +1003,7 @@ private struct RowView: View {
                 Text(status == "loading" ? String(localized: "正在压缩上下文…", bundle: AppBuild.resources)
                      : (trigger == "manual" ? String(localized: "已手动压缩上下文", bundle: AppBuild.resources) : trigger == "auto" ? String(localized: "已自动压缩上下文", bundle: AppBuild.resources) : String(localized: "上下文已压缩", bundle: AppBuild.resources))
                         + (preTokens.map { String(localized: "（压缩前 \(formatTokens($0))）", bundle: AppBuild.resources) } ?? ""))
-                    .font(.caption).foregroundStyle(Theme.muted)
+                    .font(.ui(.caption)).foregroundStyle(Theme.muted)
                 VStack { Divider() }
             }
         case .plugin(_, let pluginId, let kind, _, let data):
@@ -1057,13 +1057,13 @@ struct ToolGroupView: View {
         VStack(alignment: .leading, spacing: 4) {
             Button { withAnimation(.snappy(duration: 0.2)) { toggleExpanded() } } label: {
                 HStack(spacing: 8) {
-                    Image(systemName: "brain").font(.system(size: 15, weight: .light)).frame(width: 18)
+                    Image(systemName: "brain").font(.ui(size: 15, weight: .light)).frame(width: 18)
                         .foregroundStyle(Theme.muted)
-                    Text(streaming ? "思考中…" : "思考").font(.system(size: Theme.base, weight: .semibold))
+                    Text(streaming ? "思考中…" : "思考").font(.ui(size: Theme.base, weight: .semibold))
                         .foregroundStyle(Theme.foreground.opacity(0.75))
                     if !expanded {
                         Text(text.split(whereSeparator: \.isNewline).first.map(String.init) ?? "")
-                            .font(.system(size: Theme.base)).lineLimit(1).truncationMode(.tail)
+                            .font(.ui(size: Theme.base)).lineLimit(1).truncationMode(.tail)
                             .foregroundStyle(Theme.muted)
                     }
                     Spacer(minLength: 0)
@@ -1072,7 +1072,7 @@ struct ToolGroupView: View {
             }
             .buttonStyle(.plain)
             if expanded, !text.isEmpty {
-                Text(text).font(.system(size: Theme.base)).foregroundStyle(Theme.muted)
+                Text(text).font(.ui(size: Theme.base)).foregroundStyle(Theme.muted)
                     .lineSpacing(3).textSelection(.enabled)
                     .padding(.leading, 26)
                     .transition(.opacity)
@@ -1087,19 +1087,19 @@ struct ToolGroupView: View {
                     icon
                     if let command {
                         // A command line is data, not a heading: one quiet monospaced line.
-                        Text(isBackground ? "后台运行" : "运行").font(.system(size: Theme.base, weight: .semibold))
+                        Text(isBackground ? "后台运行" : "运行").font(.ui(size: Theme.base, weight: .semibold))
                             .foregroundStyle(Theme.foreground.opacity(0.75))
                         Text(command).lineLimit(1).truncationMode(.tail)
-                            .font(.system(size: Theme.code, design: .monospaced))
+                            .font(.ui(size: Theme.code))
                             .foregroundStyle(Theme.muted)
                     } else if headerAction == nil {
                         Text(summary).lineLimit(1).truncationMode(.middle)
-                            .font(.system(size: Theme.base, weight: .semibold))
+                            .font(.ui(size: Theme.base, weight: .semibold))
                             .foregroundStyle(Theme.foreground.opacity(0.75))
                     }
                     Spacer(minLength: 0)
                 }
-                .font(.system(size: Theme.base))
+                .font(.ui(size: Theme.base))
                 .foregroundStyle(Theme.muted)
                 .contentShape(Rectangle())
             }
@@ -1136,7 +1136,7 @@ struct ToolGroupView: View {
             ProgressView().controlSize(.small).scaleEffect(0.75).frame(width: 18, height: 18)
         } else {
             // 工具失败多是命令非零退出等常态（agent 会自己处理），不算会话出错：全灰，只靠图标形状区分。
-            Image(systemName: failed ? "exclamationmark.circle" : "checkmark.circle").font(.system(size: 17, weight: .light)).frame(width: 18)
+            Image(systemName: failed ? "exclamationmark.circle" : "checkmark.circle").font(.ui(size: 17, weight: .light)).frame(width: 18)
                 .foregroundStyle(Theme.muted)
         }
     }
@@ -1245,20 +1245,20 @@ struct ToolDetailView: View {
         VStack(alignment: .leading, spacing: 4) {
             if showHeader {
                 if let action = row.item.paseoAgentAction {
-                    PaseoAgentActionLabel(action: action, font: .system(size: Theme.code), color: Theme.muted)
+                    PaseoAgentActionLabel(action: action, font: .ui(size: Theme.code), color: Theme.muted)
                 } else {
-                    Text(row.item.toolSummary).font(.system(size: Theme.code)).foregroundStyle(Theme.muted).lineLimit(1)
+                    Text(row.item.toolSummary).font(.ui(size: Theme.code)).foregroundStyle(Theme.muted).lineLimit(1)
                 }
             }
             switch row.item {
             case .reasoning(let text):
-                Text(text).font(.system(size: Theme.base)).foregroundStyle(Theme.muted).textSelection(.enabled)
+                Text(text).font(.ui(size: Theme.base)).foregroundStyle(Theme.muted).textSelection(.enabled)
             case .toolCall(_, _, _, let detail, let error, _):
                 detailView(detail)
                 // daemon 有时把 error 发成 JSON null，别显示成字面量「null」。
                 if let error, error != .null {
                     Text(error["message"]?.stringValue ?? error.description)
-                        .font(.system(size: Theme.code, design: .monospaced)).foregroundStyle(Theme.muted)
+                        .font(.ui(size: Theme.code)).foregroundStyle(Theme.muted)
                 }
             default:
                 EmptyView()
@@ -1284,13 +1284,13 @@ struct ToolDetailView: View {
             if let result { MarkdownView(text: String(result.prefix(4000))) }
         case .subAgent(let description, let log):
             VStack(alignment: .leading, spacing: 4) {
-                if let description { Text(description).font(.system(size: Theme.base)) }
+                if let description { Text(description).font(.ui(size: Theme.base)) }
                 if let log, !log.isEmpty {
                     // The log is one action per line; show the latest ones.
                     let lines = log.split(separator: "\n").suffix(40)
                     VStack(alignment: .leading, spacing: 1) {
                         ForEach(Array(lines.enumerated()), id: \.offset) { _, l in
-                            Text(l).font(.system(size: Theme.code, design: .monospaced)).foregroundStyle(Theme.muted).lineLimit(1)
+                            Text(l).font(.ui(size: Theme.code)).foregroundStyle(Theme.muted).lineLimit(1)
                         }
                     }
                 }
@@ -1318,7 +1318,7 @@ private struct UnknownToolDetail: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             if showsTarget, let id = input?["agentId"]?.stringValue ?? input?["agent_id"]?.stringValue, let title = agentTitle?.lookup(id) {
-                Label("目标会话「\(title)」", systemImage: "bubble.left").font(.system(size: Theme.base)).foregroundStyle(Theme.muted)
+                Label("目标会话「\(title)」", systemImage: "bubble.left").font(.ui(size: Theme.base)).foregroundStyle(Theme.muted)
             }
             if let input, input != .null {
                 section("输入") {
@@ -1331,7 +1331,7 @@ private struct UnknownToolDetail: View {
                                 }
                             }
                         }
-                        .font(.system(size: Theme.code, design: .monospaced))
+                        .font(.ui(size: Theme.code))
                     } else {
                         CodeBlock(code: pretty(input))
                     }
@@ -1359,7 +1359,7 @@ private struct UnknownToolDetail: View {
 
     private func section<C: View>(_ title: String, @ViewBuilder _ content: () -> C) -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text(title).font(.system(size: 11, weight: .semibold)).foregroundStyle(Theme.extraMuted)
+            Text(title).font(.ui(size: 11, weight: .semibold)).foregroundStyle(Theme.extraMuted)
             content()
         }
     }
@@ -1407,7 +1407,7 @@ struct DiffView: View {
                         .background(background(line))
                 }
             }
-            .font(.system(size: Theme.code, design: .monospaced))
+            .font(.ui(size: Theme.code))
             .padding(.vertical, 6)
         }
         .background(Theme.surface2, in: RoundedRectangle(cornerRadius: 8))
@@ -1442,10 +1442,10 @@ struct PlanCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Label("计划", systemImage: "list.bullet.clipboard").font(.system(size: Theme.base, weight: .medium)).foregroundStyle(Theme.muted)
+                Label("计划", systemImage: "list.bullet.clipboard").font(.ui(size: Theme.base, weight: .medium)).foregroundStyle(Theme.muted)
                 Spacer()
                 if let (label, color) = statusLabel {
-                    Text(label).font(.system(size: 11, weight: .semibold)).foregroundStyle(color)
+                    Text(label).font(.ui(size: 11, weight: .semibold)).foregroundStyle(color)
                         .padding(.horizontal, 7).padding(.vertical, 2).background(color.opacity(0.12), in: Capsule())
                 }
             }
@@ -1487,9 +1487,9 @@ struct TodoCard: View {
                     if let current = items.first(where: { $0.status == "in_progress" }) {
                         Text("· " + current.text).lineLimit(1)
                     }
-                    Image(systemName: "chevron.right").font(.system(size: 9, weight: .semibold)).rotationEffect(.degrees(expanded ? 90 : 0))
+                    Image(systemName: "chevron.right").font(.ui(size: 9, weight: .semibold)).rotationEffect(.degrees(expanded ? 90 : 0))
                 }
-                .font(.system(size: Theme.base)).foregroundStyle(Theme.muted)
+                .font(.ui(size: Theme.base)).foregroundStyle(Theme.muted)
             }
             .buttonStyle(.plain)
             if expanded {
@@ -1500,7 +1500,7 @@ struct TodoCard: View {
                         Image(systemName: item.completed ? "checkmark.circle.fill" : item.status == "in_progress" ? "circle.dotted" : "circle")
                             .foregroundStyle(item.completed ? Theme.dotSuccess : Theme.muted)
                     }
-                    .font(.system(size: Theme.base))
+                    .font(.ui(size: Theme.base))
                 }
                 .padding(.leading, 20)
             }
@@ -1514,7 +1514,7 @@ struct Banner: View {
 
     var body: some View {
         Label(message, systemImage: level == "error" ? "xmark.octagon" : level == "warning" ? "exclamationmark.triangle" : "info.circle")
-            .font(.system(size: Theme.base))
+            .font(.ui(size: Theme.base))
             .foregroundStyle(level == "error" ? Theme.destructive : level == "warning" ? Theme.dotWarning : Theme.muted)
             .padding(10)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -1621,9 +1621,9 @@ struct CrossSessionMessageCard: View {
                     Button { withAnimation(.snappy(duration: 0.2)) { expanded = true } } label: {
                         HStack(spacing: 4) {
                             Text(Self.preview(content)).lineLimit(1)
-                            Image(systemName: "chevron.right").font(.system(size: 9, weight: .semibold))
+                            Image(systemName: "chevron.right").font(.ui(size: 9, weight: .semibold))
                         }
-                        .font(.system(size: 12)).foregroundStyle(Theme.muted)
+                        .font(.ui(size: 12)).foregroundStyle(Theme.muted)
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
@@ -1638,7 +1638,7 @@ struct CrossSessionMessageCard: View {
                     VStack(alignment: .leading, spacing: 12) {
                         if !content.note.isEmpty { MarkdownView(text: content.note, renderMedia: false, continuousSelection: true) }
                         if let response = content.response {
-                            Text("最后回复").font(.system(size: 11)).foregroundStyle(Theme.muted)
+                            Text("最后回复").font(.ui(size: 11)).foregroundStyle(Theme.muted)
                             MarkdownView(text: response, renderMedia: false, continuousSelection: true)
                         }
                         if !content.trailing.isEmpty { MarkdownView(text: content.trailing, renderMedia: false, continuousSelection: true) }
@@ -1653,7 +1653,7 @@ struct CrossSessionMessageCard: View {
                     }
                     if clipped || showingAll {
                         Button(showingAll ? "收起" : "显示全部") { withAnimation(.snappy(duration: 0.2)) { showingAll.toggle() } }
-                            .buttonStyle(.plain).font(.system(size: 12)).foregroundStyle(Theme.accentBright)
+                            .buttonStyle(.plain).font(.ui(size: 12)).foregroundStyle(Theme.accentBright)
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -1667,20 +1667,20 @@ struct CrossSessionMessageCard: View {
 
     private var header: some View {
         HStack(alignment: .firstTextBaseline, spacing: 6) {
-            Image(systemName: icon.name).font(.system(size: 13)).foregroundStyle(icon.color)
+            Image(systemName: icon.name).font(.ui(size: 13)).foregroundStyle(icon.color)
             if let sender = message["sender"] {
                 MessageSenderButton(sender: sender, textAlignment: .leading, phrase: phrase)
             } else {
-                Text(phrase(String(localized: "其他会话", bundle: AppBuild.resources))).font(.system(size: 13, weight: .medium))
+                Text(phrase(String(localized: "其他会话", bundle: AppBuild.resources))).font(.ui(size: 13, weight: .medium))
             }
             if let timestamp {
-                Text(formatTimestamp(timestamp)).font(.system(size: 12)).foregroundStyle(Theme.extraMuted)
+                Text(formatTimestamp(timestamp)).font(.ui(size: 12)).foregroundStyle(Theme.extraMuted)
                     .lineLimit(1).fixedSize()
             }
             Spacer(minLength: 8)
             if canFold && expanded && findQuery.isEmpty {
                 Button("收起") { withAnimation(.snappy(duration: 0.2)) { expanded = false } }
-                    .buttonStyle(.plain).font(.system(size: 12)).foregroundStyle(Theme.muted)
+                    .buttonStyle(.plain).font(.ui(size: 12)).foregroundStyle(Theme.muted)
             }
             Menu {
                 Button("复制内容", systemImage: "doc.on.doc") {
@@ -1928,7 +1928,7 @@ extension EnvironmentValues {
 /// 工具步骤里的「查看「…」的状态」：会话名可点；名字没解析到时退回短 id。
 struct PaseoAgentActionLabel: View {
     let action: PaseoAgentAction
-    var font: Font = .system(size: Theme.base, weight: .semibold)
+    var font: Font = .ui(size: Theme.base, weight: .semibold)
     var color: Color = Theme.foreground.opacity(0.75)
     @Environment(\.messageSender) private var lookup
     @Environment(\.peerServers) private var peerServers
@@ -2175,11 +2175,11 @@ struct OutgoingMessageCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Image(systemName: failed ? "xmark.circle.fill" : message.creates ? "plus.bubble.fill" : "paperplane.fill").font(.system(size: 13))
+                Image(systemName: failed ? "xmark.circle.fill" : message.creates ? "plus.bubble.fill" : "paperplane.fill").font(.ui(size: 13))
                     .foregroundStyle(failed ? Theme.dotDanger : Theme.accentBright)
                 MessageSenderButton(sender: target, textAlignment: .leading, phrase: phrase)
                 if let timestamp {
-                    Text(formatTimestamp(timestamp)).font(.system(size: 12)).foregroundStyle(Theme.extraMuted)
+                    Text(formatTimestamp(timestamp)).font(.ui(size: 12)).foregroundStyle(Theme.extraMuted)
                         .lineLimit(1).fixedSize()
                 }
                 Spacer(minLength: 8)
@@ -2207,15 +2207,15 @@ struct OutgoingMessageCard: View {
                     }
                 if clipped || showingAll {
                     Button(showingAll ? "收起" : "显示全部") { withAnimation(.snappy(duration: 0.2)) { showingAll.toggle() } }
-                        .buttonStyle(.plain).font(.system(size: 12)).foregroundStyle(Theme.accentBright)
+                        .buttonStyle(.plain).font(.ui(size: 12)).foregroundStyle(Theme.accentBright)
                 }
             } else if let file = message.file {
                 Text(fileMissing ? String(localized: "内容在文件 \(file)，已读不到", bundle: AppBuild.resources) : String(localized: "内容在文件 \(file)", bundle: AppBuild.resources))
-                    .font(.system(size: 12)).foregroundStyle(Theme.muted).textSelection(.enabled)
+                    .font(.ui(size: 12)).foregroundStyle(Theme.muted).textSelection(.enabled)
             }
             if failed, let reason = shellFailure ?? error.flatMap({ $0 == .null ? nil : $0["message"]?.stringValue ?? $0.stringValue ?? $0.description }) {
                 Text(reason)
-                    .font(.system(size: Theme.code, design: .monospaced)).foregroundStyle(Theme.muted)
+                    .font(.ui(size: Theme.code)).foregroundStyle(Theme.muted)
                     .lineLimit(6).textSelection(.enabled)
             }
         }

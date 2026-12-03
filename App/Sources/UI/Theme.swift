@@ -8,10 +8,12 @@ import SwiftUI
 #if os(macOS)
 import AppKit
 typealias PlatformColor = NSColor
+typealias PlatformFont = NSFont
 typealias PlatformView = NSView
 #else
 import UIKit
 typealias PlatformColor = UIColor
+typealias PlatformFont = UIFont
 typealias PlatformView = UIView
 #endif
 
@@ -99,6 +101,64 @@ enum Theme {
     }
 }
 
+/// The interface face: the buffer font the owner uses in Zed, or the system monospaced font where that font
+/// is not installed (iPhone, iPad, another Mac). Characters the face lacks, such as CJK, fall back through
+/// the system's cascade list.
+enum AppFont {
+    static let zedBufferFamily = "Consolas"
+    static let zedFontInstalled: Bool = PlatformFont(name: zedBufferFamily, size: 12) != nil
+
+    /// AppKit / UIKit text views. A weight the family does not have resolves to its nearest face.
+    static func platform(size: CGFloat, weight: PlatformFont.Weight = .regular) -> PlatformFont {
+        guard zedFontInstalled else { return PlatformFont.monospacedSystemFont(ofSize: size, weight: weight) }
+        #if os(macOS)
+        let descriptor = NSFontDescriptor(fontAttributes: [.family: zedBufferFamily, .traits: [NSFontDescriptor.TraitKey.weight: weight.rawValue]])
+        return NSFont(descriptor: descriptor, size: size) ?? NSFont(name: zedBufferFamily, size: size)!
+        #else
+        let descriptor = UIFontDescriptor(fontAttributes: [.family: zedBufferFamily, .traits: [UIFontDescriptor.TraitKey.weight: weight.rawValue]])
+        return UIFont(descriptor: descriptor, size: size)
+        #endif
+    }
+
+    /// The platform's size for a text style, so styled text keeps the system's proportions.
+    static func size(of style: Font.TextStyle) -> CGFloat {
+        #if os(macOS)
+        let platformStyle: NSFont.TextStyle
+        #else
+        let platformStyle: UIFont.TextStyle
+        #endif
+        switch style {
+        case .largeTitle: platformStyle = .largeTitle
+        case .title: platformStyle = .title1
+        case .title2: platformStyle = .title2
+        case .title3: platformStyle = .title3
+        case .headline: platformStyle = .headline
+        case .subheadline: platformStyle = .subheadline
+        case .callout: platformStyle = .callout
+        case .footnote: platformStyle = .footnote
+        case .caption: platformStyle = .caption1
+        case .caption2: platformStyle = .caption2
+        default: platformStyle = .body
+        }
+        return PlatformFont.preferredFont(forTextStyle: platformStyle).pointSize
+    }
+}
+
+extension Font {
+    /// Interface font at a fixed size (in place of `.system(size:weight:)`).
+    static func ui(size: CGFloat, weight: Font.Weight = .regular) -> Font {
+        guard AppFont.zedFontInstalled else { return .system(size: size, weight: weight, design: .monospaced) }
+        return .custom(AppFont.zedBufferFamily, fixedSize: size).weight(weight)
+    }
+
+    /// Interface font for a text style (in place of `.caption`, `.headline` and the like).
+    static func ui(_ style: Font.TextStyle) -> Font {
+        let weight: Font.Weight = style == .headline ? .semibold : .regular
+        guard AppFont.zedFontInstalled else { return .system(style, design: .monospaced).weight(weight) }
+        return .custom(AppFont.zedBufferFamily, size: AppFont.size(of: style), relativeTo: style).weight(weight)
+    }
+}
+
 /// Light, dark or the system's mode, from settings. The default is light: the owner's Zed is set to its
 /// light theme rather than to follow the system.
 enum Appearance {
@@ -109,12 +169,13 @@ enum Appearance {
     }
 }
 
-/// Applies the chosen appearance to a window's content.
+/// Applies the chosen appearance and the interface font to a window's content.
 struct AppTheme: ViewModifier {
     @AppStorage(Appearance.key, store: AppDefaults.store) private var appearance = Appearance.defaultValue
 
     func body(content: Content) -> some View {
         content
+            .font(.ui(.body))
             .preferredColorScheme(Appearance.colorScheme(appearance))
     }
 }
@@ -421,7 +482,7 @@ struct LatencyBadge: View {
     var body: some View {
         if let ms = host.latencyMs {
             Text("\(ms) ms")
-                .font(.system(size: size).monospacedDigit())
+                .font(.ui(size: size).monospacedDigit())
                 .foregroundStyle(ms < 100 ? Theme.dotSuccess : ms < 300 ? Theme.dotWarning : Theme.destructive)
                 .help("到这台机器的往返延迟")
         }

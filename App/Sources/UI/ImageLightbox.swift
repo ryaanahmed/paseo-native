@@ -74,9 +74,9 @@ struct ImageLightbox: View {
 
     private var toolbar: some View {
         HStack(spacing: 12) {
-            Text(title).font(.system(size: 13, weight: .semibold)).lineLimit(1)
+            Text(title).font(.ui(size: 13, weight: .semibold)).lineLimit(1)
             if pages.count > 1 {
-                Text("\(index + 1) / \(pages.count)").font(.system(size: 12)).monospacedDigit().foregroundStyle(Theme.muted)
+                Text("\(index + 1) / \(pages.count)").font(.ui(size: 12)).monospacedDigit().foregroundStyle(Theme.muted)
             }
             Spacer()
             #if os(macOS)
@@ -90,7 +90,7 @@ struct ImageLightbox: View {
             }
             Button { zoom(1 / 1.25) } label: { Image(systemName: "minus.magnifyingglass") }.keyboardShortcut("-", modifiers: .command)
                 .accessibilityLabel("缩小")
-            Text("\(Int(scale * 100))%").font(.system(size: 12)).monospacedDigit().foregroundStyle(Theme.muted).frame(width: 44)
+            Text("\(Int(scale * 100))%").font(.ui(size: 12)).monospacedDigit().foregroundStyle(Theme.muted).frame(width: 44)
             Button { zoom(1.25) } label: { Image(systemName: "plus.magnifyingglass") }.keyboardShortcut("=", modifiers: .command)
                 .accessibilityLabel("放大")
             Button { scale = 1; base = 1 } label: { Image(systemName: "arrow.up.left.and.down.right.magnifyingglass") }

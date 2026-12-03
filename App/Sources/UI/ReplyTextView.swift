@@ -3,10 +3,8 @@ import SwiftUI
 
 #if os(macOS)
 import AppKit
-private typealias ReplyFont = NSFont
 #else
 import UIKit
-private typealias ReplyFont = UIFont
 #endif
 
 /// 每个连续文字区只有一个原生文本容器；媒体保留原有独立交互。
@@ -113,8 +111,9 @@ struct ReplyDocument {
             for run in parsed.runs {
                 let intent = run.inlinePresentationIntent ?? []
                 let mono = literal || intent.contains(.code)
-                var font = mono ? ReplyFont.monospacedSystemFont(ofSize: literal ? Theme.code : size, weight: .regular)
-                    : ReplyFont.systemFont(ofSize: size, weight: bold || intent.contains(.stronglyEmphasized) ? .semibold : .regular)
+                // One face for prose and code, as in Zed; inline code keeps its background.
+                var font = AppFont.platform(size: literal ? Theme.code : size,
+                                            weight: !mono && (bold || intent.contains(.stronglyEmphasized)) ? .semibold : .regular)
                 if intent.contains(.emphasized) {
                     #if os(macOS)
                     font = NSFontManager.shared.convert(font, toHaveTrait: .italicFontMask)

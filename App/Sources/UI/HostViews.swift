@@ -29,7 +29,7 @@ struct AddHostView: View {
                 if method == "direct" {
                     Section {
                         TextField("地址", text: $address, prompt: Text(verbatim: "192.168.1.10:6767 或 localhost"))
-                            .font(.system(.body, design: .monospaced)).autocorrectionDisabled()
+                            .font(.ui(.body)).autocorrectionDisabled()
                         Toggle("使用 TLS（wss）", isOn: $useTls)
                     } footer: {
                         Text("直连不经过中继，也没有端到端加密，只适合本机或可信的局域网。daemon 默认只监听 127.0.0.1:6767，别的设备要连需要它监听局域网地址；用域名连还要在 daemon 里允许该主机名。")
@@ -38,7 +38,7 @@ struct AddHostView: View {
                 Section {
                     TextField("配对链接", text: $link, prompt: Text(verbatim: "https://app.paseo.sh/#offer=… 或 relay://…"), axis: .vertical)
                         .lineLimit(3...6)
-                        .font(.system(.body, design: .monospaced))
+                        .font(.ui(.body))
                         .autocorrectionDisabled()
                         #if os(iOS)
                         .textInputAutocapitalization(.never)
@@ -122,7 +122,7 @@ struct HostsView: View {
                                     HStack(spacing: 6) { Text(host.label); LatencyBadge(host: host, size: 12) }
                                     Text([host.serverInfo?.hostname, host.serverInfo?.version.map { "paseo \($0)" }, host.state.label]
                                         .compactMap { $0 }.joined(separator: " · "))
-                                        .font(.caption).foregroundStyle(Theme.muted).lineLimit(1)
+                                        .font(.ui(.caption)).foregroundStyle(Theme.muted).lineLimit(1)
                                 }
                             }
                         }
@@ -159,14 +159,14 @@ struct TextReportSheet: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack {
-                Text(title).font(.headline).lineLimit(1)
+                Text(title).font(.ui(.headline)).lineLimit(1)
                 Spacer()
                 Button { Pasteboard.copy(text) } label: { Text("复制").mobileTouchTarget() }
                 Button { dismiss() } label: { Text("完成").mobileTouchTarget() }.keyboardShortcut(.cancelAction)
             }
             .padding(12)
             Divider()
-            ScrollView { Text(text).font(.system(size: 11, design: .monospaced)).textSelection(.enabled).padding(12)
+            ScrollView { Text(text).font(.ui(size: 11)).textSelection(.enabled).padding(12)
                 .frame(maxWidth: .infinity, alignment: .leading) }
         }
         .macOnly { $0.frame(minWidth: 640, minHeight: 480) }
@@ -230,10 +230,10 @@ struct HostDetailView: View {
                     Button("恢复自动连接") { model.setAutomaticConnectionPaused(host: host, false) }
                     if host.automaticConnectionExpired {
                         Text("每 30 分钟重连已持续 24 小时，仍未连上，已自动暂停。")
-                            .font(.caption).foregroundStyle(Theme.muted)
+                            .font(.ui(.caption)).foregroundStyle(Theme.muted)
                     }
                     Text("仅暂停这台设备连接该机器；不会关闭远端服务，也不会删除配对信息。")
-                        .font(.caption).foregroundStyle(Theme.muted)
+                        .font(.ui(.caption)).foregroundStyle(Theme.muted)
                 } else {
                     HStack {
                         Button("立即重连") { host.reconnectNow() }.disabled(host.state == .connected)
@@ -241,7 +241,7 @@ struct HostDetailView: View {
                     }
                     if case .offline(let message, _) = host.state {
                         Text("先按原有节奏重试，最长间隔 30 秒；离线满 15 分钟后改为每 30 分钟检查，再持续 24 小时仍无法连接就自动暂停。")
-                            .font(.caption).foregroundStyle(Theme.muted).help(message)
+                            .font(.ui(.caption)).foregroundStyle(Theme.muted).help(message)
                     }
                 }
             }
@@ -257,15 +257,15 @@ struct HostDetailView: View {
                     if let busy { ProgressView().controlSize(.small); Text(busy).foregroundStyle(Theme.muted) }
                 }
                 .disabled(busy != nil || host.state != .connected)
-                if let result { Text(result).font(.system(size: 12)).foregroundStyle(Theme.muted) }
+                if let result { Text(result).font(.ui(size: 12)).foregroundStyle(Theme.muted) }
             }
             Section {
                 if let pairing {
                     HStack(alignment: .top, spacing: 16) {
                         if let qr = QRCode.image(pairing) { qr.interpolation(.none).resizable().frame(width: 160, height: 160) }
                         VStack(alignment: .leading, spacing: 8) {
-                            Text("在另一台设备的 Paseo 里扫码或粘贴链接，就能连上这台机器。").font(.system(size: 12))
-                            Text("配对链接等同这台机器的钥匙，不要发到聊天或公开的地方。").font(.system(size: 12)).foregroundStyle(Theme.dotWarning)
+                            Text("在另一台设备的 Paseo 里扫码或粘贴链接，就能连上这台机器。").font(.ui(size: 12))
+                            Text("配对链接等同这台机器的钥匙，不要发到聊天或公开的地方。").font(.ui(size: 12)).foregroundStyle(Theme.dotWarning)
                             HStack {
                                 Button("复制链接") { Pasteboard.copy(pairing) }
                                 Button("隐藏") { self.pairing = nil }
@@ -284,7 +284,7 @@ struct HostDetailView: View {
                         Label { Text(c.label) } icon: { Image(systemName: "circle.fill").foregroundStyle(c.color) }.tag(c.name)
                     }
                 }
-                Text("在侧栏和会话标题里用来区分机器").font(.system(size: 11)).foregroundStyle(Theme.muted)
+                Text("在侧栏和会话标题里用来区分机器").font(.ui(size: 11)).foregroundStyle(Theme.muted)
             }
             LabelsManager(host: host)
             PluginsSection(host: host)

@@ -213,7 +213,7 @@ struct CommandPalette: View {
             HStack(spacing: 10) {
                 if let page {
                     Button { self.page = nil; query = "" } label: {
-                        Label(page.title, systemImage: "chevron.left").font(.system(size: 12))
+                        Label(page.title, systemImage: "chevron.left").font(.ui(size: 12))
                             .padding(.horizontal, 8).frame(minHeight: 24).mobileTouchTarget().background(Theme.surface2, in: Capsule())
                     }
                     .buttonStyle(.plain)
@@ -223,7 +223,7 @@ struct CommandPalette: View {
                 TextField(searchingFiles ? (workspace == nil ? "先打开一个工作区" : "搜索「\(workspace?.name ?? "")」里的文件") : "搜索会话、工作区或操作",
                           text: $query)
                     .textFieldStyle(.plain)
-                    .font(.system(size: 17))
+                    .font(.ui(size: 17))
                     .focused($focused)
                     .onSubmit { run(list) }
                 #if os(iOS)
@@ -238,7 +238,7 @@ struct CommandPalette: View {
                     LazyVStack(alignment: .leading, spacing: 2) {
                         ForEach(Array(list.enumerated()), id: \.element.id) { i, item in
                             if i == 0 || list[i - 1].section != item.section {
-                                Text(item.section).font(.system(size: 11, weight: .semibold)).foregroundStyle(Theme.extraMuted)
+                                Text(item.section).font(.ui(size: 11, weight: .semibold)).foregroundStyle(Theme.extraMuted)
                                     .padding(.horizontal, 12).padding(.top, i == 0 ? 2 : 10).padding(.bottom, 2)
                             }
                             Button { index = i; run(list) } label: {
@@ -248,7 +248,7 @@ struct CommandPalette: View {
                                     VStack(alignment: .leading, spacing: 3) {
                                         Text(item.title).lineLimit(2)
                                         if !item.subtitle.isEmpty {
-                                            Text(item.subtitle).font(.caption).foregroundStyle(Theme.muted).lineLimit(1)
+                                            Text(item.subtitle).font(.ui(.caption)).foregroundStyle(Theme.muted).lineLimit(1)
                                         }
                                     }
                                     #else
@@ -257,9 +257,9 @@ struct CommandPalette: View {
                                     if let b = item.bucket, b != .done { StatusDot(bucket: b) }
                                     Spacer()
                                     #if os(macOS)
-                                    Text(item.subtitle).font(.system(size: 12)).foregroundStyle(Theme.muted).lineLimit(1).truncationMode(.head)
+                                    Text(item.subtitle).font(.ui(size: 12)).foregroundStyle(Theme.muted).lineLimit(1).truncationMode(.head)
                                     #endif
-                                    if item.page != nil { Image(systemName: "chevron.right").font(.system(size: 10)).foregroundStyle(Theme.extraMuted) }
+                                    if item.page != nil { Image(systemName: "chevron.right").font(.ui(size: 10)).foregroundStyle(Theme.extraMuted) }
                                 }
                                 .padding(.horizontal, 12)
                                 .frame(minHeight: 34)
@@ -374,16 +374,16 @@ struct ShortcutsHelpView: View {
                         let shown = items.filter { query.isEmpty || $0.1.localizedCaseInsensitiveContains(query) || $0.0.contains(query) }
                         if !shown.isEmpty {
                             VStack(alignment: .leading, spacing: 6) {
-                                Text(title).font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.muted)
+                                Text(title).font(.ui(size: 12, weight: .semibold)).foregroundStyle(Theme.muted)
                                 ForEach(shown, id: \.1) { key, label in
                                     HStack {
                                         Text(label)
                                         Spacer()
-                                        Text(key).font(.system(size: 12, design: .monospaced))
+                                        Text(key).font(.ui(size: 12))
                                             .padding(.horizontal, 8).padding(.vertical, 2)
                                             .background(Theme.surface2, in: RoundedRectangle(cornerRadius: 6))
                                     }
-                                    .font(.system(size: 13))
+                                    .font(.ui(size: 13))
                                 }
                             }
                         }

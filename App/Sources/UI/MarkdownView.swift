@@ -35,10 +35,10 @@ struct MarkdownView: View {
     @ViewBuilder private func view(for block: MarkdownBlock) -> some View {
         switch block {
         case .heading(let level, let s):
-            inline(s).font(.system(size: Theme.content + CGFloat(max(0, 4 - level)) * 1.5, weight: .semibold))
+            inline(s).font(.ui(size: Theme.content + CGFloat(max(0, 4 - level)) * 1.5, weight: .semibold))
                 .padding(.top, 4)
         case .paragraph(let s):
-            inline(s).font(.system(size: Theme.content)).lineSpacing(Self.lineSpacing)
+            inline(s).font(.ui(size: Theme.content)).lineSpacing(Self.lineSpacing)
         case .list(let items):
             VStack(alignment: .leading, spacing: 8) {
                 ForEach(Array(items.enumerated()), id: \.offset) { _, item in
@@ -47,13 +47,13 @@ struct MarkdownView: View {
                         // Wrap long items instead of truncating them with "…".
                         inline(item.text).fixedSize(horizontal: false, vertical: true)
                     }
-                    .font(.system(size: Theme.content))
+                    .font(.ui(size: Theme.content))
                     .lineSpacing(Self.lineSpacing)
                     .padding(.leading, CGFloat(item.indent) * 14)
                 }
             }
         case .quote(let s):
-            inline(s).font(.system(size: Theme.content)).lineSpacing(Self.lineSpacing).foregroundStyle(Theme.muted)
+            inline(s).font(.ui(size: Theme.content)).lineSpacing(Self.lineSpacing).foregroundStyle(Theme.muted)
                 .padding(.leading, 10)
                 .overlay(alignment: .leading) { Rectangle().fill(Theme.border).frame(width: 3) }
         case .code(let lang, let code):
@@ -64,10 +64,10 @@ struct MarkdownView: View {
             Divider()
         case .image(let alt, let url):
             if renderMedia { MarkdownImage(alt: alt, url: url) }
-            else { Text("![\(alt)](\(url))").font(.system(size: Theme.content)) }
+            else { Text("![\(alt)](\(url))").font(.ui(size: Theme.content)) }
         case .visualization(let reference):
             if renderMedia { VisualizationPreview(reference: reference) }
-            else { Text(reference.marker).font(.system(size: Theme.content)) }
+            else { Text(reference.marker).font(.ui(size: Theme.content)) }
         }
     }
 
@@ -217,7 +217,7 @@ private struct HoverableMarkdownText: View {
                             ForEach(hoveredURL.map { [$0] } ?? webURLs, id: \.self) { url in
                                 VStack(alignment: .leading, spacing: 10) {
                                     Text(url.host() ?? url.absoluteString)
-                                        .font(.caption).foregroundStyle(.secondary)
+                                        .font(.ui(.caption)).foregroundStyle(.secondary)
                                         .lineLimit(1).truncationMode(.middle)
                                         .help(url.absoluteString)
                                         .accessibilityLabel(url.absoluteString)
@@ -297,7 +297,7 @@ struct MarkdownTable<Cell: View>: View {
                     Button("取消选择") { self.selection = nil }
                 }
                 Spacer(minLength: 0)
-            }.font(.caption).buttonStyle(.borderless)
+            }.font(.ui(.caption)).buttonStyle(.borderless)
             grid
         }
         .onChange(of: rows) { selection = nil; copied = false }
@@ -348,7 +348,7 @@ struct MarkdownTable<Cell: View>: View {
                 }
             }
         }
-        .font(.system(size: Theme.content - 1))
+        .font(.ui(size: Theme.content - 1))
         .clipShape(RoundedRectangle(cornerRadius: 8))
         .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Theme.border))
         .coordinateSpace(name: coordinateSpace)
@@ -475,7 +475,7 @@ struct CodeBlock: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             if let language, !language.isEmpty {
-                Text(language).font(.system(size: 11)).foregroundStyle(Theme.muted)
+                Text(language).font(.ui(size: 11)).foregroundStyle(Theme.muted)
                     .padding(.horizontal, 10).padding(.top, 7)
             }
             ScrollView(.horizontal, showsIndicators: false) {
@@ -485,7 +485,7 @@ struct CodeBlock: View {
                     }
                     else { Text(code) }
                 }
-                .font(.system(size: Theme.code, design: .monospaced))
+                .font(.ui(size: Theme.code))
                 .textSelection(.enabled)
                 .padding(10)
             }
@@ -499,7 +499,7 @@ struct CodeBlock: View {
                 Task { try? await Task.sleep(for: .seconds(1.5)); copied = false }
             } label: {
                 Image(systemName: copied ? "checkmark" : "doc.on.doc")
-                    .font(.system(size: 11, weight: .medium))
+                    .font(.ui(size: 11, weight: .medium))
                     .frame(width: 26, height: 24)
                     .background(Theme.surface1, in: RoundedRectangle(cornerRadius: 6))
             }
@@ -882,7 +882,7 @@ struct MarkdownImage: View {
             if loading { ProgressView().controlSize(.small) } else { Image(systemName: "photo") }
             Text(alt.isEmpty || alt == "Image" ? String(localized: "图片（无法预览）", bundle: AppBuild.resources) : alt).lineLimit(1)
         }
-        .font(.system(size: 12))
+        .font(.ui(size: 12))
         .foregroundStyle(Theme.muted)
         .padding(.horizontal, 12).frame(height: 32)
         .background(Theme.surface2, in: RoundedRectangle(cornerRadius: 8))

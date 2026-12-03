@@ -138,7 +138,7 @@ struct AddProjectView: View {
             header
             Divider()
             content.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-            if let error { Text(error).font(.caption).foregroundStyle(Theme.destructive).padding(10) }
+            if let error { Text(error).font(.ui(.caption)).foregroundStyle(Theme.destructive).padding(10) }
         }
         .macOnly { $0.frame(width: 560, height: 520) }
         .onAppear(perform: start)
@@ -155,10 +155,10 @@ struct AddProjectView: View {
                 Button { stack.removeLast() } label: { Image(systemName: "chevron.left").mobileTouchTarget() }.buttonStyle(.plain).keyboardShortcut(.cancelAction)
                     .accessibilityLabel("返回")
             }
-            Text(title).font(.headline)
-            if let host, page != .host { Text(host.label).font(.system(size: 12)).foregroundStyle(Theme.muted) }
+            Text(title).font(.ui(.headline))
+            if let host, page != .host { Text(host.label).font(.ui(size: 12)).foregroundStyle(Theme.muted) }
             Spacer()
-            if let busy { ProgressView().controlSize(.small); Text(busy).font(.system(size: 12)).foregroundStyle(Theme.muted) }
+            if let busy { ProgressView().controlSize(.small); Text(busy).font(.ui(size: 12)).foregroundStyle(Theme.muted) }
             Button { dismiss() } label: { Text("关闭").mobileTouchTarget() }
         }
         .padding(14)
@@ -230,9 +230,9 @@ struct AddProjectView: View {
                         stack.append(.githubLocation(repo: r.cloneUrl, name: r.name, proto: nil))
                     }
                 }
-                if let repoNote { Text(repoNote).font(.caption).foregroundStyle(Theme.muted) }
+                if let repoNote { Text(repoNote).font(.ui(.caption)).foregroundStyle(Theme.muted) }
                 if repos.isEmpty && manualRepoChoices.isEmpty && repoNote == nil {
-                    Text("填写 GitHub 地址或 owner/repo").font(.caption).foregroundStyle(Theme.muted)
+                    Text("填写 GitHub 地址或 owner/repo").font(.ui(.caption)).foregroundStyle(Theme.muted)
                 }
             }
         case .githubLocation(let repo, let name, let proto):
@@ -258,7 +258,7 @@ struct AddProjectView: View {
             VStack(alignment: .leading, spacing: 10) {
                 TextField("目录名", text: $newName).textFieldStyle(.roundedBorder).onSubmit { create(parent) }
                 Text(abbreviate((parent as NSString).appendingPathComponent(newName.isEmpty ? "…" : newName)))
-                    .font(.system(size: 12, design: .monospaced)).foregroundStyle(Theme.muted)
+                    .font(.ui(size: 12)).foregroundStyle(Theme.muted)
                 HStack { Spacer(); Button("新建") { create(parent) }.buttonStyle(.borderedProminent).disabled(!validName) }
             }
             .padding(14)
@@ -281,10 +281,10 @@ struct AddProjectView: View {
                 Image(systemName: icon).frame(width: 20).foregroundStyle(Theme.muted)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(title).lineLimit(1).truncationMode(.middle)
-                    if let subtitle { Text(subtitle).font(.system(size: 11)).foregroundStyle(Theme.muted).lineLimit(1) }
+                    if let subtitle { Text(subtitle).font(.ui(size: 11)).foregroundStyle(Theme.muted).lineLimit(1) }
                 }
                 Spacer()
-                Image(systemName: "chevron.right").font(.system(size: 10)).foregroundStyle(Theme.extraMuted)
+                Image(systemName: "chevron.right").font(.ui(size: 10)).foregroundStyle(Theme.extraMuted)
             }
             .padding(.vertical, 3)
             .contentShape(Rectangle())
@@ -764,7 +764,7 @@ struct ImportSessionView: View {
             #if os(iOS)
             VStack(alignment: .leading, spacing: 8) {
                 HStack {
-                    Text("导入会话").font(.headline)
+                    Text("导入会话").font(.ui(.headline))
                     Spacer()
                     Button { dismiss() } label: { Text("关闭").mobileTouchTarget() }
                 }
@@ -774,7 +774,7 @@ struct ImportSessionView: View {
             .padding(12)
             #else
             HStack(spacing: 10) {
-                Text("导入会话").font(.headline)
+                Text("导入会话").font(.ui(.headline))
                 TextField("搜索", text: $query).textFieldStyle(.roundedBorder).frame(maxWidth: 240)
                 if cwd != nil { Toggle("只看当前目录", isOn: $onlyHere).checkboxOnMac() }
                 Spacer()
@@ -792,9 +792,9 @@ struct ImportSessionView: View {
                             HStack(alignment: .top) {
                                 VStack(alignment: .leading, spacing: 3) {
                                     Text(s.title ?? s.firstPrompt ?? s.handleId).lineLimit(2)
-                                    if let last = s.lastPrompt, last != s.title { Text(last).font(.caption).foregroundStyle(Theme.muted).lineLimit(1) }
+                                    if let last = s.lastPrompt, last != s.title { Text(last).font(.ui(.caption)).foregroundStyle(Theme.muted).lineLimit(1) }
                                     Text([s.providerLabel, s.cwd, s.lastActivityAt.map(formatTimestamp)].compactMap { $0 }.joined(separator: " · "))
-                                        .font(.caption2).foregroundStyle(Theme.extraMuted).lineLimit(1).truncationMode(.middle)
+                                        .font(.ui(.caption2)).foregroundStyle(Theme.extraMuted).lineLimit(1).truncationMode(.middle)
                                 }
                                 Spacer()
                                 if importing == s.id { ProgressView().controlSize(.small) }

@@ -115,7 +115,7 @@ struct AgentView: View {
                 .onSubmit { step(1) }
             if loadingAll { ProgressView().controlSize(.mini) }
             Text(matches.isEmpty ? (findQuery.isEmpty ? "" : "无结果") : "\(min(matchIndex, matches.count - 1) + 1)/\(matches.count)")
-                .font(.system(size: 12)).foregroundStyle(Theme.muted).monospacedDigit()
+                .font(.ui(size: 12)).foregroundStyle(Theme.muted).monospacedDigit()
             Button { step(-1) } label: { Image(systemName: "chevron.up") }.buttonStyle(.plain).disabled(matches.isEmpty)
                 .accessibilityLabel("上一个结果")
             Button { step(1) } label: { Image(systemName: "chevron.down") }.buttonStyle(.plain).disabled(matches.isEmpty)
@@ -123,7 +123,7 @@ struct AgentView: View {
             Button { finding = false; findQuery = "" } label: { Image(systemName: "xmark") }.buttonStyle(.plain)
                 .accessibilityLabel("关闭查找")
         }
-        .font(.system(size: 13))
+        .font(.ui(size: 13))
         .padding(.horizontal, 14).frame(height: 36)
         .compatibleGlassEffect(in: Capsule())
         .padding(.top, 8)
@@ -160,7 +160,7 @@ struct AgentView: View {
     private var outline: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack {
-                Text("提问大纲").font(.system(size: 13, weight: .semibold))
+                Text("提问大纲").font(.ui(size: 13, weight: .semibold))
                 Spacer()
                 if loadingAll { ProgressView().controlSize(.mini) }
             }
@@ -174,8 +174,8 @@ struct AgentView: View {
                             showMessage(r.id)
                         } label: {
                             VStack(alignment: .leading, spacing: 2) {
-                                if case .userMessage(let t, _) = r.item { Text(t).lineLimit(2).font(.system(size: 13)) }
-                                if let ts = r.timestamp { Text(formatTimestamp(ts)).font(.system(size: 11)).foregroundStyle(Theme.extraMuted) }
+                                if case .userMessage(let t, _) = r.item { Text(t).lineLimit(2).font(.ui(size: 13)) }
+                                if let ts = r.timestamp { Text(formatTimestamp(ts)).font(.ui(size: 11)).foregroundStyle(Theme.extraMuted) }
                             }
                             .padding(.horizontal, 12).padding(.vertical, 6)
                             .frame(maxWidth: .infinity, alignment: .leading)
@@ -395,7 +395,7 @@ struct AgentView: View {
 
     private func notice<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
         HStack(spacing: 8) { content() }
-            .font(.system(size: 12))
+            .font(.ui(size: 12))
             .foregroundStyle(Theme.muted)
             .padding(.horizontal, 14).padding(.vertical, 6)
             .compatibleGlassEffect(in: Capsule())
@@ -417,7 +417,7 @@ struct AgentView: View {
                 Button("返回父会话") { model.open(AgentRef(serverId: parentHost.id, agentId: parentId)) }.buttonStyle(.bordered).controlSize(.small)
             }
         }
-        .font(.system(size: 12))
+        .font(.ui(size: 12))
         .padding(10)
         .background(Theme.surface1, in: RoundedRectangle(cornerRadius: 10))
     }
@@ -691,7 +691,7 @@ private struct TurnFooter: View {
                 ProgressView().controlSize(.small).scaleEffect(0.75).frame(width: 18, height: 18)
                 Text(timerInterval: start...Date.distantFuture, countsDown: false).monospacedDigit()
             }
-            .font(.system(size: Theme.code))
+            .font(.ui(size: Theme.code))
             .foregroundStyle(Theme.muted)
             .padding(.horizontal, 4)
         } else if agent.status == .error, let e = agent.lastError {
@@ -724,16 +724,16 @@ struct PermissionCard: View {
     private var permissionBody: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text(request.kind == "plan" ? String(localized: "计划", bundle: AppBuild.resources) : request.title ?? String(localized: "需要权限", bundle: AppBuild.resources))
-                .font(.system(size: Theme.base, weight: .medium))
+                .font(.ui(size: Theme.base, weight: .medium))
             if let d = request.description, d != request.title {
-                Text(d).font(.system(size: Theme.base)).foregroundStyle(Theme.muted)
+                Text(d).font(.ui(size: Theme.base)).foregroundStyle(Theme.muted)
             }
             if request.kind == "plan", let plan = request.planText {
                 ScrollView { MarkdownView(text: plan) }.frame(maxHeight: 320)
             } else if let detail = request.detail {
                 detailPreview(detail)
             }
-            if let error { Text(error).font(.caption).foregroundStyle(Theme.destructive) }
+            if let error { Text(error).font(.ui(.caption)).foregroundStyle(Theme.destructive) }
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 8) { Spacer(minLength: 0); permissionButtons(expanded: false) }
                 VStack(spacing: 8) { permissionButtons(expanded: true) }
@@ -792,7 +792,7 @@ struct PermissionCard: View {
         return VStack(alignment: .leading, spacing: 12) {
             if stepping { questionTabs(qs, index: index) }
             if qs.indices.contains(index) { questionBlock(qs[index]) }
-            if let error { Text(error).font(.system(size: Theme.base - 2)).foregroundStyle(Theme.destructive) }
+            if let error { Text(error).font(.ui(size: Theme.base - 2)).foregroundStyle(Theme.destructive) }
             questionActions
         }
         .padding(14)
@@ -815,10 +815,10 @@ struct PermissionCard: View {
                     let done = !(answers[header(q)] ?? "").isEmpty
                     Button { step = i } label: {
                         HStack(spacing: 4) {
-                            if done { Image(systemName: "checkmark").font(.system(size: Theme.base - 4, weight: .semibold)) }
+                            if done { Image(systemName: "checkmark").font(.ui(size: Theme.base - 4, weight: .semibold)) }
                             Text(header(q)).lineLimit(1)
                         }
-                        .font(.system(size: Theme.base - 1, weight: i == index ? .medium : .regular))
+                        .font(.ui(size: Theme.base - 1, weight: i == index ? .medium : .regular))
                         .foregroundStyle(i == index ? Theme.foreground : Theme.muted)
                         .padding(.horizontal, 10).padding(.vertical, 5)
                         .background(i == index ? Theme.surface2 : .clear, in: RoundedRectangle(cornerRadius: 8))
@@ -842,7 +842,7 @@ struct PermissionCard: View {
             }
             TextField("其他回答", text: Binding(get: { answers[key] ?? "" }, set: { answers[key] = $0 }), axis: .vertical)
                 .textFieldStyle(.plain)
-                .font(.system(size: Theme.base))
+                .font(.ui(size: Theme.base))
                 .padding(.horizontal, 12).padding(.vertical, 10)
                 .background(Theme.surface0, in: RoundedRectangle(cornerRadius: 10))
                 .overlay(RoundedRectangle(cornerRadius: 10).stroke(Theme.border))
@@ -866,20 +866,20 @@ struct PermissionCard: View {
         } label: {
             HStack(alignment: .firstTextBaseline, spacing: 10) {
                 Image(systemName: multi ? (picked ? "checkmark.square.fill" : "square") : (picked ? "largecircle.fill.circle" : "circle"))
-                    .font(.system(size: Theme.base + 1))
+                    .font(.ui(size: Theme.base + 1))
                     .foregroundStyle(picked ? Theme.accent : Theme.muted)
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(spacing: 6) {
-                        Text(shown).font(.system(size: Theme.base)).foregroundStyle(Theme.foreground)
+                        Text(shown).font(.ui(size: Theme.base)).foregroundStyle(Theme.foreground)
                         if recommended {
-                            Text("推荐").font(.system(size: Theme.base - 4, weight: .medium))
+                            Text("推荐").font(.ui(size: Theme.base - 4, weight: .medium))
                                 .padding(.horizontal, 5).padding(.vertical, 1)
                                 .background(Theme.accent.opacity(0.15), in: Capsule())
                                 .foregroundStyle(Theme.accent)
                         }
                     }
                     if let d = o["description"]?.stringValue, !d.isEmpty {
-                        Text(d).font(.system(size: Theme.base - 2)).foregroundStyle(Theme.muted)
+                        Text(d).font(.ui(size: Theme.base - 2)).foregroundStyle(Theme.muted)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 }
@@ -971,7 +971,7 @@ struct QuestionButtonStyle: ButtonStyle {
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .font(.system(size: Theme.base, weight: .medium))
+            .font(.ui(size: Theme.base, weight: .medium))
             .lineLimit(1)
             .padding(.vertical, 9)
             .padding(.horizontal, 12)

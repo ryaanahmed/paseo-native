@@ -45,7 +45,7 @@ private struct ZeroSubHostUsageView: View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
                 HostStatusDot(state: host.state)
-                Text(host.label).font(.headline)
+                Text(host.label).font(.ui(.headline))
             }
 
             if let usage {
@@ -120,7 +120,7 @@ private struct ZeroSubUsageSummary: View {
             Divider()
             accounts
         }
-        .font(.subheadline)
+        .font(.ui(.subheadline))
     }
 
     private var accounts: some View {
@@ -136,7 +136,7 @@ private struct ZeroSubUsageSummary: View {
                     Text("每周")
                     if showLiveAgents { Text("在线会话") }
                 }
-                .font(.caption.weight(.semibold))
+                .font(.ui(.caption).weight(.semibold))
                 .foregroundStyle(.secondary)
 
                 ForEach(rows) { account in
@@ -145,7 +145,7 @@ private struct ZeroSubUsageSummary: View {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(accountLabel(account))
                             if usage.currentAccountId == account.id {
-                                Text("当前会话").font(.caption).foregroundStyle(Theme.accent)
+                                Text("当前会话").font(.ui(.caption)).foregroundStyle(Theme.accent)
                             }
                         }
                         .frame(minWidth: 96, alignment: .leading)
@@ -155,7 +155,7 @@ private struct ZeroSubUsageSummary: View {
                             Text(status(account.status))
                             if account.hasFableSpentWithSharedQuota(now: now) {
                                 Text("Fable 已用尽，仍有共享额度")
-                                    .font(.caption)
+                                    .font(.ui(.caption))
                                     .foregroundStyle(Theme.accent)
                             }
                         }
@@ -196,7 +196,7 @@ private struct ZeroSubUsageSummary: View {
                     Text("\(usageDate(reset)) 重置").foregroundStyle(.secondary)
                 }
             }
-            .font(.caption)
+            .font(.ui(.caption))
             .frame(minWidth: 116, alignment: .leading)
         } else {
             Text(verbatim: "—").foregroundStyle(.secondary)
@@ -230,10 +230,10 @@ private struct ZeroSubUsageSummary: View {
         let provider = providerName(balance.provider)
         if let expires = balance.expiresAt {
             Text("\(provider) 剩余 \(balance.available) 次重置 · 最近到期 \(usageDate(expires))")
-                .font(.caption).foregroundStyle(.secondary)
+                .font(.ui(.caption)).foregroundStyle(.secondary)
         } else {
             Text("\(provider) 剩余 \(balance.available) 次重置")
-                .font(.caption).foregroundStyle(.secondary)
+                .font(.ui(.caption)).foregroundStyle(.secondary)
         }
     }
 }
@@ -257,7 +257,7 @@ private struct ZeroSubPoolRow: View {
                 HStack(spacing: 12) { details }
                 VStack(alignment: .leading, spacing: 2) { details }
             }
-            .font(.caption)
+            .font(.ui(.caption))
             .monospacedDigit()
         }
     }

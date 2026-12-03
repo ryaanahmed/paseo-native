@@ -163,7 +163,7 @@ struct AttachmentTray: View {
                         .accessibilityIdentifier("preview-image-\(a.id)")
                         .padding(.top, 6).padding(.trailing, 6)
                         Button { images.removeAll { $0.id == a.id } } label: {
-                            Image(systemName: "xmark.circle.fill").font(.system(size: 16))
+                            Image(systemName: "xmark.circle.fill").font(.ui(size: 16))
                                 .symbolRenderingMode(.palette).foregroundStyle(.white, .black.opacity(0.6))
                                 .frame(width: 24, height: 24)
                                 .contentShape(Circle())

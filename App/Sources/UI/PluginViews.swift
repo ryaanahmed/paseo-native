@@ -26,8 +26,8 @@ private struct UnknownPluginRow: View {
         HStack(alignment: .top, spacing: 8) {
             Image(systemName: "puzzlepiece.extension").foregroundStyle(Theme.muted)
             VStack(alignment: .leading, spacing: 2) {
-                Text("\(pluginId) · \(kind)").font(.system(size: 11)).foregroundStyle(Theme.extraMuted)
-                if let text { Text(text).font(.system(size: Theme.base)).textSelection(.enabled) }
+                Text("\(pluginId) · \(kind)").font(.ui(size: 11)).foregroundStyle(Theme.extraMuted)
+                if let text { Text(text).font(.ui(size: Theme.base)).textSelection(.enabled) }
             }
         }
         .padding(.vertical, 2)
@@ -53,10 +53,10 @@ struct PluginsSection: View {
                     Circle().fill(p.isRunning ? Theme.dotSuccess : p.status == "failed" ? Theme.destructive : Theme.extraMuted).frame(width: 8, height: 8)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(p.name)
-                        if let e = p.error { Text(e).font(.caption).foregroundStyle(Theme.destructive).lineLimit(2) }
+                        if let e = p.error { Text(e).font(.ui(.caption)).foregroundStyle(Theme.destructive).lineLimit(2) }
                     }
                     Spacer()
-                    Text(p.isRunning ? "运行中" : p.status == "failed" ? "加载失败" : "已停用").font(.caption).foregroundStyle(Theme.muted)
+                    Text(p.isRunning ? "运行中" : p.status == "failed" ? "加载失败" : "已停用").font(.ui(.caption)).foregroundStyle(Theme.muted)
                 }
             }
         }

@@ -207,14 +207,14 @@ struct ScheduleRow: View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 8) {
                 Image(systemName: s.isHeartbeat ? "waveform.path.ecg" : "calendar.badge.clock").foregroundStyle(Theme.muted)
-                Text(s.title).font(.system(size: 14, weight: .medium)).lineLimit(1)
-                Text(badge).font(.system(size: 11, weight: .medium))
+                Text(s.title).font(.ui(size: 14, weight: .medium)).lineLimit(1)
+                Text(badge).font(.ui(size: 11, weight: .medium))
                     .padding(.horizontal, 8).padding(.vertical, 5)
                     .fixedSize().frame(minHeight: 28)
                     .background(badgeColor.opacity(0.15), in: Capsule()).foregroundStyle(badgeColor)
             }
-            Text(target).font(.system(size: 12)).foregroundStyle(Theme.muted).lineLimit(1)
-            Text(meta).font(.system(size: 12)).foregroundStyle(Theme.extraMuted).lineLimit(1)
+            Text(target).font(.ui(size: 12)).foregroundStyle(Theme.muted).lineLimit(1)
+            Text(meta).font(.ui(size: 12)).foregroundStyle(Theme.extraMuted).lineLimit(1)
         }
         .padding(.vertical, 4)
     }
@@ -355,18 +355,18 @@ struct ScheduleForm: View {
                         ForEach(Self.presets, id: \.1) { Text($0.0).tag($0.1) }
                         if !Self.presets.contains(where: { $0.1 == cron }) { Text("自定义").tag(cron) }
                     }
-                    TextField("cron（分 时 日 月 周）", text: $cron).font(.system(.body, design: .monospaced))
-                    Text("时区：\(TimeZone.current.identifier)").font(.caption).foregroundStyle(Theme.muted)
+                    TextField("cron（分 时 日 月 周）", text: $cron).font(.ui(.body))
+                    Text("时区：\(TimeZone.current.identifier)").font(.ui(.caption)).foregroundStyle(Theme.muted)
                     let next = CronPreview.next(cron, count: 3)
                     if !next.isEmpty {
                         VStack(alignment: .leading, spacing: 2) {
-                            Text("接下来会在").font(.caption).foregroundStyle(Theme.muted)
+                            Text("接下来会在").font(.ui(.caption)).foregroundStyle(Theme.muted)
                             ForEach(next, id: \.self) { d in
-                                Text(d.formatted(.dateTime.month().day().weekday(.abbreviated).hour().minute())).font(.caption.monospacedDigit())
+                                Text(d.formatted(.dateTime.month().day().weekday(.abbreviated).hour().minute())).font(.ui(.caption).monospacedDigit())
                             }
                         }
                     } else if valid {
-                        Text("这个表达式在一年内不会触发").font(.caption).foregroundStyle(Theme.dotWarning)
+                        Text("这个表达式在一年内不会触发").font(.ui(.caption)).foregroundStyle(Theme.dotWarning)
                     }
                     if !isHeartbeat { TextField("最多运行次数（留空为不限）", text: $maxRuns) }
                 }
@@ -487,7 +487,7 @@ private struct ScheduleDetail: View {
                                     }
                                 }
                                 if let out = run.status == "failed" ? (run.error ?? run.output) : (run.output ?? run.error) {
-                                    Text(out).font(.system(size: 12)).foregroundStyle(run.error != nil ? Theme.destructive : Theme.muted).lineLimit(6)
+                                    Text(out).font(.ui(size: 12)).foregroundStyle(run.error != nil ? Theme.destructive : Theme.muted).lineLimit(6)
                                 }
                             }
                         }
@@ -537,21 +537,21 @@ struct ContextRing: View {
 
     private func details(used: Double, max: Double, pct: Double) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("上下文用量").font(.system(size: 13, weight: .semibold))
+            Text("上下文用量").font(.ui(size: 13, weight: .semibold))
             ProgressView(value: min(pct / 100, 1)).tint(pct > 90 ? Theme.destructive : pct >= 70 ? Theme.dotWarning : Theme.accent)
             row(String(localized: "已用", bundle: AppBuild.resources), String(localized: "\(Int(used).formatted()) / \(Int(max).formatted()) tokens（\(Int(pct))%）", bundle: AppBuild.resources))
             if let v = usage.inputTokens { row(String(localized: "本轮输入", bundle: AppBuild.resources), Int(v).formatted() + " tokens") }
             if let v = usage.cachedInputTokens, v > 0 { row(String(localized: "其中缓存命中", bundle: AppBuild.resources), Int(v).formatted() + " tokens") }
             if let v = usage.outputTokens { row(String(localized: "本轮输出", bundle: AppBuild.resources), Int(v).formatted() + " tokens") }
             if let c = usage.totalCostUsd, c > 0 { row(String(localized: "累计花费", bundle: AppBuild.resources), c < 0.01 ? String(format: "$%.4f", c) : String(format: "$%.2f", c)) }
-            if pct >= 70 { Text("快满时可以发 /compact 压缩上下文").font(.system(size: 11)).foregroundStyle(Theme.muted) }
+            if pct >= 70 { Text("快满时可以发 /compact 压缩上下文").font(.ui(size: 11)).foregroundStyle(Theme.muted) }
         }
         .padding(14)
         .frame(width: 300)
     }
 
     private func row(_ k: String, _ v: String) -> some View {
-        HStack { Text(k).foregroundStyle(Theme.muted); Spacer(); Text(v).monospacedDigit() }.font(.system(size: 12))
+        HStack { Text(k).foregroundStyle(Theme.muted); Spacer(); Text(v).monospacedDigit() }.font(.ui(size: 12))
     }
 
     @ViewBuilder private func ring(_ pct: Double) -> some View {

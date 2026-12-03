@@ -50,7 +50,7 @@ struct ListDetail<List: View, Detail: View>: View {
                         Button(action: onBack) { Label("返回", systemImage: "chevron.left").mobileTouchTarget() }.buttonStyle(.plain)
                         Spacer()
                     }
-                    .font(.system(size: 12)).foregroundStyle(Theme.muted)
+                    .font(.ui(size: 12)).foregroundStyle(Theme.muted)
                     .padding(.horizontal, 12).frame(minHeight: 32)
                     Divider()
                     detail
@@ -112,7 +112,7 @@ struct FilesView: View {
                                 else { Image(systemName: "chevron.right").rotationEffect(.degrees(expanded.contains(e.path) ? 90 : 0)) }
                             } else { Color.clear }
                         }
-                        .font(.system(size: 9, weight: .semibold)).foregroundStyle(Theme.extraMuted).frame(width: 10)
+                        .font(.ui(size: 9, weight: .semibold)).foregroundStyle(Theme.extraMuted).frame(width: 10)
                         Image(systemName: e.isDirectory ? (expanded.contains(e.path) ? "folder" : "folder.fill") : icon(for: e.name))
                             .foregroundStyle(e.isDirectory ? Theme.dotRunning.opacity(0.8) : Theme.muted)
                             .frame(width: 18)
@@ -120,10 +120,10 @@ struct FilesView: View {
                         Spacer()
                         if !e.isDirectory {
                             Text(ByteCountFormatter.string(fromByteCount: Int64(e.size), countStyle: .file))
-                                .font(.system(size: 10)).foregroundStyle(Theme.extraMuted)
+                                .font(.ui(size: 10)).foregroundStyle(Theme.extraMuted)
                         }
                     }
-                    .font(.system(size: 13))
+                    .font(.ui(size: 13))
                     .padding(.leading, CGFloat(row.depth) * 14)
                     .tag(e.id)
                     #if os(macOS)
@@ -171,7 +171,7 @@ struct FilesView: View {
     private var header: some View {
         HStack(spacing: 8) {
             Text(workspace.directory)
-                .font(.system(size: 12, design: .monospaced)).foregroundStyle(Theme.muted)
+                .font(.ui(size: 12)).foregroundStyle(Theme.muted)
                 .lineLimit(1).truncationMode(.head)
             Spacer()
             Button { expanded = [] } label: { Image(systemName: "arrow.down.right.and.arrow.up.left").mobileTouchTarget() }.buttonStyle(.plain)
@@ -273,11 +273,11 @@ struct FileViewer: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack {
-                Text(name).font(.system(size: 13, weight: .semibold))
-                if let line { Text("第 \(line) 行").font(.system(size: 12)).foregroundStyle(Theme.muted) }
+                Text(name).font(.ui(size: 13, weight: .semibold))
+                if let line { Text("第 \(line) 行").font(.ui(size: 12)).foregroundStyle(Theme.muted) }
                 if let c = content, c.kind == .text, c.text != nil {
                     Text(String(localized: "\(lineCount) 行 · \(ByteCountFormatter.string(fromByteCount: Int64(c.size), countStyle: .file))", bundle: AppBuild.resources))
-                        .font(.system(size: 11)).foregroundStyle(Theme.extraMuted)
+                        .font(.ui(size: 11)).foregroundStyle(Theme.extraMuted)
                 }
                 Spacer()
                 if previewable, content?.kind == .text {
@@ -300,7 +300,7 @@ struct FileViewer: View {
                     TextField("查找", text: $query).textFieldStyle(.roundedBorder).frame(maxWidth: 260)
                         .onSubmit { matchIndex = matchLines.isEmpty ? 0 : (matchIndex + 1) % matchLines.count }
                     Text(matchLines.isEmpty ? (query.isEmpty ? "" : completedQuery != query ? "查找中…" : "无结果") : "\(min(matchIndex, matchLines.count - 1) + 1)/\(matchLines.count) 行")
-                        .font(.system(size: 12)).foregroundStyle(Theme.muted).monospacedDigit()
+                        .font(.ui(size: 12)).foregroundStyle(Theme.muted).monospacedDigit()
                     Button { matchIndex = (matchIndex - 1 + max(matchLines.count, 1)) % max(matchLines.count, 1) } label: { Image(systemName: "chevron.up") }
                         .buttonStyle(.plain).disabled(matchLines.isEmpty)
                     Button { matchIndex = (matchIndex + 1) % max(matchLines.count, 1) } label: { Image(systemName: "chevron.down") }
@@ -317,12 +317,12 @@ struct FileViewer: View {
                         Text(error).foregroundStyle(Theme.destructive).textSelection(.enabled)
                         if EmptyFileCreation.isMissing(error) {
                             Text("将在 \(host.label) 创建空文件：\(cwd)/\(path)")
-                                .font(.caption).foregroundStyle(Theme.muted).textSelection(.enabled)
+                                .font(.ui(.caption)).foregroundStyle(Theme.muted).textSelection(.enabled)
                             if host.serverInfo?.hasFeature("fsEntryOps") == true {
                                 Button(creating ? "正在创建…" : "创建此文件") { Task { await createFile() } }
                                     .disabled(creating)
                             } else {
-                                Text("当前服务端不支持创建文件").font(.caption).foregroundStyle(Theme.muted)
+                                Text("当前服务端不支持创建文件").font(.ui(.caption)).foregroundStyle(Theme.muted)
                             }
                         }
                         if let creationError { Text(creationError).foregroundStyle(Theme.destructive).textSelection(.enabled) }
@@ -479,7 +479,7 @@ struct ChangesView: View {
             .padding(10)
             if let error { Banner(level: "error", message: error).padding(.horizontal, 10).padding(.bottom, 6) }
             if let notice {
-                Label(notice, systemImage: "checkmark.circle.fill").font(.system(size: 12)).foregroundStyle(Theme.dotSuccess)
+                Label(notice, systemImage: "checkmark.circle.fill").font(.ui(size: 12)).foregroundStyle(Theme.dotSuccess)
                     .padding(.horizontal, 12).padding(.bottom, 6).frame(maxWidth: .infinity, alignment: .leading)
             }
             if mode == "history" {
@@ -536,16 +536,16 @@ struct ChangesView: View {
 
     private func fileRow(_ f: DiffFile) -> some View {
         HStack(spacing: 8) {
-            Text(f.letter).font(.system(size: 11, weight: .bold, design: .monospaced))
+            Text(f.letter).font(.ui(size: 11, weight: .bold))
                 .foregroundStyle(f.letter == "A" ? Theme.diffAdd : f.letter == "D" ? Theme.diffRemove : Theme.dotWarning)
                 .frame(width: 14)
             VStack(alignment: .leading, spacing: 1) {
                 Text((f.path as NSString).lastPathComponent).lineLimit(1)
-                Text((f.path as NSString).deletingLastPathComponent).font(.system(size: 11)).foregroundStyle(Theme.extraMuted).lineLimit(1)
+                Text((f.path as NSString).deletingLastPathComponent).font(.ui(size: 11)).foregroundStyle(Theme.extraMuted).lineLimit(1)
             }
             Spacer()
-            Text("+\(f.additions)").foregroundStyle(Theme.diffAdd).font(.system(size: 11, design: .monospaced))
-            Text("−\(f.deletions)").foregroundStyle(Theme.diffRemove).font(.system(size: 11, design: .monospaced))
+            Text("+\(f.additions)").foregroundStyle(Theme.diffAdd).font(.ui(size: 11))
+            Text("−\(f.deletions)").foregroundStyle(Theme.diffRemove).font(.ui(size: 11))
         }
         .tag(f.id)
         #if os(macOS)
@@ -603,19 +603,19 @@ struct ChangesView: View {
         let hasRemote = status?.hasRemote ?? false
         return HStack(spacing: 10) {
             Image(systemName: "arrow.triangle.branch").foregroundStyle(Theme.muted)
-            Text(status?.currentBranch ?? workspace.currentBranch ?? "—").font(.system(size: 13, weight: .medium)).lineLimit(1)
+            Text(status?.currentBranch ?? workspace.currentBranch ?? "—").font(.ui(size: 13, weight: .medium)).lineLimit(1)
             if let s = status, s.hasRemote {
-                Text("↑\(s.aheadOfOrigin) ↓\(s.behindOfOrigin)").font(.system(size: 12, design: .monospaced)).foregroundStyle(Theme.muted)
+                Text("↑\(s.aheadOfOrigin) ↓\(s.behindOfOrigin)").font(.ui(size: 12)).foregroundStyle(Theme.muted)
                     .help("相对远程分支：待推送 \(s.aheadOfOrigin) 个提交，待拉取 \(s.behindOfOrigin) 个")
             }
             if workspace.kind == "worktree", let s = status, let base = s.baseRef {
-                Image(systemName: "arrow.right").font(.system(size: 10)).foregroundStyle(Theme.extraMuted)
+                Image(systemName: "arrow.right").font(.ui(size: 10)).foregroundStyle(Theme.extraMuted)
                 BaseBranchPicker(host: host, workspace: workspace, displayRef: base, currentRef: s.selectedBaseRef ?? base) { applied in
                     flash(String(localized: "基准分支已切换为 \(WorkspaceBaseBranch.shortLabel(applied ?? base))", bundle: AppBuild.resources))
                 }
             }
             Spacer()
-            if let busy { ProgressView().controlSize(.small); Text(busy).font(.caption).foregroundStyle(Theme.muted).lineLimit(1) }
+            if let busy { ProgressView().controlSize(.small); Text(busy).font(.ui(.caption)).foregroundStyle(Theme.muted).lineLimit(1) }
             Button { run("pull") } label: { Image(systemName: "arrow.down").mobileTouchTarget() }.buttonStyle(.plain)
                 .disabled(!hasRemote).help(hasRemote ? "拉取" : "没有远程分支，无法拉取")
             Button { run("push") } label: { Image(systemName: "arrow.up").mobileTouchTarget() }.buttonStyle(.plain)
@@ -677,8 +677,8 @@ struct ChangesView: View {
                         Button { showChecks.toggle() } label: {
                             HStack(spacing: 4) {
                                 ChecksDot(status: p.checksStatus)
-                                Text(checksSummary(p)).font(.system(size: 11)).foregroundStyle(Theme.muted)
-                                Image(systemName: showChecks ? "chevron.up" : "chevron.down").font(.system(size: 9))
+                                Text(checksSummary(p)).font(.ui(size: 11)).foregroundStyle(Theme.muted)
+                                Image(systemName: showChecks ? "chevron.up" : "chevron.down").font(.ui(size: 9))
                             }
                         }
                         .buttonStyle(.plain)
@@ -690,7 +690,7 @@ struct ChangesView: View {
                             .help(p.mergeable == "CONFLICTING" ? "有冲突，先解决冲突再合并" : "用「\(methodLabel(mergeMethod))」合并，更多方式在 ⋯ 菜单里")
                     }
                 }
-                .font(.system(size: 12))
+                .font(.ui(size: 12))
                 if showChecks {
                     VStack(alignment: .leading, spacing: 3) {
                         ForEach(p.checks) { c in
@@ -703,7 +703,7 @@ struct ChangesView: View {
                                     Link(destination: u) { Image(systemName: "arrow.up.right.square") }.buttonStyle(.plain)
                                 }
                             }
-                            .font(.system(size: 11))
+                            .font(.ui(size: 11))
                         }
                     }
                     .padding(.leading, 4)
@@ -711,11 +711,11 @@ struct ChangesView: View {
             }
             .padding(.horizontal, 14).padding(.bottom, 8)
         } else if let reason = pr?.unavailableReason {
-            Text(reason).font(.system(size: 11)).foregroundStyle(Theme.extraMuted)
+            Text(reason).font(.ui(size: 11)).foregroundStyle(Theme.extraMuted)
                 .padding(.horizontal, 14).padding(.bottom, 8).frame(maxWidth: .infinity, alignment: .leading)
         } else if pr != nil, (status?.ahead ?? 0) > 0 {
             HStack {
-                Text("本分支领先 \(baseName) \(status?.ahead ?? 0) 个提交，还没有 PR").font(.system(size: 11)).foregroundStyle(Theme.muted)
+                Text("本分支领先 \(baseName) \(status?.ahead ?? 0) 个提交，还没有 PR").font(.ui(size: 11)).foregroundStyle(Theme.muted)
                 Spacer()
                 Button("创建 PR…") { creatingPR = true }.controlSize(.small).buttonStyle(.bordered)
             }
@@ -812,9 +812,9 @@ private struct BaseBranchPicker: View {
             Button { query = ""; refs = nil; loadError = nil; setError = nil; open = true } label: {
                 HStack(spacing: 3) {
                     Text(label).lineLimit(1).truncationMode(.middle)
-                    Image(systemName: "chevron.down").font(.system(size: 8, weight: .semibold))
+                    Image(systemName: "chevron.down").font(.ui(size: 8, weight: .semibold))
                 }
-                .font(.system(size: 12)).foregroundStyle(Theme.muted)
+                .font(.ui(size: 12)).foregroundStyle(Theme.muted)
                 .mobileTouchTarget()
             }
             .buttonStyle(.plain).fixedSize(horizontal: false, vertical: true)
@@ -825,14 +825,14 @@ private struct BaseBranchPicker: View {
                 content.presentationCompactAdaptation(.popover)
             }
         } else {
-            Text(label).font(.system(size: 12)).foregroundStyle(Theme.muted).lineLimit(1)
+            Text(label).font(.ui(size: 12)).foregroundStyle(Theme.muted).lineLimit(1)
                 .help("基准分支")
         }
     }
 
     private var content: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("基准分支").font(.system(size: 12, weight: .semibold))
+            Text("基准分支").font(.ui(size: 12, weight: .semibold))
             TextField("搜索分支", text: $query)
                 .textFieldStyle(.roundedBorder)
                 #if os(iOS)
@@ -855,7 +855,7 @@ private struct BaseBranchPicker: View {
             }
             .frame(maxHeight: 320)
             if let e = setError ?? loadError {
-                Text(e).font(.system(size: 11)).foregroundStyle(Theme.destructive).fixedSize(horizontal: false, vertical: true)
+                Text(e).font(.ui(size: 11)).foregroundStyle(Theme.destructive).fixedSize(horizontal: false, vertical: true)
             }
             if loadError != nil {
                 Button("重试") { reloadToken += 1 }.controlSize(.small)
@@ -882,13 +882,13 @@ private struct BaseBranchPicker: View {
     private func row(_ ref: String) -> some View {
         Button { select(ref) } label: {
             HStack(spacing: 6) {
-                Image(systemName: "arrow.triangle.branch").font(.system(size: 11)).foregroundStyle(Theme.muted)
+                Image(systemName: "arrow.triangle.branch").font(.ui(size: 11)).foregroundStyle(Theme.muted)
                 Text(WorkspaceBaseBranch.refLabel(ref)).lineLimit(1).truncationMode(.middle)
                 Spacer(minLength: 4)
                 if pending == ref { ProgressView().controlSize(.mini) }
-                else if ref == currentRef { Image(systemName: "checkmark").font(.system(size: 11, weight: .semibold)).foregroundStyle(Theme.accent) }
+                else if ref == currentRef { Image(systemName: "checkmark").font(.ui(size: 11, weight: .semibold)).foregroundStyle(Theme.accent) }
             }
-            .font(.system(size: 12))
+            .font(.ui(size: 12))
             .padding(.vertical, 5).padding(.horizontal, 4)
             .contentShape(Rectangle())
         }
@@ -923,7 +923,7 @@ private struct PRStateBadge: View {
             : pr.isDraft ? (String(localized: "草稿", bundle: AppBuild.resources), Theme.muted)
             : pr.isOpen ? (pr.mergeable == "CONFLICTING" ? String(localized: "有冲突", bundle: AppBuild.resources) : pr.reviewDecision == "approved" ? String(localized: "已批准", bundle: AppBuild.resources) : pr.reviewDecision == "changes_requested" ? String(localized: "需修改", bundle: AppBuild.resources) : String(localized: "打开", bundle: AppBuild.resources), pr.mergeable == "CONFLICTING" ? Theme.destructive : Theme.dotSuccess)
             : (String(localized: "已关闭", bundle: AppBuild.resources), Theme.destructive)
-        Text(label).font(.system(size: 10, weight: .semibold))
+        Text(label).font(.ui(size: 10, weight: .semibold))
             .padding(.horizontal, 6).padding(.vertical, 2)
             .foregroundStyle(color)
             .background(color.opacity(0.12), in: Capsule())
@@ -959,10 +959,10 @@ private struct CreatePullRequestSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("在 \(forge) 上创建 PR").font(.headline)
-            Text("\(branch) → \(base)").font(.system(size: 12, design: .monospaced)).foregroundStyle(Theme.muted)
+            Text("在 \(forge) 上创建 PR").font(.ui(.headline))
+            Text("\(branch) → \(base)").font(.ui(size: 12)).foregroundStyle(Theme.muted)
             TextField("标题（留空用最近一次提交的说明）", text: $title).textFieldStyle(.roundedBorder)
-            TextEditor(text: $bodyText).font(.system(size: 13)).frame(height: 140)
+            TextEditor(text: $bodyText).font(.ui(size: 13)).frame(height: 140)
                 .overlay(RoundedRectangle(cornerRadius: 6).stroke(Theme.border))
             HStack {
                 Spacer()
@@ -999,12 +999,12 @@ private struct CommitHistoryView: View {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(c.subject).lineLimit(2)
                             HStack(spacing: 6) {
-                                Text(c.shortSha).font(.system(size: 11, design: .monospaced))
+                                Text(c.shortSha).font(.ui(size: 11))
                                 Text(c.authorName)
                                 if let d = c.authorDate { Text(formatTimestamp(d)) }
                                 if !c.isOnRemote { Text("未推送").foregroundStyle(Theme.dotWarning) }
                             }
-                            .font(.system(size: 11)).foregroundStyle(Theme.extraMuted)
+                            .font(.ui(size: 11)).foregroundStyle(Theme.extraMuted)
                         }
                         .tag(c.sha)
                         .contextMenu { Button("复制提交号") { Pasteboard.copy(c.sha) } }
@@ -1023,8 +1023,8 @@ private struct CommitHistoryView: View {
     @ViewBuilder private func commitDetail(_ c: CommitInfo) -> some View {
         VStack(spacing: 0) {
             VStack(alignment: .leading, spacing: 4) {
-                Text(c.subject).font(.system(size: 13, weight: .semibold)).lineLimit(3)
-                Text("\(c.shortSha) · \(c.authorName) · \(c.files.count) 个文件").font(.system(size: 11)).foregroundStyle(Theme.muted)
+                Text(c.subject).font(.ui(size: 13, weight: .semibold)).lineLimit(3)
+                Text("\(c.shortSha) · \(c.authorName) · \(c.files.count) 个文件").font(.ui(size: 11)).foregroundStyle(Theme.muted)
             }
             .padding(12).frame(maxWidth: .infinity, alignment: .leading)
             Divider()
@@ -1034,7 +1034,7 @@ private struct CommitHistoryView: View {
                     Text(f).lineLimit(1).truncationMode(.head)
                     Spacer()
                 }
-                .font(.system(size: 12)).foregroundStyle(Theme.muted).padding(.horizontal, 12).frame(height: 30)
+                .font(.ui(size: 12)).foregroundStyle(Theme.muted).padding(.horizontal, 12).frame(height: 30)
                 Divider()
                 if let d = fileDiff { StructuredDiffView(file: d, reviewCwd: cwd) }
                 else if loadingDiff { ProgressView().frame(maxHeight: .infinity) }
@@ -1043,13 +1043,13 @@ private struct CommitHistoryView: View {
                 List(c.files) { f in
                     Button { open(c, f.path) } label: {
                         HStack(spacing: 8) {
-                            Text(f.letter).font(.system(size: 11, weight: .bold, design: .monospaced))
+                            Text(f.letter).font(.ui(size: 11, weight: .bold))
                                 .foregroundStyle(f.letter == "A" ? Theme.diffAdd : f.letter == "D" ? Theme.diffRemove : Theme.dotWarning)
                                 .frame(width: 14)
                             Text(f.path).lineLimit(1).truncationMode(.head)
                             Spacer()
-                            Text("+\(f.additions)").foregroundStyle(Theme.diffAdd).font(.system(size: 11, design: .monospaced))
-                            Text("−\(f.deletions)").foregroundStyle(Theme.diffRemove).font(.system(size: 11, design: .monospaced))
+                            Text("+\(f.additions)").foregroundStyle(Theme.diffAdd).font(.ui(size: 11))
+                            Text("−\(f.deletions)").foregroundStyle(Theme.diffRemove).font(.ui(size: 11))
                         }
                         .contentShape(Rectangle())
                     }
@@ -1094,10 +1094,10 @@ struct StructuredDiffView: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack {
-                Text(file.path).font(.system(size: 12, design: .monospaced)).lineLimit(1).truncationMode(.head)
-                if let old = file.oldPath { Text("← " + old).font(.system(size: 11)).foregroundStyle(Theme.muted).lineLimit(1) }
+                Text(file.path).font(.ui(size: 12)).lineLimit(1).truncationMode(.head)
+                if let old = file.oldPath { Text("← " + old).font(.ui(size: 11)).foregroundStyle(Theme.muted).lineLimit(1) }
                 Spacer()
-                if reviewCwd != nil { Text("点行号左侧的 + 写审查意见").font(.system(size: 11)).foregroundStyle(Theme.extraMuted) }
+                if reviewCwd != nil { Text("点行号左侧的 + 写审查意见").font(.ui(size: 11)).foregroundStyle(Theme.extraMuted) }
                 if let openFile, !file.isDeleted {
                     Button { openFile() } label: { Image(systemName: "doc.text") }.buttonStyle(.plain).help("打开文件")
                 }
@@ -1125,7 +1125,7 @@ struct StructuredDiffView: View {
         HStack(spacing: 0) {
             if reviewCwd != nil {
                 Button { draft = ""; editing = i } label: {
-                    Image(systemName: "plus.square.fill").font(.system(size: 12)).foregroundStyle(Theme.accent)
+                    Image(systemName: "plus.square.fill").font(.ui(size: 12)).foregroundStyle(Theme.accent)
                         .frame(width: 18)
                 }
                 .buttonStyle(.plain)
@@ -1144,7 +1144,7 @@ struct StructuredDiffView: View {
         }
         // Never squeeze the gutter: long lines scroll sideways instead.
         .fixedSize(horizontal: true, vertical: false)
-        .font(.system(size: 12, design: .monospaced))
+        .font(.ui(size: 12))
         .frame(minHeight: 20)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(background(l))
@@ -1161,8 +1161,8 @@ struct StructuredDiffView: View {
 
     private func commentEditor(_ l: DiffLine) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("第 \((l.newNumber ?? l.oldNumber).map(String.init) ?? "") 行的审查意见").font(.system(size: 12, weight: .semibold))
-            TextEditor(text: $draft).font(.system(size: 13))
+            Text("第 \((l.newNumber ?? l.oldNumber).map(String.init) ?? "") 行的审查意见").font(.ui(size: 12, weight: .semibold))
+            TextEditor(text: $draft).font(.ui(size: 13))
                 .macOnly { $0.frame(width: 320, height: 90) }
                 #if os(iOS)
                 .frame(minHeight: 120)
@@ -1182,7 +1182,7 @@ struct StructuredDiffView: View {
     private func commentBox(_ c: ReviewComment) -> some View {
         HStack(alignment: .top, spacing: 8) {
             Image(systemName: "text.bubble").foregroundStyle(Theme.dotWarning)
-            Text(c.text).font(.system(size: 12)).fixedSize(horizontal: false, vertical: true)
+            Text(c.text).font(.ui(size: 12)).fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
             Button { model.reviewComments[reviewCwd ?? ""]?.removeAll { $0.id == c.id } } label: { Image(systemName: "xmark") }
                 .buttonStyle(.plain).foregroundStyle(Theme.muted).help("删除这条意见")
@@ -1260,9 +1260,9 @@ struct SplitDiffView: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack {
-                Text(file.path).font(.system(size: 12, design: .monospaced)).lineLimit(1).truncationMode(.head)
+                Text(file.path).font(.ui(size: 12)).lineLimit(1).truncationMode(.head)
                 Spacer()
-                Text("并排视图（审查意见请切回统一视图）").font(.system(size: 11)).foregroundStyle(Theme.extraMuted)
+                Text("并排视图（审查意见请切回统一视图）").font(.ui(size: 11)).foregroundStyle(Theme.extraMuted)
             }
             .padding(.horizontal, 14).frame(height: 40)
             Divider()
@@ -1274,7 +1274,7 @@ struct SplitDiffView: View {
                         LazyVStack(alignment: .leading, spacing: 0) {
                             ForEach(pairs) { p in
                                 if let h = p.header {
-                                    Text(h).font(.system(size: 12, design: .monospaced)).foregroundStyle(Theme.muted)
+                                    Text(h).font(.ui(size: 12)).foregroundStyle(Theme.muted)
                                         .padding(.horizontal, 8).frame(maxWidth: .infinity, minHeight: 20, alignment: .leading).background(Theme.surface2)
                                 } else {
                                     HStack(spacing: 0) {
@@ -1297,7 +1297,7 @@ struct SplitDiffView: View {
             Text(number.map(String.init) ?? "").frame(width: 40, alignment: .trailing).foregroundStyle(Theme.extraMuted)
             content(l).frame(maxWidth: .infinity, alignment: .leading)
         }
-        .font(.system(size: 12, design: .monospaced))
+        .font(.ui(size: 12))
         .padding(.vertical, 1)
         .frame(width: max(width - 1, 0), alignment: .leading)
         .frame(minHeight: 20)
@@ -1330,8 +1330,8 @@ struct ReviewFeedbackBar: View {
         if !comments.isEmpty {
             HStack(spacing: 8) {
                 Image(systemName: "text.bubble.fill").foregroundStyle(Theme.dotWarning)
-                Text("\(comments.count) 条审查意见").font(.system(size: 12, weight: .medium))
-                if let error { Text(error).font(.system(size: 11)).foregroundStyle(Theme.destructive).lineLimit(1) }
+                Text("\(comments.count) 条审查意见").font(.ui(size: 12, weight: .medium))
+                if let error { Text(error).font(.ui(size: 11)).foregroundStyle(Theme.destructive).lineLimit(1) }
                 Spacer()
                 Button("清空") { model.reviewComments[workspace.directory] = nil }.buttonStyle(.plain).foregroundStyle(Theme.muted)
                 Menu {
@@ -1344,7 +1344,7 @@ struct ReviewFeedbackBar: View {
                 }
                 .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
             }
-            .font(.system(size: 12))
+            .font(.ui(size: 12))
             .padding(.horizontal, 12).padding(.vertical, 8)
             .background(Theme.surface1)
         }
@@ -1385,7 +1385,7 @@ struct TerminalHost: NSViewRepresentable {
     func makeNSView(context: Context) -> TerminalView {
         let view = TerminalView(frame: .zero)
         let size = AppDefaults.store.double(forKey: "terminal.fontSize")
-        view.font = NSFont.monospacedSystemFont(ofSize: size > 0 ? size : 12, weight: .regular)
+        view.font = AppFont.platform(size: size > 0 ? size : 12)
         context.coordinator.attach(view)
         return view
     }
@@ -1404,7 +1404,7 @@ struct TerminalHost: UIViewRepresentable {
     func makeUIView(context: Context) -> TerminalView {
         let view = TerminalView(frame: .zero)
         let size = AppDefaults.store.double(forKey: "terminal.fontSize")
-        view.font = UIFont.monospacedSystemFont(ofSize: size > 0 ? size : 12, weight: .regular)
+        view.font = AppFont.platform(size: size > 0 ? size : 12)
         context.coordinator.attach(view)
         return view
     }
@@ -1518,7 +1518,7 @@ struct ScriptsView: View {
                 }
                 .padding(.vertical, 4)
                 if s.isRunning, let u = s.urls.first {
-                    Text(u.url).font(.system(size: 11, design: .monospaced)).foregroundStyle(Theme.muted).textSelection(.enabled)
+                    Text(u.url).font(.ui(size: 11)).foregroundStyle(Theme.muted).textSelection(.enabled)
                         .padding(.leading, 18)
                 }
             }
@@ -1530,10 +1530,10 @@ struct ScriptsView: View {
         HStack(spacing: 10) {
             Circle().fill(s.isRunning ? (s.health == "unhealthy" ? Theme.dotWarning : Theme.dotSuccess) : Theme.extraMuted).frame(width: 8, height: 8)
             VStack(alignment: .leading, spacing: 2) {
-                Text(s.name).font(.system(size: 14, weight: .medium))
+                Text(s.name).font(.ui(size: 14, weight: .medium))
                 Text([s.type == "service" ? String(localized: "服务", bundle: AppBuild.resources) : String(localized: "脚本", bundle: AppBuild.resources), s.isRunning ? String(localized: "运行中", bundle: AppBuild.resources) : String(localized: "已停止", bundle: AppBuild.resources),
                       s.port.map { String(localized: "端口 \($0)", bundle: AppBuild.resources) }, s.exitCode.map { String(localized: "退出码 \($0)", bundle: AppBuild.resources) }].compactMap { $0 }.joined(separator: " · "))
-                    .font(.system(size: 12)).foregroundStyle(Theme.muted)
+                    .font(.ui(size: 12)).foregroundStyle(Theme.muted)
             }
         }
     }

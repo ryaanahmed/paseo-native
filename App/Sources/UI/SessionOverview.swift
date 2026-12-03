@@ -77,7 +77,7 @@ struct SessionOverview: View {
             }.padding()
             if model.hosts.contains(where: { $0.state != .connected }) {
                 Label("离线机器显示最后收到的状态，连接后自动更新", systemImage: "wifi.slash")
-                    .font(.caption).foregroundStyle(Theme.muted).padding(.horizontal).padding(.bottom, 8)
+                    .font(.ui(.caption)).foregroundStyle(Theme.muted).padding(.horizontal).padding(.bottom, 8)
             }
             GeometryReader { geometry in
                 if geometry.size.width < 700 {
@@ -107,7 +107,7 @@ struct SessionOverview: View {
     private func laneView(_ lane: OverviewLane, entries: [OverviewEntry]) -> some View {
         let visible = entries.filter { OverviewLane.of($0.agent) == lane }
         return VStack(alignment: .leading, spacing: 8) {
-            HStack { Text(lane.title).font(.headline); Spacer(); Text("\(visible.count)").monospacedDigit().foregroundStyle(Theme.muted) }
+            HStack { Text(lane.title).font(.ui(.headline)); Spacer(); Text("\(visible.count)").monospacedDigit().foregroundStyle(Theme.muted) }
                 .padding(.horizontal, 12).padding(.top, 12)
             ScrollView {
                 LazyVStack(spacing: 10) {
@@ -133,17 +133,17 @@ private struct OverviewCard: View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .top) {
                 StatusDot(bucket: agent.bucket)
-                Text(agent.displayTitle).font(.headline).lineLimit(3)
+                Text(agent.displayTitle).font(.ui(.headline)).lineLimit(3)
             }
             Text(model.projectName(of: agent, in: host) + " · " + host.label)
-                .font(.caption).foregroundStyle(Theme.muted).lineLimit(2)
+                .font(.ui(.caption)).foregroundStyle(Theme.muted).lineLimit(2)
             Text([agent.provider, agent.model].compactMap { $0 }.joined(separator: " · "))
-                .font(.caption).foregroundStyle(Theme.muted).lineLimit(1)
-            if host.state != .connected { Label("离线", systemImage: "wifi.slash").font(.caption) }
+                .font(.ui(.caption)).foregroundStyle(Theme.muted).lineLimit(1)
+            if host.state != .connected { Label("离线", systemImage: "wifi.slash").font(.ui(.caption)) }
             if let start = agent.activeTurnStartedAt, agent.status == .running {
-                HStack { Text("本轮用时"); Text(start, style: .timer).monospacedDigit() }.font(.caption)
+                HStack { Text("本轮用时"); Text(start, style: .timer).monospacedDigit() }.font(.ui(.caption))
             }
-            if let error = agent.lastError { Text(error).font(.caption).foregroundStyle(Theme.destructive).lineLimit(3) }
+            if let error = agent.lastError { Text(error).font(.ui(.caption)).foregroundStyle(Theme.destructive).lineLimit(3) }
             if !agent.pendingPermissions.isEmpty {
                 Button(expanded ? "收起请求" : "查看待处理请求") { expanded.toggle() }
                 if expanded {
@@ -160,7 +160,7 @@ private struct OverviewCard: View {
                 Spacer()
                 Button("打开会话") { model.open(entry.id) }.buttonStyle(.bordered)
             }
-            if let error { Text(error).font(.caption).foregroundStyle(Theme.destructive) }
+            if let error { Text(error).font(.ui(.caption)).foregroundStyle(Theme.destructive) }
         }
         .padding(12).frame(maxWidth: .infinity, alignment: .leading)
         .background(Theme.surface0, in: RoundedRectangle(cornerRadius: 10))

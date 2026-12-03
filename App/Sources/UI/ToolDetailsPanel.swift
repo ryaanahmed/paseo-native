@@ -88,7 +88,7 @@ struct ToolDetailsPanel: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 10) {
-                Text("工具详情").font(.headline)
+                Text("工具详情").font(.ui(.headline))
                 Spacer()
                 Button { move(-1) } label: { Image(systemName: "chevron.left").mobileTouchTarget() }
                     .disabled(neighbor(-1) == nil).accessibilityLabel("上一条")
@@ -99,7 +99,7 @@ struct ToolDetailsPanel: View {
             Divider()
             if let row {
                 HStack {
-                    Text(row.item.toolSummary).font(.caption).lineLimit(2)
+                    Text(row.item.toolSummary).font(.ui(.caption)).lineLimit(2)
                     Spacer()
                     Button { Pasteboard.copy(ToolDetailsSelection.text(row)) } label: { Image(systemName: "doc.on.doc").mobileTouchTarget() }
                         .accessibilityLabel("复制详情")
@@ -111,7 +111,7 @@ struct ToolDetailsPanel: View {
                 .id(row.id)
                 .defaultScrollAnchor(follow && streaming ? .bottom : .top, for: .sizeChanges)
                 if streaming {
-                    Toggle("跟随实时输出", isOn: $follow).font(.caption).padding(12)
+                    Toggle("跟随实时输出", isOn: $follow).font(.ui(.caption)).padding(12)
                 }
             } else {
                 ContentUnavailableView("详情暂不可用", systemImage: "doc.text", description: Text("该消息不在当前历史窗口中，请重新打开。"))

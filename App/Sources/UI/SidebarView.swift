@@ -51,7 +51,7 @@ struct SidebarView: View {
 
     /// 和官方 Paseo 区分开：整体作为产品名，同字号同粗细。
     private func appTitle(size: CGFloat) -> some View {
-        Text(AppBuild.isDevelopment ? "Paseo Native DEV" : "Paseo Native").font(.system(size: size, weight: .bold)).lineLimit(1)
+        Text(AppBuild.isDevelopment ? "Paseo Native DEV" : "Paseo Native").font(.ui(size: size, weight: .bold)).lineLimit(1)
     }
 
     var body: some View {
@@ -106,7 +106,7 @@ struct SidebarView: View {
                 }
                 if groups.isEmpty && !model.hosts.isEmpty && (!model.search.isEmpty || !model.labelFilter.isEmpty || model.hostFilter != nil) {
                     VStack(alignment: .leading, spacing: 8) {
-                        Text("没有匹配的会话").font(.system(size: 13)).foregroundStyle(Theme.muted)
+                        Text("没有匹配的会话").font(.ui(size: 13)).foregroundStyle(Theme.muted)
                         Button("清除搜索和筛选") { model.search = ""; model.labelFilter = []; model.hostFilter = nil }
                             .buttonStyle(.bordered).controlSize(.small)
                     }
@@ -219,7 +219,7 @@ struct SidebarView: View {
                 HStack(spacing: 6) {
                     Text(model.hostFilter.flatMap { model.host($0)?.label } ?? String(localized: "全部主机", bundle: AppBuild.resources))
                         .lineLimit(1)
-                    Image(systemName: "chevron.down").font(.system(size: 10, weight: .semibold))
+                    Image(systemName: "chevron.down").font(.ui(size: 10, weight: .semibold))
                 }
                 .mobileTouchTarget()
             }
@@ -259,7 +259,7 @@ struct SidebarView: View {
             .help("分组、排序和筛选")
             .accessibilityLabel("分组、排序和筛选")
         }
-        .font(.system(size: 13))
+        .font(.ui(size: 13))
         .foregroundStyle(Theme.muted)
         .padding(.leading, 16)
         .padding(.trailing, 10)
@@ -279,7 +279,7 @@ struct SidebarView: View {
             model.revealDetail += 1
         } label: {
             Image(systemName: icon)
-                .font(.system(size: 14))
+                .font(.ui(size: 14))
                 .foregroundStyle(selected ? Theme.foreground : Theme.muted)
                 .frame(width: 28, height: 28)
                 .mobileTouchTarget()
@@ -342,15 +342,15 @@ struct SidebarView: View {
             HStack(spacing: 8) {
                 ZStack {
                     groupIcon(group).opacity(showChevron ? 0 : 1)
-                    Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold)).foregroundStyle(Theme.muted)
+                    Image(systemName: "chevron.right").font(.ui(size: 10, weight: .semibold)).foregroundStyle(Theme.muted)
                         .rotationEffect(.degrees(isCollapsed ? 0 : 90))
                         .opacity(showChevron ? 1 : 0)
                 }
                 .frame(width: 16, height: 16)
-                Text(group.name).font(.system(size: Theme.base, weight: .medium)).foregroundStyle(Theme.muted).lineLimit(1)
+                Text(group.name).font(.ui(size: Theme.base, weight: .medium)).foregroundStyle(Theme.muted).lineLimit(1)
                 if model.hosts.count > 1, !group.hostLabel.isEmpty {
                     if case .project = group.kind, let c = HostColor.color(for: group.serverId) { Circle().fill(c).frame(width: 6, height: 6) }
-                    Text(group.hostLabel).font(.system(size: Theme.base - 2)).foregroundStyle(Theme.extraMuted).lineLimit(1)
+                    Text(group.hostLabel).font(.ui(size: Theme.base - 2)).foregroundStyle(Theme.extraMuted).lineLimit(1)
                 }
                 Spacer(minLength: 4)
                 if let next = unread.first {
@@ -363,7 +363,7 @@ struct SidebarView: View {
                             Circle().fill(Theme.accent).frame(width: 5, height: 5)
                             Text("\(unread.count)").monospacedDigit()
                         }
-                        .font(.system(size: 11, weight: .medium))
+                        .font(.ui(size: 11, weight: .medium))
                         .padding(.horizontal, 6).frame(minHeight: 24)
                         .background(Theme.accent.opacity(0.1), in: Capsule())
                     }
@@ -386,21 +386,21 @@ struct SidebarView: View {
                                 ForEach(targets, id: \.host.id) { t in Button(t.host.label) { start(t) } }
                             }
                         } label: {
-                            Image(systemName: "plus").font(.system(size: 12, weight: .medium)).frame(width: projectActionSize, height: projectActionSize).contentShape(Rectangle())
+                            Image(systemName: "plus").font(.ui(size: 12, weight: .medium)).frame(width: projectActionSize, height: projectActionSize).contentShape(Rectangle())
                         }
                         .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
                         .help("在此项目新建工作区")
                         .accessibilityLabel("在此项目新建工作区，选择机器")
                     } else if let t = targets.first {
                         Button { start(t) } label: {
-                            Image(systemName: "plus").font(.system(size: 12, weight: .medium)).frame(width: projectActionSize, height: projectActionSize).contentShape(Rectangle())
+                            Image(systemName: "plus").font(.ui(size: 12, weight: .medium)).frame(width: projectActionSize, height: projectActionSize).contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
                         .help("在此项目新建工作区")
                         .accessibilityLabel("在此项目新建工作区")
                     }
                     Menu { groupMenu(group, all: all, auto: auto) } label: {
-                        Image(systemName: "ellipsis").font(.system(size: 12, weight: .medium)).frame(width: projectActionSize, height: projectActionSize).contentShape(Rectangle())
+                        Image(systemName: "ellipsis").font(.ui(size: 12, weight: .medium)).frame(width: projectActionSize, height: projectActionSize).contentShape(Rectangle())
                     }
                     .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
                     .accessibilityLabel("分组操作")
@@ -502,7 +502,7 @@ struct SidebarView: View {
                 withAnimation(.snappy(duration: 0.2)) { _ = expandedAll.insert(group.id) }
             }
             .buttonStyle(.plain)
-            .font(.system(size: 12))
+            .font(.ui(size: 12))
             .foregroundStyle(Theme.muted)
             .padding(.leading, 40)
             .padding(.vertical, 6)
@@ -621,7 +621,7 @@ struct SidebarView: View {
 
     private var newWorkspaceLabel: some View {
         Label("新建工作区", systemImage: "plus")
-            .font(.system(size: Theme.base)).foregroundStyle(Theme.muted)
+            .font(.ui(size: Theme.base)).foregroundStyle(Theme.muted)
             .frame(maxWidth: .infinity, alignment: .leading)
             #if os(iOS)
             .frame(minHeight: 44)
@@ -670,9 +670,9 @@ struct SidebarView: View {
         switch group.kind {
         case .project:
             if let host = model.host(group.serverId) { ProjectIcon(host: host, name: group.name, workspace: group.workspace, size: 16, project: group.project) }
-        case .pinned: Image(systemName: "pin").font(.system(size: 12)).foregroundStyle(Theme.muted)
+        case .pinned: Image(systemName: "pin").font(.ui(size: 12)).foregroundStyle(Theme.muted)
         case .status(let b):
-            if b == .done { Image(systemName: "checkmark.circle").font(.system(size: 12)).foregroundStyle(Theme.muted) }
+            if b == .done { Image(systemName: "checkmark.circle").font(.ui(size: 12)).foregroundStyle(Theme.muted) }
             else { StatusDot(bucket: b) }
         }
     }
@@ -718,8 +718,8 @@ struct SidebarView: View {
 
     private var emptyState: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("还没有机器").font(.system(size: 14, weight: .semibold))
-            Text("在电脑上运行 paseo daemon pair，把配对链接粘贴进来。").font(.system(size: 12)).foregroundStyle(Theme.muted)
+            Text("还没有机器").font(.ui(size: 14, weight: .semibold))
+            Text("在电脑上运行 paseo daemon pair，把配对链接粘贴进来。").font(.ui(size: 12)).foregroundStyle(Theme.muted)
             Button("添加机器") { showAddHost = true }.compatibleGlassButtonStyle(prominent: true).tint(Theme.accent)
         }
         .padding(16)
@@ -768,7 +768,7 @@ struct SidebarView: View {
 
     private func footerIcon(_ icon: String, selected: Bool = false) -> some View {
         Image(systemName: icon)
-            .font(.system(size: 16, weight: .medium))
+            .font(.ui(size: 16, weight: .medium))
             .foregroundStyle(selected ? Theme.foreground : Theme.muted)
             .frame(width: 36, height: 36)
             .mobileTouchTarget()
@@ -822,7 +822,7 @@ struct SearchCapsule: View {
                     .accessibilityLabel("清除搜索")
             }
         }
-        .font(.system(size: 14))
+        .font(.ui(size: 14))
         .padding(.horizontal, 14)
         .frame(height: 36)
         .compatibleGlassEffect(in: Capsule())
@@ -883,7 +883,7 @@ struct SessionRow: View {
             if childCount > 0 {
                 Button { onToggle?() } label: {
                     Image(systemName: expanded ? "chevron.down" : "chevron.right")
-                        .font(.system(size: 10, weight: .semibold)).foregroundStyle(Theme.muted)
+                        .font(.ui(size: 10, weight: .semibold)).foregroundStyle(Theme.muted)
                         #if os(iOS)
                         .frame(width: 44, height: 44)
                         #else
@@ -901,24 +901,24 @@ struct SessionRow: View {
                     VStack(alignment: .leading, spacing: 1) {
                         Text(title)
                             // One step above the official base size (users found the list small).
-                            .font(.system(size: Theme.base + 1, weight: selected ? .semibold : .regular))
+                            .font(.ui(size: Theme.base + 1, weight: selected ? .semibold : .regular))
                             .foregroundStyle(Theme.foreground)
                             .lineLimit(1)
                         if let context {
-                            Text(context).font(.system(size: Theme.base - 2)).foregroundStyle(Theme.extraMuted).lineLimit(1)
+                            Text(context).font(.ui(size: Theme.base - 2)).foregroundStyle(Theme.extraMuted).lineLimit(1)
                         }
                         if badgesBelow, hasBadges { HStack(spacing: 8) { badges } }
                     }
                     Spacer(minLength: 6)
                     if let shortcut {
-                        Text("⌘\(shortcut)").font(.system(size: 11, weight: .medium, design: .rounded))
+                        Text("⌘\(shortcut)").font(.ui(size: 11, weight: .medium))
                             .padding(.horizontal, 5).padding(.vertical, 1)
                             .background(Theme.surface2, in: RoundedRectangle(cornerRadius: 4))
                             .foregroundStyle(Theme.muted)
                     }
                     if let wt = workspace, wt.kind == "worktree" {
                         // 在 worktree 里跑的会话：小树图标，悬停看分支
-                        Image(systemName: "tree").font(.system(size: Theme.base - 2)).foregroundStyle(Theme.muted)
+                        Image(systemName: "tree").font(.ui(size: Theme.base - 2)).foregroundStyle(Theme.muted)
                             .help(String(localized: "worktree · 分支 \(wt.currentBranch ?? "—")", bundle: AppBuild.resources) + "\n" + wt.directory)
                     }
                     if !badgesBelow { badges }
@@ -939,7 +939,7 @@ struct SessionRow: View {
             if childCount > 1 {
                 Button { onToggle?() } label: {
                     Text(verbatim: "\(childCount)")
-                        .font(.system(size: Theme.base - 2.5, weight: .medium, design: .rounded))
+                        .font(.ui(size: Theme.base - 2.5, weight: .medium))
                         .foregroundStyle(Theme.muted)
                         .padding(.horizontal, 5).padding(.vertical, 1)
                         .background(Theme.surface2, in: Capsule())
@@ -973,7 +973,7 @@ struct SessionRow: View {
         if let pr = pullRequest, let n = pr.number, pr.isOpen || pr.isMerged {
             HStack(spacing: 3) {
                 if pr.isOpen, pr.checksStatus != nil, pr.checksStatus != "none" { ChecksDot(status: pr.checksStatus) }
-                Text("#\(n)").font(.system(size: Theme.base - 2, design: .monospaced))
+                Text("#\(n)").font(.ui(size: Theme.base - 2))
             }
             .foregroundStyle(pr.isMerged ? SwiftUI.Color.purple : Theme.muted)
             .help(pr.title)
@@ -1000,7 +1000,7 @@ struct SessionRow: View {
             // Re-evaluated every minute: a running session that stopped reporting may be stuck.
             TimelineView(.everyMinute) { context in
                 if let quiet = agent.quietMinutes(now: context.date) {
-                    Text("\(quiet) 分钟").font(.system(size: 10.5)).foregroundStyle(Theme.dotWarning)
+                    Text("\(quiet) 分钟").font(.ui(size: 10.5)).foregroundStyle(Theme.dotWarning)
                         .help("运行中，但已经 \(quiet) 分钟没有新动静")
                 }
             }
@@ -1070,7 +1070,7 @@ struct SwipeActions: ViewModifier {
                         // 越过触发位置：图标旁出现文字、整块加深，松手就会执行。
                         Label(a.title, systemImage: a.systemImage)
                             .labelStyle(armed ? AnyLabelStyle(.titleAndIcon) : AnyLabelStyle(.iconOnly))
-                            .font(.system(size: armed ? 15 : 16, weight: .semibold)).foregroundStyle(.white)
+                            .font(.ui(size: armed ? 15 : 16, weight: .semibold)).foregroundStyle(.white)
                             .lineLimit(1)
                             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: armed ? (offset < 0 ? .leading : .trailing) : .center)
                             .padding(.horizontal, armed ? 16 : 0)
@@ -1212,7 +1212,7 @@ struct ProjectIcon: View {
                     .fill(color)
                     .overlay {
                         Text(String(name.trimmingCharacters(in: .whitespaces).first.map { String($0).uppercased() } ?? "?"))
-                            .font(.system(size: size * 0.62, weight: .semibold))
+                            .font(.ui(size: size * 0.62, weight: .semibold))
                             .foregroundStyle(.white)
                     }
             }

@@ -116,7 +116,7 @@ struct ProjectEditSheet: View {
         if let picked, let image = IconImage.image(picked) {
             image.resizable().scaledToFit().clipShape(RoundedRectangle(cornerRadius: 8))
         } else if useAutomatic {
-            Image(systemName: "wand.and.stars").font(.system(size: 20)).foregroundStyle(Theme.muted)
+            Image(systemName: "wand.and.stars").font(.ui(size: 20)).foregroundStyle(Theme.muted)
         } else {
             ProjectIcon(host: host, name: project.displayName, workspace: nil, size: 44, project: project)
         }

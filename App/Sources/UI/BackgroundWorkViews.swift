@@ -39,11 +39,11 @@ struct BackgroundWorkPill: View {
 
     private var list: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text("后台任务").font(.system(size: 13, weight: .semibold))
+            Text("后台任务").font(.ui(size: 13, weight: .semibold))
                 .padding(.horizontal, 14).padding(.top, 12).padding(.bottom, 6)
             if let error = state?.error {
                 HStack(spacing: 8) {
-                    Text("无法加载后台任务").font(.system(size: 12)).foregroundStyle(Theme.muted).help(error)
+                    Text("无法加载后台任务").font(.ui(size: 12)).foregroundStyle(Theme.muted).help(error)
                     Spacer(minLength: 0)
                     Button("重试") { Task { await host.loadBackgroundWork(agentId) } }
                         .controlSize(.small)
@@ -52,7 +52,7 @@ struct BackgroundWorkPill: View {
             } else if state?.items == nil {
                 HStack(spacing: 8) {
                     ProgressView().controlSize(.mini)
-                    Text("正在等待后台任务详情").font(.system(size: 12)).foregroundStyle(Theme.muted)
+                    Text("正在等待后台任务详情").font(.ui(size: 12)).foregroundStyle(Theme.muted)
                 }
                 .padding(.horizontal, 14).padding(.vertical, 8)
             }
@@ -87,12 +87,12 @@ private struct BackgroundWorkRow: View {
 
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
-            Image(systemName: icon).font(.system(size: 12)).foregroundStyle(Theme.muted)
+            Image(systemName: icon).font(.ui(size: 12)).foregroundStyle(Theme.muted)
                 .frame(width: 16).padding(.top, 2)
             VStack(alignment: .leading, spacing: 3) {
-                Text(item.title ?? kindLabel).font(.system(size: 13)).lineLimit(2)
+                Text(item.title ?? kindLabel).font(.ui(size: 13)).lineLimit(2)
                 if let command = item.commandDetail {
-                    Text(command).font(.system(size: 11, design: .monospaced)).foregroundStyle(Theme.muted).lineLimit(2)
+                    Text(command).font(.ui(size: 11)).foregroundStyle(Theme.muted).lineLimit(2)
                 }
                 Group {
                     if let start = item.startedAt {
@@ -103,9 +103,9 @@ private struct BackgroundWorkRow: View {
                         Text(kindLabel)
                     }
                 }
-                .font(.system(size: 11)).foregroundStyle(Theme.muted).lineLimit(1)
+                .font(.ui(size: 11)).foregroundStyle(Theme.muted).lineLimit(1)
                 if case .failed(let message) = stop {
-                    Text("无法确认已停止：\(message)").font(.system(size: 11)).foregroundStyle(Theme.destructive).lineLimit(3)
+                    Text("无法确认已停止：\(message)").font(.ui(size: 11)).foregroundStyle(Theme.destructive).lineLimit(3)
                 }
             }
             Spacer(minLength: 0)

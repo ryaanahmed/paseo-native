@@ -36,7 +36,7 @@ struct VisualizationPreview: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack {
-                Label(title, systemImage: "rectangle.on.rectangle").font(.caption).lineLimit(1)
+                Label(title, systemImage: "rectangle.on.rectangle").font(.ui(.caption)).lineLimit(1)
                 Spacer()
                 Button("全屏查看", systemImage: "arrow.up.left.and.arrow.down.right") { controller?.expanded = true }
                     .disabled(controller == nil || controller?.failed == true)
@@ -47,7 +47,7 @@ struct VisualizationPreview: View {
                 if loadFailed || controller?.failed == true {
                     VStack(spacing: 12) {
                         Text("无法加载预览，请确认文件仍在会话主机上且连接正常。")
-                            .font(.callout).foregroundStyle(.secondary)
+                            .font(.ui(.callout)).foregroundStyle(.secondary)
                         Button("重试") { retry += 1 }
                     }.padding()
                 } else if let controller {
@@ -94,7 +94,7 @@ struct VisualizationPreview: View {
             HStack {
                 Button("返回会话", systemImage: "chevron.left") { controller?.expanded = false }
                 Spacer()
-                Text(title).font(.headline).lineLimit(1)
+                Text(title).font(.ui(.headline)).lineLimit(1)
             }.padding()
             Divider()
             if let controller { VisualizationWeb(controller: controller, fullScreen: true) }

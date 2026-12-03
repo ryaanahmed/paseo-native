@@ -40,7 +40,7 @@ struct QuestionPrompt: View {
 struct QuestionSectionLabel: View {
     let title: LocalizedStringKey
     var body: some View {
-        Text(title).font(.system(size: Theme.base)).foregroundStyle(Theme.muted)
+        Text(title).font(.ui(size: Theme.base)).foregroundStyle(Theme.muted)
     }
 }
 
@@ -52,13 +52,13 @@ private struct QuestionContentText: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             Text({ var value = AttributedString(text); highlight(&value, findQuery); return value }())
-                .font(.system(size: Theme.content)).lineSpacing(MarkdownView.lineSpacing)
+                .font(.ui(size: Theme.content)).lineSpacing(MarkdownView.lineSpacing)
                 .textSelection(.enabled)
                 .lineLimit(long && !expanded && findQuery.isEmpty ? 14 : nil)
                 .fixedSize(horizontal: false, vertical: true)
             if long {
                 Button(expanded ? "收起" : "显示全部") { expanded.toggle() }
-                    .buttonStyle(.plain).font(.system(size: 12)).foregroundStyle(Theme.accent)
+                    .buttonStyle(.plain).font(.ui(size: 12)).foregroundStyle(Theme.accent)
             }
         }
     }

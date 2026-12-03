@@ -123,7 +123,7 @@ struct NewChatView: View {
             } else {
                 Spacer()
                 VStack(spacing: 10) {
-                    Text("要做点什么？").font(.system(size: 26, weight: .semibold))
+                    Text("要做点什么？").font(.ui(size: 26, weight: .semibold))
                     // Side by side when there is room; stacked on a phone instead of pushing the page wider than the screen.
                     ViewThatFits(in: .horizontal) {
                         HStack(spacing: 8) { pickers(ref) }
@@ -179,9 +179,9 @@ struct WorkspacePicker: View {
             HStack(spacing: 6) {
                 Image(systemName: "folder")
                 Text(label).lineLimit(1).truncationMode(.middle)
-                Image(systemName: "chevron.down").font(.system(size: 10, weight: .semibold))
+                Image(systemName: "chevron.down").font(.ui(size: 10, weight: .semibold))
             }
-            .font(.system(size: 13))
+            .font(.ui(size: 13))
             .foregroundStyle(Theme.muted)
             .padding(.horizontal, 14)
             .frame(minHeight: 32)
@@ -235,14 +235,14 @@ struct ProjectsView: View {
                                                 Text(w.name)
                                                 ForEach(w.labels, id: \.self) { name in
                                                     let c = host.labels.first { $0.name.lowercased() == name.lowercased() }?.color ?? "blue"
-                                                    Text(name).font(.system(size: 10, weight: .medium)).padding(.horizontal, 6).padding(.vertical, 1)
+                                                    Text(name).font(.ui(size: 10, weight: .medium)).padding(.horizontal, 6).padding(.vertical, 1)
                                                         .background(labelColor(c).opacity(0.18), in: Capsule()).foregroundStyle(labelColor(c))
                                                 }
                                             }
-                                            Text(w.directory).font(.caption).foregroundStyle(Theme.muted).lineLimit(1).truncationMode(.middle)
+                                            Text(w.directory).font(.ui(.caption)).foregroundStyle(Theme.muted).lineLimit(1).truncationMode(.middle)
                                         }
                                         Spacer()
-                                        if let b = w.currentBranch { Text(b).font(.caption).foregroundStyle(Theme.muted) }
+                                        if let b = w.currentBranch { Text(b).font(.ui(.caption)).foregroundStyle(Theme.muted) }
                                         Image(systemName: "square.and.pencil").foregroundStyle(Theme.muted)
                                     }
                                 }
@@ -437,7 +437,7 @@ struct HistoryView: View {
                           model.hosts.count > 1 ? host?.label : nil,
                           item.agent.updatedAt?.formatted(.relative(presentation: .named))]
                         .compactMap { $0 }.joined(separator: " · "))
-                        .font(.caption).foregroundStyle(Theme.muted)
+                        .font(.ui(.caption)).foregroundStyle(Theme.muted)
                 }
                 Spacer()
                 if item.agent.archivedAt != nil {
@@ -569,7 +569,7 @@ struct ArchivedSessionBadge: View {
             Image(systemName: "archivebox")
             Text("已归档")
         }
-        .font(.caption).foregroundStyle(Theme.muted)
+        .font(.ui(.caption)).foregroundStyle(Theme.muted)
         .padding(.horizontal, 8).padding(.vertical, 5)
         .frame(minHeight: 28)
         .background(Theme.selection, in: Capsule())

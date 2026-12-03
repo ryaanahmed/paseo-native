@@ -83,13 +83,13 @@ struct MenuBarContent: View {
     @ViewBuilder private func section(_ title: String, _ rows: [MenuBarSessions.Row]) -> some View {
         if !rows.isEmpty {
             Text("\(title) · \(rows.count)")
-                .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                .font(.ui(.caption).weight(.semibold)).foregroundStyle(.secondary)
                 .padding(.horizontal, 12).padding(.top, 6).padding(.bottom, 2)
             ForEach(rows.prefix(12)) { row in
                 MenuBarRow(row: row, detail: detail(row)) { open(row.ref) }
             }
             if rows.count > 12 {
-                Text("还有 \(rows.count - 12) 个").font(.caption).foregroundStyle(.secondary).padding(.horizontal, 12).padding(.vertical, 2)
+                Text("还有 \(rows.count - 12) 个").font(.ui(.caption)).foregroundStyle(.secondary).padding(.horizontal, 12).padding(.vertical, 2)
             }
         }
     }
@@ -215,7 +215,7 @@ private struct MenuBarRow: View {
                 StatusDot(bucket: row.agent.bucket).frame(width: 10)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(row.agent.displayTitle).lineLimit(1)
-                    Text(detail).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                    Text(detail).font(.ui(.caption)).foregroundStyle(.secondary).lineLimit(1)
                 }
                 Spacer(minLength: 0)
             }

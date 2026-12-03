@@ -39,7 +39,7 @@ struct QRScannerSheet: View {
             }
             .overlay(alignment: .bottom) {
                 Text(message ?? String(localized: "对准电脑上 paseo daemon pair 显示的二维码", bundle: AppBuild.resources))
-                    .font(.callout)
+                    .font(.ui(.callout))
                     .padding(.horizontal, 16).padding(.vertical, 10)
                     .compatibleGlassEffect(in: Capsule())
                     .padding(.bottom, 24)

@@ -255,16 +255,16 @@ struct VideoAttachmentCard: View {
                         if let image = item.video?.frames.first?.image, let thumbnail = ImageTools.image(image, maxPixel: 180) {
                             thumbnail.resizable().scaledToFit()
                         }
-                        Image(systemName: "play.circle.fill").font(.title2).foregroundStyle(.white, .black.opacity(0.6))
+                        Image(systemName: "play.circle.fill").font(.ui(.title2)).foregroundStyle(.white, .black.opacity(0.6))
                     }.frame(width: 48, height: 58).background(.black, in: RoundedRectangle(cornerRadius: 6))
                 }.buttonStyle(.plain).disabled(item.videoSource == nil).accessibilityLabel("预览视频")
                 VStack(alignment: .leading, spacing: 5) {
-                    Text(item.name).lineLimit(1).font(.caption.weight(.medium))
+                    Text(item.name).lineLimit(1).font(.ui(.caption).weight(.medium))
                     if let video = item.video {
-                        Text("\(Int(ceil(video.duration))) 秒 · \(video.frames.count) 帧").font(.caption2).foregroundStyle(Theme.muted)
+                        Text("\(Int(ceil(video.duration))) 秒 · \(video.frames.count) 帧").font(.ui(.caption2)).foregroundStyle(Theme.muted)
                     } else if item.error == nil {
                         ProgressView(value: item.progress).frame(width: 140)
-                        Text("正在准备视频画面…").font(.caption2).foregroundStyle(Theme.muted)
+                        Text("正在准备视频画面…").font(.ui(.caption2)).foregroundStyle(Theme.muted)
                     }
                 }
                 Spacer(minLength: 0)
@@ -272,10 +272,10 @@ struct VideoAttachmentCard: View {
                     .buttonStyle(.plain).accessibilityLabel("移除附件")
             }
             if let error = item.error {
-                Text(error).font(.caption2).foregroundStyle(Theme.destructive).fixedSize(horizontal: false, vertical: true)
-                if item.videoSource != nil { Button("重试", action: retry).font(.caption).buttonStyle(.plain) }
+                Text(error).font(.ui(.caption2)).foregroundStyle(Theme.destructive).fixedSize(horizontal: false, vertical: true)
+                if item.videoSource != nil { Button("重试", action: retry).font(.ui(.caption)).buttonStyle(.plain) }
             } else {
-                Text("发送采样画面供 AI 分析，不含音频").font(.caption2).foregroundStyle(Theme.muted)
+                Text("发送采样画面供 AI 分析，不含音频").font(.ui(.caption2)).foregroundStyle(Theme.muted)
             }
         }
         .padding(10).frame(width: 290).background(Theme.surface2, in: RoundedRectangle(cornerRadius: 12))
@@ -295,13 +295,13 @@ private struct VideoAttachmentPreview: View {
     var body: some View {
         VStack(spacing: 12) {
             HStack {
-                Text(source.name).font(.headline).lineLimit(1)
+                Text(source.name).font(.ui(.headline)).lineLimit(1)
                 Spacer()
                 Button("完成") { dismiss() }.keyboardShortcut(.cancelAction)
             }.padding(.horizontal)
             VideoPlayer(player: player)
             if let video {
-                Text("AI 将分析下方的采样画面，未采样的瞬间可能遗漏；不包含音频。").font(.caption).foregroundStyle(Theme.muted).padding(.horizontal)
+                Text("AI 将分析下方的采样画面，未采样的瞬间可能遗漏；不包含音频。").font(.ui(.caption)).foregroundStyle(Theme.muted).padding(.horizontal)
                 ScrollView(.horizontal) {
                     HStack {
                         ForEach(video.frames, id: \.image.id) { frame in
@@ -310,7 +310,7 @@ private struct VideoAttachmentPreview: View {
                             } label: {
                                 VStack {
                                     (ImageTools.image(frame.image, maxPixel: 200) ?? Image(systemName: "photo")).resizable().scaledToFit().frame(width: 72, height: 96)
-                                    Text(VideoProcessor.timestamp(frame.seconds)).font(.caption2.monospacedDigit())
+                                    Text(VideoProcessor.timestamp(frame.seconds)).font(.ui(.caption2).monospacedDigit())
                                 }
                             }.buttonStyle(.plain)
                         }

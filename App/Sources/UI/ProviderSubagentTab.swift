@@ -92,7 +92,7 @@ struct ProviderSubagentTab: View {
                         ProgressView().controlSize(.mini)
                         Text("运行中")
                     }
-                    .font(.system(size: Theme.code))
+                    .font(.ui(size: Theme.code))
                     .foregroundStyle(Theme.muted)
                 }
             }
@@ -136,7 +136,7 @@ struct ProviderSubagentTab: View {
             }
         }
         .buttonStyle(.plain)
-        .font(.system(size: 12))
+        .font(.ui(size: 12))
         .foregroundStyle(Theme.muted)
         .padding(.horizontal, 14).padding(.vertical, 8)
         .compatibleGlassEffect(in: Capsule())
