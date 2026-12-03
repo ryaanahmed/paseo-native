@@ -15,12 +15,6 @@ struct MarkerLegend: View {
             row("已完成（看过了）：没有标记") { StatusDot(bucket: .done) }
             Divider()
             Text("会话行上的其他信息").font(.headline)
-            row("工作区未提交的改动行数") {
-                HStack(spacing: 3) {
-                    Text("+151").foregroundStyle(Theme.diffAdd)
-                    Text("−0").foregroundStyle(Theme.diffRemove)
-                }.font(.system(size: 10.5, design: .monospaced))
-            }
             row("PR 编号；左边的点是 CI：绿=通过、红=失败、橙=进行中") {
                 HStack(spacing: 12) {
                     ForEach(["success", "failure", "pending"], id: \.self) { s in

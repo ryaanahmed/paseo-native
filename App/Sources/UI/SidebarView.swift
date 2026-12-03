@@ -963,21 +963,11 @@ struct SessionRow: View {
     }
 
     private var hasBadges: Bool {
-        let changed = workspace.map { ($0.additions ?? 0) + ($0.deletions ?? 0) > 0 } ?? false
-        let pr = pullRequest.map { $0.number != nil && ($0.isOpen || $0.isMerged) } ?? false
-        return changed || pr
+        pullRequest.map { $0.number != nil && ($0.isOpen || $0.isMerged) } ?? false
     }
 
-    /// Uncommitted change counts and the open / merged PR number.
+    /// The open / merged PR number.
     @ViewBuilder private var badges: some View {
-        if let w = workspace, let add = w.additions, let del = w.deletions, add + del > 0 {
-            HStack(spacing: 3) {
-                Text("+\(add)").foregroundStyle(Theme.diffAdd)
-                Text("−\(del)").foregroundStyle(Theme.diffRemove)
-            }
-            .font(.system(size: Theme.base - 2.5, design: .monospaced))
-            .help(w.currentBranch.map { String(localized: "分支 \($0)", bundle: AppBuild.resources) } ?? String(localized: "未提交的改动", bundle: AppBuild.resources))
-        }
         if let pr = pullRequest, let n = pr.number, pr.isOpen || pr.isMerged {
             HStack(spacing: 3) {
                 if pr.isOpen, pr.checksStatus != nil, pr.checksStatus != "none" { ChecksDot(status: pr.checksStatus) }
@@ -999,7 +989,6 @@ struct SessionRow: View {
                 lines.append(String(localized: "检查：", bundle: AppBuild.resources) + (failed > 0 ? String(localized: "\(failed) 项失败", bundle: AppBuild.resources) : pending > 0 ? String(localized: "\(pending) 项进行中", bundle: AppBuild.resources) : String(localized: "全部通过", bundle: AppBuild.resources)))
             }
         }
-        if let w = workspace, let a = w.additions, let d = w.deletions, a + d > 0 { lines.append(String(localized: "未提交 +\(a) −\(d)", bundle: AppBuild.resources)) }
         return lines.joined(separator: "\n")
     }
 

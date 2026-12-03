@@ -156,13 +156,6 @@ struct ComposerView: View {
         ComposerTaskChips(host: host, agentId: agentId)
         let branchMarker = BranchMarker(agent: agent, workspace: workspace, host: host)
         if branchMarker.showsChip { BranchChip(marker: branchMarker) }
-        if let workspace, let add = workspace.additions, let del = workspace.deletions, add + del > 0 {
-            Chip {
-                Image(systemName: "pencil.line")
-                Text("+\(add)").foregroundStyle(Theme.diffAdd)
-                Text("−\(del)").foregroundStyle(Theme.diffRemove)
-            }
-        }
         if compact { ComposerSubagents(host: host, agentId: agentId) }
     }
 

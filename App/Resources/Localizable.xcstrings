@@ -6649,32 +6649,6 @@
         }
       }
     },
-    "未提交 +%lld −%lld": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Uncommitted +%1$lld −%2$lld"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "new",
-            "value": "未提交 +%1$lld −%2$lld"
-          }
-        }
-      }
-    },
-    "未提交的改动": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Uncommitted Changes"
-          }
-        }
-      }
-    },
     "未设置": {
       "localizations": {
         "en": {
