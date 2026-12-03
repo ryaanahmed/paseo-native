@@ -143,6 +143,8 @@ enum MainWindow {
     static var debugModel: AppModel?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        // A test run must not take the Dock, the app switcher or keyboard focus from the user.
+        if AppDefaults.isTesting { NSApp.setActivationPolicy(.accessory) }
         SelectionAutoCopy.install()
     }
 
