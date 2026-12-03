@@ -363,7 +363,7 @@ struct WorkspaceTabsView: View {
 
     private var compactTitle: some View {
         VStack(alignment: .leading, spacing: 1) {
-            Text(headerTitle).font(.ui(size: 15, weight: .semibold)).foregroundStyle(Theme.foreground).lineLimit(1)
+            Text(headerTitle).font(.ui(size: 15, weight: .medium)).foregroundStyle(Theme.foreground).lineLimit(1)
             let sub = [workspace?.projectDisplayName, host.label].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
             if !sub.isEmpty { Text(sub).font(.ui(size: 11)).foregroundStyle(Theme.muted).lineLimit(1) }
         }
@@ -726,7 +726,7 @@ private struct PRPanel: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 Button { if let u = URL(string: pr.url) { openURL(u) } } label: {
-                    Text((pr.number.map { "#\($0) " } ?? "") + pr.title).font(.ui(size: 14, weight: .semibold)).multilineTextAlignment(.leading)
+                    Text((pr.number.map { "#\($0) " } ?? "") + pr.title).font(.ui(size: 14, weight: .medium)).multilineTextAlignment(.leading)
                 }
                 .buttonStyle(.plain)
                 Text("\(pr.headRefName) → \(pr.baseRefName)").font(.ui(size: 11)).foregroundStyle(Theme.muted)
@@ -741,7 +741,7 @@ private struct PRPanel: View {
 
     private var checks: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text("检查").font(.ui(size: 11, weight: .semibold)).foregroundStyle(Theme.extraMuted)
+            Text("检查").font(.ui(size: 11, weight: .medium)).foregroundStyle(Theme.extraMuted)
             ForEach(pr.checks) { c in
                 VStack(alignment: .leading, spacing: 6) {
                     HStack(spacing: 6) {
@@ -780,7 +780,7 @@ private struct PRPanel: View {
 
     @ViewBuilder private var conversation: some View {
         HStack {
-            Text("评论").font(.ui(size: 11, weight: .semibold)).foregroundStyle(Theme.extraMuted)
+            Text("评论").font(.ui(size: 11, weight: .medium)).foregroundStyle(Theme.extraMuted)
             Spacer()
             Toggle("显示已解决", isOn: $showResolved).checkboxOnMac().font(.ui(size: 11))
             Button { Task { await load() } } label: { Image(systemName: "arrow.clockwise") }.buttonStyle(.plain)
@@ -797,10 +797,10 @@ private struct PRPanel: View {
     private func commentCard(_ item: PRTimelineItem) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 6) {
-                Text(item.author).font(.ui(size: 12, weight: .semibold))
+                Text(item.author).font(.ui(size: 12, weight: .medium))
                 if item.kind == "review", let s = item.reviewState {
                     Text(s == "approved" ? "批准" : s == "changes_requested" ? "要求修改" : "评审")
-                        .font(.ui(size: 10, weight: .semibold))
+                        .font(.ui(size: 10, weight: .medium))
                         .foregroundStyle(s == "approved" ? Theme.dotSuccess : s == "changes_requested" ? Theme.destructive : Theme.muted)
                 }
                 if item.isResolved { Text("已解决").font(.ui(size: 10)).foregroundStyle(Theme.muted) }
@@ -1179,7 +1179,7 @@ private struct DraftTabView: View {
 
     @ViewBuilder private var intro: some View {
         Spacer()
-        Text("要做点什么？").font(.ui(size: 26, weight: .semibold))
+        Text("要做点什么？").font(.ui(size: 26, weight: .medium))
         Text(workspace.name.isEmpty ? workspace.directory : workspace.name)
             .font(.ui(size: 13)).foregroundStyle(Theme.muted).padding(.top, 6)
         Menu {

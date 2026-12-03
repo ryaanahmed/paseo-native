@@ -136,7 +136,7 @@ private struct ZeroSubUsageSummary: View {
                     Text("每周")
                     if showLiveAgents { Text("在线会话") }
                 }
-                .font(.ui(.caption).weight(.semibold))
+                .font(.ui(.caption).weight(.medium))
                 .foregroundStyle(.secondary)
 
                 ForEach(rows) { account in
@@ -210,9 +210,9 @@ private struct ZeroSubUsageSummary: View {
                 let target = "\(providerName(account.provider)) · \(accountLabel(account))"
                 if let count = account.liveAgentCount, count > 0 {
                     Text("建议重置 \(target) · 额度将用尽，\(count) 个在线会话")
-                        .fontWeight(.semibold)
+                        .fontWeight(.medium)
                 } else {
-                    Text("建议重置 \(target) · 额度将用尽").fontWeight(.semibold)
+                    Text("建议重置 \(target) · 额度将用尽").fontWeight(.medium)
                 }
             }
         case .noResetNeeded:
@@ -252,7 +252,7 @@ private struct ZeroSubPoolRow: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text(title).fontWeight(.semibold)
+            Text(title).fontWeight(.medium)
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 12) { details }
                 VStack(alignment: .leading, spacing: 2) { details }

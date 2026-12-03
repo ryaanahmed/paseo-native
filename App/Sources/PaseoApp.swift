@@ -12,6 +12,7 @@ public struct PaseoApp: App {
     static let mainWindowId = "main"
 
     public init() {
+        AppFont.registerRenderingDefaults()
         AppBuild.prepareDevelopmentPreferences()
         #if DEBUG
         let model = AppDefaults.isTesting ? AppModel(testHosts: []) : AppModel()

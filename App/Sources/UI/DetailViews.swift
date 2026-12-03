@@ -123,7 +123,7 @@ struct NewChatView: View {
             } else {
                 Spacer()
                 VStack(spacing: 10) {
-                    Text("要做点什么？").font(.ui(size: 26, weight: .semibold))
+                    Text("要做点什么？").font(.ui(size: 26, weight: .medium))
                     // Side by side when there is room; stacked on a phone instead of pushing the page wider than the screen.
                     ViewThatFits(in: .horizontal) {
                         HStack(spacing: 8) { pickers(ref) }

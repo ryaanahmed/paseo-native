@@ -290,7 +290,7 @@ struct UndoArchiveToast: View {
                         model.undoArchive = nil
                         Task { await model.performUndoArchive(u) }
                     }
-                    .buttonStyle(.borderless).fontWeight(.semibold)
+                    .buttonStyle(.borderless).fontWeight(.medium)
                 }
                 .font(.ui(size: 13))
                 .padding(.horizontal, 16).padding(.vertical, 9)

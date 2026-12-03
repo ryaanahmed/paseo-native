@@ -83,7 +83,7 @@ struct MenuBarContent: View {
     @ViewBuilder private func section(_ title: String, _ rows: [MenuBarSessions.Row]) -> some View {
         if !rows.isEmpty {
             Text("\(title) · \(rows.count)")
-                .font(.ui(.caption).weight(.semibold)).foregroundStyle(.secondary)
+                .font(.ui(.caption).weight(.medium)).foregroundStyle(.secondary)
                 .padding(.horizontal, 12).padding(.top, 6).padding(.bottom, 2)
             ForEach(rows.prefix(12)) { row in
                 MenuBarRow(row: row, detail: detail(row)) { open(row.ref) }

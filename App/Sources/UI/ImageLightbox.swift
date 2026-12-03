@@ -74,7 +74,7 @@ struct ImageLightbox: View {
 
     private var toolbar: some View {
         HStack(spacing: 12) {
-            Text(title).font(.ui(size: 13, weight: .semibold)).lineLimit(1)
+            Text(title).font(.ui(size: 13, weight: .medium)).lineLimit(1)
             if pages.count > 1 {
                 Text("\(index + 1) / \(pages.count)").font(.ui(size: 12)).monospacedDigit().foregroundStyle(Theme.muted)
             }

@@ -238,7 +238,7 @@ struct CommandPalette: View {
                     LazyVStack(alignment: .leading, spacing: 2) {
                         ForEach(Array(list.enumerated()), id: \.element.id) { i, item in
                             if i == 0 || list[i - 1].section != item.section {
-                                Text(item.section).font(.ui(size: 11, weight: .semibold)).foregroundStyle(Theme.extraMuted)
+                                Text(item.section).font(.ui(size: 11, weight: .medium)).foregroundStyle(Theme.extraMuted)
                                     .padding(.horizontal, 12).padding(.top, i == 0 ? 2 : 10).padding(.bottom, 2)
                             }
                             Button { index = i; run(list) } label: {
@@ -374,7 +374,7 @@ struct ShortcutsHelpView: View {
                         let shown = items.filter { query.isEmpty || $0.1.localizedCaseInsensitiveContains(query) || $0.0.contains(query) }
                         if !shown.isEmpty {
                             VStack(alignment: .leading, spacing: 6) {
-                                Text(title).font(.ui(size: 12, weight: .semibold)).foregroundStyle(Theme.muted)
+                                Text(title).font(.ui(size: 12, weight: .medium)).foregroundStyle(Theme.muted)
                                 ForEach(shown, id: \.1) { key, label in
                                     HStack {
                                         Text(label)

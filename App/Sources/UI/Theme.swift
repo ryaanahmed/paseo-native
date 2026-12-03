@@ -2,6 +2,7 @@
 // extension) in light mode and Zed's built-in Gruvbox Dark Soft in dark mode. Sizes follow the official
 // app's tokens (vendor/paseo/packages/app/src/styles/theme.ts, docs/ui/01-official-layout.md §6).
 
+import CoreText
 import PaseoKit
 import SwiftUI
 
@@ -108,15 +109,46 @@ enum AppFont {
     static let zedBufferFamily = "Consolas"
     static let zedFontInstalled: Bool = PlatformFont(name: zedBufferFamily, size: 12) != nil
 
-    /// AppKit / UIKit text views. A weight the family does not have resolves to its nearest face.
+    /// AppKit / UIKit text views. A weight the family has no face for renders in the regular face.
     static func platform(size: CGFloat, weight: PlatformFont.Weight = .regular) -> PlatformFont {
         guard zedFontInstalled else { return PlatformFont.monospacedSystemFont(ofSize: size, weight: weight) }
+        let faceWeight = hasFace(weight: weight.rawValue) ? weight : .regular
+        return face(size: size, weight: faceWeight)
+    }
+
+    /// The installed face of the family nearest to a weight.
+    private static func face(size: CGFloat, weight: PlatformFont.Weight) -> PlatformFont {
         #if os(macOS)
         let descriptor = NSFontDescriptor(fontAttributes: [.family: zedBufferFamily, .traits: [NSFontDescriptor.TraitKey.weight: weight.rawValue]])
         return NSFont(descriptor: descriptor, size: size) ?? NSFont(name: zedBufferFamily, size: size)!
         #else
         let descriptor = UIFontDescriptor(fontAttributes: [.family: zedBufferFamily, .traits: [UIFontDescriptor.TraitKey.weight: weight.rawValue]])
         return UIFont(descriptor: descriptor, size: size)
+        #endif
+    }
+
+    /// Whether the family has a face at least as heavy as a weight above regular. With only Consolas Regular
+    /// installed every heavier request answers no, so text renders regular rather than in a synthesised bold.
+    static func hasFace(weight: CGFloat) -> Bool {
+        if weight <= 0 { return true }
+        return heaviestFaceWeight >= weight - 0.05
+    }
+
+    /// The weight of the family's heaviest installed face, read once.
+    private static let heaviestFaceWeight: CGFloat = {
+        guard zedFontInstalled else { return 0 }
+        let resolved = face(size: 12, weight: .black)
+        let traits = CTFontCopyTraits(resolved as CTFont) as NSDictionary
+        return CGFloat((traits[kCTFontWeightTrait] as? NSNumber)?.doubleValue ?? 0)
+    }()
+
+    /// macOS draws text with font smoothing, which thickens every stroke; Consolas Regular gains about 18% ink.
+    /// The stock client turns it off (`-webkit-font-smoothing: antialiased`) and Zed draws without it, so the
+    /// app registers it off as its own default. A value the user sets for the app still wins. Call before the
+    /// first text is drawn.
+    static func registerRenderingDefaults() {
+        #if os(macOS)
+        UserDefaults.standard.register(defaults: ["AppleFontSmoothing": 0])
         #endif
     }
 
@@ -148,14 +180,34 @@ extension Font {
     /// Interface font at a fixed size (in place of `.system(size:weight:)`).
     static func ui(size: CGFloat, weight: Font.Weight = .regular) -> Font {
         guard AppFont.zedFontInstalled else { return .system(size: size, weight: weight, design: .monospaced) }
-        return .custom(AppFont.zedBufferFamily, fixedSize: size).weight(weight)
+        let font = Font.custom(AppFont.zedBufferFamily, fixedSize: size)
+        return AppFont.hasFace(weight: weight.platformValue) ? font.weight(weight) : font
     }
 
-    /// Interface font for a text style (in place of `.caption`, `.headline` and the like).
+    /// Interface font for a text style (in place of `.caption`, `.headline` and the like). The stock client
+    /// sets body text in its normal weight; `.headline` keeps the system's semibold where a face exists.
     static func ui(_ style: Font.TextStyle) -> Font {
         let weight: Font.Weight = style == .headline ? .semibold : .regular
         guard AppFont.zedFontInstalled else { return .system(style, design: .monospaced).weight(weight) }
-        return .custom(AppFont.zedBufferFamily, size: AppFont.size(of: style), relativeTo: style).weight(weight)
+        let font = Font.custom(AppFont.zedBufferFamily, size: AppFont.size(of: style), relativeTo: style)
+        return AppFont.hasFace(weight: weight.platformValue) ? font.weight(weight) : font
+    }
+}
+
+extension Font.Weight {
+    /// The platform font weight (-1 … 1) for a SwiftUI weight.
+    var platformValue: CGFloat {
+        switch self {
+        case .ultraLight: PlatformFont.Weight.ultraLight.rawValue
+        case .thin: PlatformFont.Weight.thin.rawValue
+        case .light: PlatformFont.Weight.light.rawValue
+        case .medium: PlatformFont.Weight.medium.rawValue
+        case .semibold: PlatformFont.Weight.semibold.rawValue
+        case .bold: PlatformFont.Weight.bold.rawValue
+        case .heavy: PlatformFont.Weight.heavy.rawValue
+        case .black: PlatformFont.Weight.black.rawValue
+        default: PlatformFont.Weight.regular.rawValue
+        }
     }
 }
 

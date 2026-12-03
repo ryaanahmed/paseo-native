@@ -160,7 +160,7 @@ struct AgentView: View {
     private var outline: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack {
-                Text("提问大纲").font(.ui(size: 13, weight: .semibold))
+                Text("提问大纲").font(.ui(size: 13, weight: .medium))
                 Spacer()
                 if loadingAll { ProgressView().controlSize(.mini) }
             }

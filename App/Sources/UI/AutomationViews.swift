@@ -537,7 +537,7 @@ struct ContextRing: View {
 
     private func details(used: Double, max: Double, pct: Double) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("上下文用量").font(.ui(size: 13, weight: .semibold))
+            Text("上下文用量").font(.ui(size: 13, weight: .medium))
             ProgressView(value: min(pct / 100, 1)).tint(pct > 90 ? Theme.destructive : pct >= 70 ? Theme.dotWarning : Theme.accent)
             row(String(localized: "已用", bundle: AppBuild.resources), String(localized: "\(Int(used).formatted()) / \(Int(max).formatted()) tokens（\(Int(pct))%）", bundle: AppBuild.resources))
             if let v = usage.inputTokens { row(String(localized: "本轮输入", bundle: AppBuild.resources), Int(v).formatted() + " tokens") }

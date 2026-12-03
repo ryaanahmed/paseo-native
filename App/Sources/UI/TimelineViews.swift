@@ -613,7 +613,7 @@ struct MessageSenderButton: View {
     /// 跨会话卡片的标题：把来源名放进整句（如「…」发来消息），名字用强调色表示可点；nil 时是用户消息下的「由…发送」。
     var phrase: ((String) -> String)? = nil
     /// 整句的字体和颜色（工具步骤里用更小、更淡的字）。
-    var phraseFont: Font = .ui(size: 13, weight: .medium)
+    var phraseFont: Font = .ui(size: 13)
     var phraseColor: Color = Theme.foreground
     var phraseLineLimit = 2
     @Environment(\.messageSender) private var lookup
@@ -1059,7 +1059,7 @@ struct ToolGroupView: View {
                 HStack(spacing: 8) {
                     Image(systemName: "brain").font(.ui(size: 15, weight: .light)).frame(width: 18)
                         .foregroundStyle(Theme.muted)
-                    Text(streaming ? "思考中…" : "思考").font(.ui(size: Theme.base, weight: .semibold))
+                    Text(streaming ? "思考中…" : "思考").font(.ui(size: Theme.base))
                         .foregroundStyle(Theme.foreground.opacity(0.75))
                     if !expanded {
                         Text(text.split(whereSeparator: \.isNewline).first.map(String.init) ?? "")
@@ -1087,14 +1087,14 @@ struct ToolGroupView: View {
                     icon
                     if let command {
                         // A command line is data, not a heading: one quiet monospaced line.
-                        Text(isBackground ? "后台运行" : "运行").font(.ui(size: Theme.base, weight: .semibold))
+                        Text(isBackground ? "后台运行" : "运行").font(.ui(size: Theme.base))
                             .foregroundStyle(Theme.foreground.opacity(0.75))
                         Text(command).lineLimit(1).truncationMode(.tail)
                             .font(.ui(size: Theme.code))
                             .foregroundStyle(Theme.muted)
                     } else if headerAction == nil {
                         Text(summary).lineLimit(1).truncationMode(.middle)
-                            .font(.ui(size: Theme.base, weight: .semibold))
+                            .font(.ui(size: Theme.base))
                             .foregroundStyle(Theme.foreground.opacity(0.75))
                     }
                     Spacer(minLength: 0)
@@ -1671,7 +1671,7 @@ struct CrossSessionMessageCard: View {
             if let sender = message["sender"] {
                 MessageSenderButton(sender: sender, textAlignment: .leading, phrase: phrase)
             } else {
-                Text(phrase(String(localized: "其他会话", bundle: AppBuild.resources))).font(.ui(size: 13, weight: .medium))
+                Text(phrase(String(localized: "其他会话", bundle: AppBuild.resources))).font(.ui(size: 13))
             }
             if let timestamp {
                 Text(formatTimestamp(timestamp)).font(.ui(size: 12)).foregroundStyle(Theme.extraMuted)
@@ -1928,7 +1928,7 @@ extension EnvironmentValues {
 /// 工具步骤里的「查看「…」的状态」：会话名可点；名字没解析到时退回短 id。
 struct PaseoAgentActionLabel: View {
     let action: PaseoAgentAction
-    var font: Font = .ui(size: Theme.base, weight: .semibold)
+    var font: Font = .ui(size: Theme.base)
     var color: Color = Theme.foreground.opacity(0.75)
     @Environment(\.messageSender) private var lookup
     @Environment(\.peerServers) private var peerServers

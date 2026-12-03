@@ -286,7 +286,7 @@ struct FileViewer: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack {
-                Text(name).font(.ui(size: 13, weight: .semibold))
+                Text(name).font(.ui(size: 13, weight: .medium))
                 if let line { Text("第 \(line) 行").font(.ui(size: 12)).foregroundStyle(Theme.muted) }
                 if let c = content, c.kind == .text, c.text != nil {
                     Text(String(localized: "\(lineCount) 行 · \(ByteCountFormatter.string(fromByteCount: Int64(c.size), countStyle: .file))", bundle: AppBuild.resources))
@@ -845,7 +845,7 @@ private struct BaseBranchPicker: View {
 
     private var content: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("基准分支").font(.ui(size: 12, weight: .semibold))
+            Text("基准分支").font(.ui(size: 12, weight: .medium))
             TextField("搜索分支", text: $query)
                 .textFieldStyle(.roundedBorder)
                 #if os(iOS)
@@ -936,7 +936,7 @@ private struct PRStateBadge: View {
             : pr.isDraft ? (String(localized: "草稿", bundle: AppBuild.resources), Theme.muted)
             : pr.isOpen ? (pr.mergeable == "CONFLICTING" ? String(localized: "有冲突", bundle: AppBuild.resources) : pr.reviewDecision == "approved" ? String(localized: "已批准", bundle: AppBuild.resources) : pr.reviewDecision == "changes_requested" ? String(localized: "需修改", bundle: AppBuild.resources) : String(localized: "打开", bundle: AppBuild.resources), pr.mergeable == "CONFLICTING" ? Theme.destructive : Theme.dotSuccess)
             : (String(localized: "已关闭", bundle: AppBuild.resources), Theme.destructive)
-        Text(label).font(.ui(size: 10, weight: .semibold))
+        Text(label).font(.ui(size: 10, weight: .medium))
             .padding(.horizontal, 6).padding(.vertical, 2)
             .foregroundStyle(color)
             .background(color.opacity(0.12), in: Capsule())
@@ -1036,7 +1036,7 @@ private struct CommitHistoryView: View {
     @ViewBuilder private func commitDetail(_ c: CommitInfo) -> some View {
         VStack(spacing: 0) {
             VStack(alignment: .leading, spacing: 4) {
-                Text(c.subject).font(.ui(size: 13, weight: .semibold)).lineLimit(3)
+                Text(c.subject).font(.ui(size: 13, weight: .medium)).lineLimit(3)
                 Text("\(c.shortSha) · \(c.authorName) · \(c.files.count) 个文件").font(.ui(size: 11)).foregroundStyle(Theme.muted)
             }
             .padding(12).frame(maxWidth: .infinity, alignment: .leading)
@@ -1174,7 +1174,7 @@ struct StructuredDiffView: View {
 
     private func commentEditor(_ l: DiffLine) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("第 \((l.newNumber ?? l.oldNumber).map(String.init) ?? "") 行的审查意见").font(.ui(size: 12, weight: .semibold))
+            Text("第 \((l.newNumber ?? l.oldNumber).map(String.init) ?? "") 行的审查意见").font(.ui(size: 12, weight: .medium))
             TextEditor(text: $draft).font(.ui(size: 13))
                 .macOnly { $0.frame(width: 320, height: 90) }
                 #if os(iOS)

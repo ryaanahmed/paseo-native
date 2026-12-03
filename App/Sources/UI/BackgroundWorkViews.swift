@@ -39,7 +39,7 @@ struct BackgroundWorkPill: View {
 
     private var list: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text("后台任务").font(.ui(size: 13, weight: .semibold))
+            Text("后台任务").font(.ui(size: 13, weight: .medium))
                 .padding(.horizontal, 14).padding(.top, 12).padding(.bottom, 6)
             if let error = state?.error {
                 HStack(spacing: 8) {

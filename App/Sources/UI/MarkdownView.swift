@@ -35,7 +35,7 @@ struct MarkdownView: View {
     @ViewBuilder private func view(for block: MarkdownBlock) -> some View {
         switch block {
         case .heading(let level, let s):
-            inline(s).font(.ui(size: Theme.content + CGFloat(max(0, 4 - level)) * 1.5, weight: .semibold))
+            inline(s).font(.ui(size: Theme.content + CGFloat(max(0, 4 - level)) * 1.5, weight: .bold))
                 .padding(.top, 4)
         case .paragraph(let s):
             inline(s).font(.ui(size: Theme.content)).lineSpacing(Self.lineSpacing)

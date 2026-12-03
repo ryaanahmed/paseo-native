@@ -698,7 +698,7 @@ struct PastedTextAttachmentCard: View {
                     .frame(width: 36, height: 40)
                     .background(Theme.accent.opacity(0.08), in: RoundedRectangle(cornerRadius: 7))
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(item.name).font(.ui(size: 13, weight: .medium)).lineLimit(1)
+                    Text(item.name).font(.ui(size: 13)).lineLimit(1)
                     HStack(spacing: 5) {
                         Text("TXT").fontWeight(.medium)
                         Text("·")
@@ -1318,7 +1318,7 @@ struct ControlLabel: View {
             Text(title).lineLimit(1)
             if chevron { Image(systemName: "chevron.down").font(.ui(size: 8, weight: .semibold)).opacity(0.6) }
         }
-        .font(.ui(size: 12, weight: .medium))
+        .font(.ui(size: 12))
         .foregroundStyle(on ? Theme.accent : Theme.muted)
         .padding(.horizontal, 8)
         .frame(height: 26)
@@ -1334,7 +1334,7 @@ struct Chip<Content: View>: View {
 
     var body: some View {
         HStack(spacing: 5) { content }
-            .font(.ui(size: 12, weight: .medium))
+            .font(.ui(size: 12))
             .foregroundStyle(Theme.muted)
             .padding(.horizontal, 12)
             .frame(height: 28)

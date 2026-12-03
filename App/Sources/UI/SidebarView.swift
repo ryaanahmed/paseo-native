@@ -51,7 +51,7 @@ struct SidebarView: View {
 
     /// 和官方 Paseo 区分开：整体作为产品名，同字号同粗细。
     private func appTitle(size: CGFloat) -> some View {
-        Text(AppBuild.isDevelopment ? "Paseo Native DEV" : "Paseo Native").font(.ui(size: size, weight: .bold)).lineLimit(1)
+        Text(AppBuild.isDevelopment ? "Paseo Native DEV" : "Paseo Native").font(.ui(size: size)).lineLimit(1)
     }
 
     var body: some View {
@@ -347,7 +347,7 @@ struct SidebarView: View {
                         .opacity(showChevron ? 1 : 0)
                 }
                 .frame(width: 16, height: 16)
-                Text(group.name).font(.ui(size: Theme.base, weight: .medium)).foregroundStyle(Theme.muted).lineLimit(1)
+                Text(group.name).font(.ui(size: Theme.base)).foregroundStyle(Theme.muted).lineLimit(1)
                 if model.hosts.count > 1, !group.hostLabel.isEmpty {
                     if case .project = group.kind, let c = HostColor.color(for: group.serverId) { Circle().fill(c).frame(width: 6, height: 6) }
                     Text(group.hostLabel).font(.ui(size: Theme.base - 2)).foregroundStyle(Theme.extraMuted).lineLimit(1)
@@ -718,7 +718,7 @@ struct SidebarView: View {
 
     private var emptyState: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("还没有机器").font(.ui(size: 14, weight: .semibold))
+            Text("还没有机器").font(.ui(size: 14))
             Text("在电脑上运行 paseo daemon pair，把配对链接粘贴进来。").font(.ui(size: 12)).foregroundStyle(Theme.muted)
             Button("添加机器") { showAddHost = true }.compatibleGlassButtonStyle(prominent: true).tint(Theme.accent)
         }
@@ -939,7 +939,7 @@ struct SessionRow: View {
             if childCount > 1 {
                 Button { onToggle?() } label: {
                     Text(verbatim: "\(childCount)")
-                        .font(.ui(size: Theme.base - 2.5, weight: .medium))
+                        .font(.ui(size: Theme.base - 2.5))
                         .foregroundStyle(Theme.muted)
                         .padding(.horizontal, 5).padding(.vertical, 1)
                         .background(Theme.surface2, in: Capsule())
