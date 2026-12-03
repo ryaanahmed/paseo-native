@@ -543,7 +543,10 @@ struct AgentView: View {
             // 顶部内边距，和这里的 minHeight 互相影响会来回跳。
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { viewportHeight = $0 }
             .onScrollPhaseChange { _, phase in
-                if phase == .interacting { userScrolled = true }
+                if phase == .interacting {
+                    userScrolled = true
+                    pendingAnchor = nil
+                }
             }
             // Initial bottom-anchor layout can briefly report offset zero. Only user scrolling loads older pages.
             .onScrollGeometryChange(for: Bool.self) { g in
@@ -570,14 +573,13 @@ struct AgentView: View {
             .task(id: pendingAnchor) {
                 guard let anchor = pendingAnchor else { return }
                 scrollPosition.scrollTo(id: anchor.id, anchor: .top)
-                // Correct the saved intra-row offset once the lazy stack has measured the target.
+                // The mounted row gives the correction even when the lazy stack's
+                // estimated heights leave it away from the top of the viewport.
                 for _ in 0..<12 {
                     do { try await Task.sleep(for: .milliseconds(16)) } catch { return }
-                    if let frame = viewport.frames[anchor.id], abs(frame.minY) < 30 {
-                        let corrected = max(0, viewport.offset + frame.minY - anchor.top)
-                        if abs(corrected - viewport.offset) > 1 { scrollPosition.scrollTo(y: corrected) }
-                        break
-                    }
+                    guard viewport.height > 0, let frame = viewport.frames[anchor.id] else { continue }
+                    let corrected = max(0, viewport.offset + frame.minY - anchor.top)
+                    if abs(corrected - viewport.offset) > 1 { scrollPosition.scrollTo(y: corrected) }
                 }
                 pendingAnchor = nil
             }

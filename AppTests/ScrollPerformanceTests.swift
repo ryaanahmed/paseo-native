@@ -350,10 +350,14 @@ import Testing
         #expect(await session.settle { session.reading.hasPosition && session.reading.anchor != nil })
         session.reading.restoreOnNextAppearance = true
         session.mount()
-        #expect(await session.settle {
+        let restored = await session.settle {
             guard let top = session.top(of: "Anchor reply 99.") else { return false }
             return abs(top - before) < 8
-        })
+        }
+        if !restored {
+            print("SCROLL restore before=\(before) after=\(String(describing: session.top(of: "Anchor reply 99."))) anchor=\(String(describing: session.reading.anchor)) savedOffset=\(session.reading.offset) restoredOffset=\(String(describing: session.scroll?.contentView.bounds.minY)) atBottom=\(session.reading.atBottom)")
+        }
+        #expect(restored)
     }
 
     @Test func lazyTimelineKeepsItsVisibleReplyWhenOlderRowsArrive() async throws {
