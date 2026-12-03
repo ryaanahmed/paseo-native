@@ -27,6 +27,11 @@ struct ZeroSubUsageTests {
         #expect(usage.accounts[0].windows[0].resetsAt == Date(timeIntervalSince1970: 1_796_374_800))
         #expect(usage.accounts[0].windows[1].resetsAt == nil)
         #expect(usage.accounts[1].windows.isEmpty)
+        #expect(usage.accounts[0].readAt == nil)
+        #expect(usage.accounts[0].modelLimits == nil)
+        #expect(usage.accounts[0].liveAgentCount == nil)
+        #expect(usage.accounts[0].resetEligible == nil)
+        #expect(usage.bankedResets == nil)
     }
 
     @Test func rejectsFullStateAndOmitsUnsafeLabels() throws {
@@ -42,5 +47,148 @@ struct ZeroSubUsageTests {
         let usage = try #require(ZeroSubUsage(projection))
         #expect(usage.accounts.first?.label == nil)
         #expect(usage.currentAccountId == nil)
+    }
+}
+
+extension ZeroSubUsageTests {
+    private var now: Date { Date(timeIntervalSince1970: 1_796_374_800) }
+
+    private func date(_ time: Date) -> JSONValue {
+        .string(ISO8601DateFormatter().string(from: time))
+    }
+
+    private func window(_ id: String, _ used: Double, reset: Date, label: String = "Weekly") -> JSONValue {
+        ["id": .string(id), "label": .string(label), "usedPercent": .number(used), "resetsAt": date(reset)]
+    }
+
+    private func account(_ id: String, family: String = "codex", status: String = "ready",
+                         windows: [JSONValue], at: Date? = nil, limits: JSONValue = [:],
+                         agents: Int = 0, eligible: Bool = false, expires: Date? = nil) -> JSONValue {
+        var usage: [String: JSONValue] = ["windows": .array(windows)]
+        if let at { usage["readAt"] = date(at) }
+        return [
+            "id": .string(id), "family": .string(family), "label": .string(id), "status": .string(status),
+            "usage": .object(usage), "modelLimits": limits, "liveAgentCount": .number(Double(agents)),
+            "resetEligible": .bool(eligible), "resetExpiresAt": expires.map(date) ?? .null,
+        ]
+    }
+
+    private func usage(_ accounts: [JSONValue], family: String = "codex") throws -> ZeroSubUsage {
+        try #require(ZeroSubUsage([
+            "accounts": .array(accounts),
+            "bankedResets": [["family": .string(family), "available": 3, "expiresAt": date(now.addingTimeInterval(3_600))]],
+        ]))
+    }
+
+    @Test func fableLimitLeavesOpusReadyAndKeepsBankedResets() throws {
+        let reset = now.addingTimeInterval(3_600)
+        let limits: JSONValue = ["fable": ["until": date(reset)]]
+        let shared = [window("five_hour", 35, reset: reset, label: "5-hour"), window("seven_day", 50, reset: reset)]
+        let result = try usage([
+            account("work", family: "claude", windows: shared, at: now, limits: limits, agents: 2, eligible: true),
+        ], family: "claude")
+        let row = try #require(result.accounts.first)
+        let pools = summarizeZeroSubPools(result, history: ZeroSubUsageHistory(), now: now)
+        let fable = try #require(pools.first { $0.pool == .fable })
+        let opus = try #require(pools.first { $0.pool == .opus })
+        #expect(row.readAt == now)
+        #expect(row.liveAgentCount == 2)
+        #expect(row.resetEligible == true)
+        #expect(row.hasFableSpentWithSharedQuota(now: now))
+        #expect(fable.ready == 0)
+        #expect(fable.percentLeft == 0)
+        #expect(fable.projection == .runsOut(now))
+        #expect(opus.ready == 1)
+        #expect(opus.percentLeft == 50)
+        #expect(opus.projection == .insufficientReadings)
+        #expect(result.bankedResets?.first?.available == 3)
+        #expect(result.bankedResets?.first?.expiresAt == reset)
+        #expect(adviseZeroSubReset(result, pools: pools, now: now) == .keepForOpus)
+    }
+
+    @Test func projectsTheLastAccountToRunOutUsingItsTightestWindow() throws {
+        let reset = now.addingTimeInterval(3_600)
+        let earlier = now.addingTimeInterval(-600)
+        func reading(_ first: Double, _ second: Double, at: Date) throws -> ZeroSubUsage {
+            try usage([
+                account("first", windows: [window("primary", first, reset: reset, label: "5-hour"),
+                                           window("secondary", 10, reset: reset)], at: at),
+                account("second", windows: [window("secondary", second, reset: reset)], at: at),
+            ])
+        }
+
+        var history = ZeroSubUsageHistory()
+        history.record(try reading(40, 50, at: earlier), now: earlier)
+        let current = try reading(80, 70, at: now)
+        history.record(current, now: now)
+        let restored = try JSONDecoder().decode(ZeroSubUsageHistory.self, from: JSONEncoder().encode(history))
+        let pool = try #require(summarizeZeroSubPools(current, history: restored, now: now).first)
+        #expect(pool.ready == 2)
+        #expect(pool.total == 2)
+        #expect(pool.percentLeft == 25)
+        #expect(pool.nextReset == reset)
+        #expect(pool.projection == .runsOut(now.addingTimeInterval(900)))
+    }
+
+    @Test func ignoresRepeatedPollsAndDropsHistoryAtRolloverOrRefill() throws {
+        let earlier = now.addingTimeInterval(-600)
+        let reset = now.addingTimeInterval(3_600)
+        func reading(_ used: Double, at: Date, reset: Date) throws -> ZeroSubUsage {
+            try usage([account("one", windows: [window("primary", used, reset: reset)], at: at)])
+        }
+        func projection(_ usage: ZeroSubUsage, _ history: ZeroSubUsageHistory) -> ZeroSubUsageProjection? {
+            summarizeZeroSubPools(usage, history: history, now: now).first?.projection
+        }
+        var history = ZeroSubUsageHistory()
+        let first = try reading(40, at: earlier, reset: reset)
+        history.record(first, now: earlier)
+        history.record(first, now: now)
+        #expect(projection(first, history) == .insufficientReadings)
+
+        let steady = try reading(40, at: now, reset: reset)
+        history.record(steady, now: now)
+        #expect(projection(steady, history) == .holdsUntilReset)
+        let pools = summarizeZeroSubPools(steady, history: history, now: now)
+        #expect(adviseZeroSubReset(steady, pools: pools, now: now) == .noResetNeeded)
+
+        let refill = try reading(0, at: now.addingTimeInterval(1), reset: reset)
+        var refillHistory = history
+        refillHistory.record(refill, now: now)
+        #expect(projection(refill, refillHistory) == .insufficientReadings)
+        let rollover = try reading(45, at: now.addingTimeInterval(1), reset: reset.addingTimeInterval(3_600))
+        history.record(rollover, now: now)
+        #expect(projection(rollover, history) == .insufficientReadings)
+    }
+
+    @Test func prefersEligibleAccountWithLiveAgentsAndSkipsExpiredResets() throws {
+        let reset = now.addingTimeInterval(3_600)
+        let result = try usage([
+            account("expired", status: "limited", windows: [window("secondary", 100, reset: reset)],
+                    agents: 9, eligible: true, expires: now),
+            account("busy", status: "limited", windows: [window("secondary", 95, reset: reset)],
+                    agents: 2, eligible: true, expires: reset),
+            account("full", status: "limited", windows: [window("secondary", 100, reset: reset)],
+                    agents: 1, eligible: true),
+            account("disabled", status: "disabled", windows: [window("secondary", 99, reset: reset)]),
+        ])
+        let pools = summarizeZeroSubPools(result, history: ZeroSubUsageHistory(), now: now)
+        #expect(pools.first?.projection == .runsOut(now))
+        #expect(pools.first?.ready == 0)
+        #expect(pools.first?.total == 4)
+        #expect(adviseZeroSubReset(result, pools: pools, now: now) == .spend(accountID: "busy"))
+        #expect(sortedZeroSubAccounts(result.accounts, now: now).map(\.id) == ["expired", "full", "busy", "disabled"])
+    }
+
+    @Test func keepsUnknownCapacityOutOfTheForecast() throws {
+        let reset = now.addingTimeInterval(3_600)
+        let result = try usage([
+            account("full", status: "limited", windows: [window("secondary", 100, reset: reset)], eligible: true),
+            account("unknown", windows: []),
+        ])
+        let pools = summarizeZeroSubPools(result, history: ZeroSubUsageHistory(), now: now)
+        #expect(pools.first?.ready == 1)
+        #expect(pools.first?.percentLeft == nil)
+        #expect(pools.first?.projection == .insufficientReadings)
+        #expect(adviseZeroSubReset(result, pools: pools, now: now) == .insufficientReadings)
     }
 }
