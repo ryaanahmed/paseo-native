@@ -156,6 +156,8 @@ struct AppCommands: Commands {
             Button("文件") { tab(.files) }.keyboardShortcut("e", modifiers: [.command, .shift])
             Button("浏览器…") { tab(.browser) }.keyboardShortcut("b", modifiers: [.command, .shift])
             Divider()
+            Button("关闭文档标签") { tab(.closeDocuments) }.keyboardShortcut("w", modifiers: [.command, .option])
+            Divider()
             Button("上一个标签") { tab(.step(-1)) }.keyboardShortcut("[", modifiers: [.option, .shift])
             Button("下一个标签") { tab(.step(1)) }.keyboardShortcut("]", modifiers: [.option, .shift])
             ForEach(1..<10) { n in

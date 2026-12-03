@@ -2445,6 +2445,26 @@
         }
       }
     },
+    "关闭文档标签": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Close Documents"
+          }
+        }
+      }
+    },
+    "关闭文档标签（⌥⌘W）": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Close documents (⌥⌘W)"
+          }
+        }
+      }
+    },
     "关闭自动合并": {
       "localizations": {
         "en": {
