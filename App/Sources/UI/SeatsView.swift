@@ -316,9 +316,20 @@ private struct SeatBlockView: View {
             row(String(localized: "Health", bundle: AppBuild.resources)) {
                 Text("starting…").font(.ui(size: 12)).foregroundStyle(Theme.muted)
             }
-        case .started(let runDirectory):
+        case .started(let started):
             row(String(localized: "Health", bundle: AppBuild.resources)) {
-                Text("started in \(runDirectory)").font(.ui(size: 12)).foregroundStyle(Theme.muted).textSelection(.enabled)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("started; a message arrives in the Inbox only if it finds something")
+                        .font(.ui(size: 12)).foregroundStyle(Theme.muted)
+                    // The helper's log, or the run directory when the plugin names one; either opens as a file tab.
+                    ForEach([started.log, started.runDirectory].compactMap { $0 }, id: \.self) { path in
+                        Button { model.openSeatFile(path, of: block) } label: {
+                            Text(path).font(.ui(size: 12)).lineLimit(1).truncationMode(.middle)
+                        }
+                        .buttonStyle(.plain).foregroundStyle(Theme.accentBright)
+                        .help("Open as a file tab")
+                    }
+                }
             }
         case .failed(let error):
             row(String(localized: "Health", bundle: AppBuild.resources)) { errorText(error) }

@@ -13556,22 +13556,6 @@
         }
       }
     },
-    "started in %@": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "started in %@"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "已启动，目录 %@"
-          }
-        }
-      }
-    },
     "1 dispatch on %@": {
       "localizations": {
         "en": {
@@ -13696,6 +13680,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "最近提交 %1$@（%2$@），%3$@"
+          }
+        }
+      }
+    },
+    "started; a message arrives in the Inbox only if it finds something": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "started; a message arrives in the Inbox only if it finds something"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已启动；只有发现问题时才会有消息进入收件箱"
           }
         }
       }

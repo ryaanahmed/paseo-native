@@ -158,15 +158,23 @@ public struct SeatState: Sendable, Equatable {
     }
 }
 
-/// What `seat_health` returns when it has started the read.
+/// What `seat_health` returns when it has started the read: `{ "started": true, "log": "<path>" }`. The plugin
+/// starts the helper detached, so it knows the log it writes the helper's output to, not the run directory the
+/// helper creates; a `runDirectory` is still read when an answer carries one.
 public struct SeatHealthStart: Sendable, Equatable {
-    public let runDirectory: String
+    /// The helper's output, an absolute path on the plugin's host.
+    public let log: String?
+    public let runDirectory: String?
 
-    public init(runDirectory: String) { self.runDirectory = runDirectory }
+    public init(log: String?, runDirectory: String? = nil) {
+        self.log = log
+        self.runDirectory = runDirectory
+    }
 
     init?(_ v: JSONValue) {
         guard v["started"]?.boolValue == true else { return nil }
-        runDirectory = v["runDirectory"]?.stringValue ?? ""
+        log = v["log"]?.stringValue.flatMap { $0.isEmpty ? nil : $0 }
+        runDirectory = v["runDirectory"]?.stringValue.flatMap { $0.isEmpty ? nil : $0 }
     }
 }
 

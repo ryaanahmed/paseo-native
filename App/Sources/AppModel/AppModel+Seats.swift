@@ -48,9 +48,16 @@ extension AppModel {
     /// readout are relative to the workspace root, which is the seat session's directory; the tab opens in the
     /// seat's workspace, or in the host workspace whose directory holds the file.
     func openSeatPlan(_ plan: SeatPlan, of block: SeatBlock) {
-        guard let relative = plan.openPath, let host = inboxHost else { return }
+        guard let path = plan.openPath else { return }
+        openSeatFile(path, of: block)
+    }
+
+    /// Opens a file on the inbox's host as a file tab: a relative path is taken from the seat session's
+    /// directory. The tab opens in the seat's workspace, else in the host workspace whose directory holds it.
+    func openSeatFile(_ raw: String, of block: SeatBlock) {
+        guard let host = inboxHost else { return }
         let seat = block.agentId.flatMap { host.agents[$0] }
-        let (path, line) = inboxFilePath(relative, base: seat?.cwd)
+        let (path, line) = inboxFilePath(raw, base: seat?.cwd)
         guard path.hasPrefix("/") else { return }
         let workspaceId = seat?.workspaceId ?? host.workspaces.values
             .filter { path.hasPrefix($0.directory.hasSuffix("/") ? $0.directory : $0.directory + "/") }

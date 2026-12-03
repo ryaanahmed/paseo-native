@@ -122,7 +122,7 @@ enum SeatsPage {
 /// The line under a seat after its Health read button was pressed.
 enum SeatHealthLine: Equatable {
     case starting
-    case started(runDirectory: String)
+    case started(SeatHealthStart)
     case failed(String)
 }
 
@@ -183,7 +183,7 @@ final class SeatsModel {
         health[seat] = .starting
         do {
             let started = try await client.seatHealth(seat: seat)
-            health[seat] = .started(runDirectory: started.runDirectory)
+            health[seat] = .started(started)
         } catch {
             health[seat] = .failed(seatErrorText(error))
         }

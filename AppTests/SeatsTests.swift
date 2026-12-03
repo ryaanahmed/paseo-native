@@ -104,13 +104,13 @@ import Testing
     @Test func callsSeatStateAndSeatHealthWithTheirInputs() async throws {
         let plugin = FakeInboxPlugin([
             "seat_state": try JSONValue.parse(Self.readout),
-            "seat_health": try JSONValue.parse(#"{"started":true,"runDirectory":"runs/seat-health/Engine-20261203T2140"}"#),
+            "seat_health": try JSONValue.parse(#"{"started":true,"log":"/home/ryaan/.paseo/plugin-data/sa-inbox/seat-health/Engine-20261203T214000Z.log"}"#),
         ])
         let client = InboxClient(transport: plugin)
         _ = try await client.seatState()
         _ = try await client.seatState(seat: "Engine")
         let started = try await client.seatHealth(seat: "Engine")
-        #expect(started == SeatHealthStart(runDirectory: "runs/seat-health/Engine-20261203T2140"))
+        #expect(started == SeatHealthStart(log: "/home/ryaan/.paseo/plugin-data/sa-inbox/seat-health/Engine-20261203T214000Z.log"))
         #expect(await plugin.calls == [
             .init(method: "seat_state", input: [:]),
             .init(method: "seat_state", input: ["seat": "Engine"]),
@@ -183,9 +183,17 @@ import Testing
 
     @Test func theHealthReadShowsItsRunDirectoryOrItsError() async throws {
         let seats = SeatsModel()
-        let plugin = FakeInboxPlugin(["seat_health": try JSONValue.parse(#"{"started":true,"runDirectory":"runs/seat-health/Engine-1"}"#)])
+        let log = "/home/ryaan/.paseo/plugin-data/sa-inbox/seat-health/Engine-1.log"
+        let plugin = FakeInboxPlugin(["seat_health": ["started": true, "log": .string(log)]])
         await seats.readHealth(seat: "Engine", client: InboxClient(transport: plugin))
-        #expect(seats.health["Engine"] == .started(runDirectory: "runs/seat-health/Engine-1"))
+        #expect(seats.health["Engine"] == .started(SeatHealthStart(log: log)))
+        // An answer naming a run directory, with or without the log, is still read.
+        await seats.readHealth(seat: "Tooling", client: InboxClient(transport: FakeInboxPlugin([
+            "seat_health": ["started": true, "runDirectory": "runs/seat-health/Tooling-1"]])))
+        #expect(seats.health["Tooling"] == .started(SeatHealthStart(log: nil, runDirectory: "runs/seat-health/Tooling-1")))
+        await seats.readHealth(seat: "Tooling", client: InboxClient(transport: FakeInboxPlugin([
+            "seat_health": ["started": true, "log": .string(log), "runDirectory": "runs/seat-health/Tooling-2"]])))
+        #expect(seats.health["Tooling"] == .started(SeatHealthStart(log: log, runDirectory: "runs/seat-health/Tooling-2")))
         await seats.readHealth(seat: "App", client: InboxClient(transport: FakeInboxPlugin(["seat_health": ["error": "busy"]])))
         #expect(seats.health["App"] == .failed("busy"))
         await seats.readHealth(seat: "Ustad", client: InboxClient(transport: FakeInboxPlugin(["seat_health": ["started": false]])))
