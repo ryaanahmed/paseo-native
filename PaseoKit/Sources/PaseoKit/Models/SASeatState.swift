@@ -95,18 +95,52 @@ public struct SeatPlan: Sendable, Equatable, Identifiable {
     }
 }
 
-/// A run of the seat's with no result yet: the join that labels a worker the daemon lists with its plan line.
-public struct SeatOpenRun: Sendable, Equatable {
+/// One of the seat's runs: an open one (no result yet) or one settled in the last 24 hours. It is the join
+/// that names a worker the daemon lists, whose session title is only `sa-worker:<attempt id>`. Every field but
+/// the agent id may be missing from an older readout.
+public struct SeatRun: Sendable, Equatable {
     public let agentId: String
     public let runDirectory: String
+    /// The plan path and row its dispatch recorded.
     public let plan: String
     public let row: String
+    /// The run's name, e.g. "cc-d2-readers-accessory-finish-04".
+    public let name: String?
+    /// One sentence saying what the worker was asked for.
+    public let outcome: String?
+    public let job: String?
+    public let startedAt: Date?
+    /// Settled runs only.
+    public let status: String?
+    public let completedAt: Date?
 
-    public init(agentId: String, runDirectory: String, plan: String, row: String) {
+    public init(agentId: String, runDirectory: String = "", plan: String = "", row: String = "", name: String? = nil,
+                outcome: String? = nil, job: String? = nil, startedAt: Date? = nil, status: String? = nil,
+                completedAt: Date? = nil) {
         self.agentId = agentId
         self.runDirectory = runDirectory
         self.plan = plan
         self.row = row
+        self.name = name
+        self.outcome = outcome
+        self.job = job
+        self.startedAt = startedAt
+        self.status = status
+        self.completedAt = completedAt
+    }
+
+    init?(_ v: JSONValue) {
+        guard let agentId = v["agentId"]?.stringValue, !agentId.isEmpty else { return nil }
+        self.agentId = agentId
+        runDirectory = v["runDirectory"]?.stringValue ?? ""
+        plan = v["plan"]?.stringValue ?? ""
+        row = v["row"]?.stringValue ?? ""
+        name = nonEmpty(v["name"])
+        outcome = nonEmpty(v["outcome"])
+        job = nonEmpty(v["job"])
+        startedAt = v["startedAt"]?.dateValue
+        status = nonEmpty(v["status"])
+        completedAt = v["completedAt"]?.dateValue
     }
 }
 
@@ -122,7 +156,9 @@ public struct SeatRecord: Sendable, Equatable, Identifiable {
     /// The bound roots in the seat's order.
     public let plans: [SeatPlan]
     public let unboundDispatches24h: [SeatPlanCount]
-    public let openRuns: [SeatOpenRun]
+    public let openRuns: [SeatRun]
+    /// Runs that settled in the last 24 hours.
+    public let settledRuns24h: [SeatRun]
     /// One line per charter or board heading out of shape.
     public let headingWarnings: [String]
 
@@ -137,11 +173,8 @@ public struct SeatRecord: Sendable, Equatable, Identifiable {
             guard let plan = u["plan"]?.stringValue else { return nil }
             return SeatPlanCount(plan: plan, dispatches: seatCount(u["dispatches"]))
         }
-        openRuns = (v["openRuns"]?.arrayValue ?? []).compactMap { r in
-            guard let agentId = r["agentId"]?.stringValue else { return nil }
-            return SeatOpenRun(agentId: agentId, runDirectory: r["runDirectory"]?.stringValue ?? "",
-                               plan: r["plan"]?.stringValue ?? "", row: r["row"]?.stringValue ?? "")
-        }
+        openRuns = (v["openRuns"]?.arrayValue ?? []).compactMap(SeatRun.init)
+        settledRuns24h = (v["settledRuns24h"]?.arrayValue ?? []).compactMap(SeatRun.init)
         headingWarnings = (v["headingWarnings"]?.arrayValue ?? []).compactMap(\.stringValue)
     }
 }
@@ -176,6 +209,12 @@ public struct SeatHealthStart: Sendable, Equatable {
         log = v["log"]?.stringValue.flatMap { $0.isEmpty ? nil : $0 }
         runDirectory = v["runDirectory"]?.stringValue.flatMap { $0.isEmpty ? nil : $0 }
     }
+}
+
+/// A string with text in it; empty or missing reads as nil.
+private func nonEmpty(_ v: JSONValue?) -> String? {
+    guard let s = v?.stringValue, !s.isEmpty else { return nil }
+    return s
 }
 
 /// A whole, non-negative count; anything else reads as 0.

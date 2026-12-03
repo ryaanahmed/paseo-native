@@ -50,8 +50,10 @@ struct CommandPalette: View {
         var out = globalActions + workspaceActions + agentActions
         for h in model.hosts {
             for a in h.agents.values where a.archivedAt == nil && !h.isNested(a) {
-                out.append(Item(id: "a" + h.id + a.id, section: String(localized: "会话", bundle: AppBuild.resources), title: a.displayTitle,
-                                subtitle: model.projectName(of: a, in: h) + " · " + h.label, systemImage: "bubble.left",
+                // A named worker shows its run name over its plan line and what it was asked for.
+                let worker = model.workerName(a)
+                out.append(Item(id: "a" + h.id + a.id, section: String(localized: "会话", bundle: AppBuild.resources), title: worker?.title ?? a.displayTitle,
+                                subtitle: worker?.detail ?? (model.projectName(of: a, in: h) + " · " + h.label), systemImage: "bubble.left",
                                 bucket: a.bucket, date: a.lastUserMessageAt ?? a.updatedAt ?? .distantPast) {
                     model.open(AgentRef(serverId: h.id, agentId: a.id))
                 })

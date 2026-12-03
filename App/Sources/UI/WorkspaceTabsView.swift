@@ -357,7 +357,7 @@ struct WorkspaceTabsView: View {
     /// Workspace title, the same as its sidebar row; "project · machine" under it (official CompactWorkspaceHeader).
     private var headerTitle: String {
         if let t = workspace?.title, !t.isEmpty { return t }
-        if case .agent(let id) = selected, let a = host.agents[id] { return a.displayTitle }
+        if case .agent(let id) = selected, let a = host.agents[id] { return model.sessionTitle(a) }
         return workspace?.name ?? String(localized: "工作区", bundle: AppBuild.resources)
     }
 
@@ -388,6 +388,7 @@ struct WorkspaceTabsView: View {
                             }
                             TabChip(icon: { icon(tab) }, title: title(tab), selected: tab == selected, quiet: tab.isDocument,
                                     onSelect: { model.select(tab, in: ref) }, onClose: { close([tab]) })
+                                .help(tooltip(tab))
                                 .contextMenu { menu(tab, index: i) }
                                 .id(tab)
                                 .draggable(TabDrag(index: i))
@@ -531,9 +532,15 @@ struct WorkspaceTabsView: View {
         }
     }
 
+    /// A named worker's tab says what the worker was asked for; other tabs have no tooltip.
+    private func tooltip(_ tab: WorkspaceTab) -> String {
+        guard case .agent(let id) = tab, let agent = host.agents[id] else { return "" }
+        return model.workerName(agent)?.tooltip ?? ""
+    }
+
     private func title(_ tab: WorkspaceTab) -> String {
         switch tab {
-        case .agent(let id): host.agents[id]?.displayTitle ?? String(localized: "会话", bundle: AppBuild.resources)
+        case .agent(let id): host.agents[id].map { model.sessionTitle($0) } ?? String(localized: "会话", bundle: AppBuild.resources)
         case .terminal(let id):
             host.terminals[ref.workspaceId]?.first { $0.id == id }.map { $0.title ?? $0.name } ?? String(localized: "终端", bundle: AppBuild.resources)
         case .changes: String(localized: "改动", bundle: AppBuild.resources)

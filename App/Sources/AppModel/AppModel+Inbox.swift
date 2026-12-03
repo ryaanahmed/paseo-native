@@ -26,7 +26,7 @@ extension AppModel {
 
     /// The list's groups: the plugin's conversations, plus the prompts and discussions from every host's sessions.
     var inboxGroups: InboxGroups {
-        let prompts = InboxGroups.prompts(in: hosts.map { ($0.id, $0.label, Array($0.agents.values)) })
+        let prompts = InboxGroups.prompts(in: hosts.map { ($0.id, $0.label, Array($0.agents.values)) }, workerRuns: seats.workerRuns)
         let discussions = InboxGroups.discussions(in: hosts.map { ($0.id, Array($0.agents.values)) })
         return InboxGroups.make(conversations: inbox.list.conversations, prompts: prompts, discussions: discussions)
     }

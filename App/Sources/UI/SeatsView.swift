@@ -216,10 +216,7 @@ private struct SeatBlockView: View {
                         .buttonStyle(.plain)
                         .help(WorkerCountsLabel.text(counts))
                         .popover(isPresented: $showWorkers, arrowEdge: .bottom) {
-                            SessionWorkersList(host: session.host, parentIds: [session.agent.id],
-                                               workerLabels: SeatsPage.workerLabels(block.record?.openRuns ?? [])) {
-                                showWorkers = false
-                            }
+                            SessionWorkersList(host: session.host, parentIds: [session.agent.id]) { showWorkers = false }
                             .compactPopover()
                         }
                 } else {

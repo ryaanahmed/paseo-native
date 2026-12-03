@@ -118,8 +118,6 @@ struct SessionWorkersList: View {
     @Environment(AppModel.self) private var model
     let host: HostStore
     let parentIds: [String]
-    /// A line under a worker's title by its agent id; the Seats page passes each open run's plan line.
-    var workerLabels: [String: String] = [:]
     let dismiss: () -> Void
 
     var body: some View {
@@ -142,13 +140,15 @@ struct SessionWorkersList: View {
                                 Image(systemName: "arrow.turn.down.right").font(.ui(size: 10)).foregroundStyle(Theme.muted)
                                     .padding(.leading, 14 + CGFloat(depth - 1) * 16).padding(.trailing, -8)
                             }
-                            SubagentRowButton(label: sub.displayTitle, detail: detail(sub),
+                            let name = model.workerName(sub)
+                            SubagentRowButton(label: name?.title ?? sub.displayTitle, detail: detail(sub, name: name),
                                               tag: subHost.id == host.id ? nil : subHost.label) {
                                 StatusDot(bucket: sub.bucket)
                             } action: {
                                 dismiss()
                                 model.open(AgentRef(serverId: subHost.id, agentId: sub.id))
                             }
+                            .help(name?.tooltip ?? "")
                             Menu {
                                 Button("解除父子关系", systemImage: "link") { Task { try? await subHost.detach(sub.id) } }
                                 Button("归档", systemImage: "archivebox", role: .destructive) { Task { try? await subHost.archive(sub.id) } }
@@ -203,10 +203,10 @@ struct SessionWorkersList: View {
         }
     }
 
-    /// The worker's plan line when it has one, and "running" while it runs.
-    private func detail(_ sub: Agent) -> String? {
+    /// A named worker's plan line and what it was asked for, and "running" while it runs.
+    private func detail(_ sub: Agent, name: WorkerName?) -> String? {
         let running = sub.status == .running ? String(localized: "运行中", bundle: AppBuild.resources) : nil
-        let parts = [workerLabels[sub.id], running].compactMap { $0 }
+        let parts = [running, name?.detail].compactMap { $0 }
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 

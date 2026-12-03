@@ -3,8 +3,9 @@ import Observation
 import PaseoKit
 
 // The Seats page's state: the `seat_state` readout from the `sa-inbox` plugin, read every minute while the page
-// is in front, and each seat's last Health read. The joins with what the client already holds (the seat's
-// session, its workers, its inbox conversations) are plain functions so they are tested without a daemon.
+// is in front and every two minutes otherwise, the worker lookup built from it, and each seat's last Health read.
+// The joins with what the client already holds (the seat's session, its workers, its inbox conversations) are
+// plain functions so they are tested without a daemon.
 
 /// One seat's block, in the record's order. `record` is nil while the readout is missing or failed; the block
 /// then shows the seat from the inbox's `list` with its session, workers and mail.
@@ -88,16 +89,6 @@ enum SeatsPage {
         return listed?["label"]?.stringValue ?? model
     }
 
-    /// Each open run's worker, keyed by its agent id, labelled with the plan line its dispatch recorded:
-    /// "step2-plans-runbook.md · D2". A run without a plan has no label.
-    static func workerLabels(_ runs: [SeatOpenRun]) -> [String: String] {
-        var out: [String: String] = [:]
-        for run in runs where !run.plan.isEmpty {
-            let file = (run.plan as NSString).lastPathComponent
-            out[run.agentId] = run.row.isEmpty ? file : file + " · " + run.row
-        }
-        return out
-    }
 
     /// The seat's open conversations by state. Closed ones are left out.
     static func mail(seat: String, conversations: [InboxConversation]) -> SeatMail {
@@ -142,25 +133,45 @@ final class SeatsModel {
     /// When the shown readout arrived.
     private(set) var readAt: Date?
     private(set) var health: [String: SeatHealthLine] = [:]
+    /// Every seat's open and settled runs by agent id, which name worker sessions across the client.
+    private(set) var workerRuns: [String: SeatRun] = [:]
 
     @ObservationIgnored private var lastPoll: Date?
+    /// Worker sessions a read has already been made for because the lookup lacked them.
+    @ObservationIgnored private var askedForWorkers: Set<String> = []
+    @ObservationIgnored private var lastWorkerRead: Date?
 
-    /// One `seat_state` call a minute while the page is in front; none otherwise.
-    static let pollInterval: TimeInterval = 60
+    /// Seconds between `seat_state` calls: a minute while the page is in front, two minutes otherwise, so the
+    /// worker names stay fresh while a host has the plugin.
+    static func pollInterval(frontmost: Bool) -> TimeInterval { frontmost ? 60 : 120 }
+    /// The least time between two reads made because a worker appeared that the lookup lacks.
+    static let newWorkerInterval: TimeInterval = 15
 
     func isDue(now: Date, frontmost: Bool) -> Bool {
-        guard frontmost else { return false }
         guard let lastPoll else { return true }
-        return now.timeIntervalSince(lastPoll) >= Self.pollInterval
+        return now.timeIntervalSince(lastPoll) >= Self.pollInterval(frontmost: frontmost)
     }
 
-    /// Reads every seat's readout. No client (no host with the plugin) clears the page and makes no call. A call
-    /// already in flight is not doubled.
+    /// Whether to read now for workers the lookup lacks: once per worker, at most once every 15 seconds. A worker
+    /// held back by the 15 seconds is read for on a later call.
+    func readsForUnknownWorkers(_ unknown: Set<String>, now: Date) -> Bool {
+        let fresh = unknown.subtracting(askedForWorkers)
+        guard !fresh.isEmpty else { return false }
+        if let lastWorkerRead, now.timeIntervalSince(lastWorkerRead) < Self.newWorkerInterval { return false }
+        askedForWorkers.formUnion(fresh)
+        lastWorkerRead = now
+        return true
+    }
+
+    /// Reads every seat's readout. No client (no host with the plugin) clears the page and the lookup and makes
+    /// no call. A call already in flight is not doubled.
     func refresh(client: InboxClient?, now: Date = Date()) async {
         guard let client else {
-            state = nil
-            stateError = nil
-            readAt = nil
+            // Assigned only when they change: this runs every second while no host has the plugin.
+            if state != nil { state = nil }
+            if !workerRuns.isEmpty { workerRuns = [:] }
+            if stateError != nil { stateError = nil }
+            if readAt != nil { readAt = nil }
             lastPoll = nil
             return
         }
@@ -169,7 +180,10 @@ final class SeatsModel {
         lastPoll = now
         defer { reading = false }
         do {
-            state = try await client.seatState()
+            let fresh = try await client.seatState()
+            if fresh != state { state = fresh }
+            let runs = WorkerNaming.runs(fresh)
+            if runs != workerRuns { workerRuns = runs }
             stateError = nil
             readAt = now
         } catch {

@@ -15,6 +15,8 @@ struct InboxPrompt: Identifiable, Equatable {
     /// The first pending request's title or tool name.
     let request: String
     let count: Int
+    /// What a named worker was asked for.
+    var tooltip: String? = nil
 }
 
 /// An open discussion session started from the inbox.
@@ -60,15 +62,20 @@ struct InboxGroups: Equatable {
         return groups
     }
 
-    /// Every live session with a pending permission or question, across hosts.
-    static func prompts(in hosts: [(serverId: String, label: String, agents: [Agent])]) -> [InboxPrompt] {
+    /// Every live session with a pending permission or question, across hosts. A worker the readout knows is
+    /// titled by its run's name.
+    static func prompts(in hosts: [(serverId: String, label: String, agents: [Agent])],
+                        workerRuns: [String: SeatRun] = [:]) -> [InboxPrompt] {
         var rows: [InboxPrompt] = []
         for host in hosts {
             for agent in host.agents where agent.archivedAt == nil && !agent.pendingPermissions.isEmpty {
                 let first = agent.pendingPermissions[0]
                 let request = first.title ?? first.name ?? first.kind
-                rows.append(InboxPrompt(ref: AgentRef(serverId: host.serverId, agentId: agent.id), sessionTitle: agent.displayTitle,
-                                        hostLabel: host.label, request: request, count: agent.pendingPermissions.count))
+                let worker = WorkerNaming.name(agentId: agent.id, title: agent.title, runs: workerRuns)
+                rows.append(InboxPrompt(ref: AgentRef(serverId: host.serverId, agentId: agent.id),
+                                        sessionTitle: worker?.title ?? agent.displayTitle,
+                                        hostLabel: host.label, request: request, count: agent.pendingPermissions.count,
+                                        tooltip: worker?.tooltip))
             }
         }
         return rows.sorted { ($0.sessionTitle, $0.id) < ($1.sessionTitle, $1.id) }

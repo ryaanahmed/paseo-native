@@ -1,9 +1,9 @@
 import Foundation
 import PaseoKit
 
-// The Seats page's ties to the rest of the client: it reads from the inbox's host, polls only while in front,
-// joins each seat to its session and workers on the daemon and its conversations in the inbox, and opens plans
-// as file tabs on that host.
+// The Seats page's ties to the rest of the client: it reads from the inbox's host, joins each seat to its session
+// and workers on the daemon and its conversations in the inbox, and opens plans as file tabs on that host. The
+// same readout names worker sessions wherever the client shows them.
 
 extension AppModel {
     /// Every seat's block, in the record's order, or the inbox's seats while the readout is missing.
@@ -23,11 +23,32 @@ extension AppModel {
         Task { await pollSeats(force: true) }
     }
 
-    /// Reads the readout when a poll is due: once a minute while the page is in front, never otherwise.
+    /// Reads the readout when a poll is due: once a minute while the page is in front, every two minutes while
+    /// a host has the plugin, and once when a worker session appears that the lookup lacks, at most once every
+    /// 15 seconds. With no host the page and the lookup are cleared and nothing is called.
     func pollSeats(force: Bool = false) async {
-        guard destination == .seats else { return }
-        guard force || seats.isDue(now: Date(), frontmost: true) else { return }
-        await seats.refresh(client: inboxClient())
+        let client = inboxClient()
+        let now = Date()
+        if client != nil, !force, !seats.isDue(now: now, frontmost: destination == .seats) {
+            guard seats.readsForUnknownWorkers(WorkerNaming.unknownWorkers(allSessions, runs: seats.workerRuns), now: now) else { return }
+        }
+        await seats.refresh(client: client, now: now)
+    }
+
+    /// Every session the client holds on every host: each host's directory and the children it read for the
+    /// worker lists, which include workers in background workspaces.
+    private var allSessions: [Agent] {
+        hosts.flatMap { Array($0.agents.values) + $0.childSessions.values.flatMap(\.values) }
+    }
+
+    /// How a worker session is named, or nil to show its title as it is.
+    func workerName(_ agent: Agent) -> WorkerName? {
+        WorkerNaming.name(agentId: agent.id, title: agent.title, runs: seats.workerRuns)
+    }
+
+    /// A session's title as the client shows it: a worker's name when the readout knows it, else its title.
+    func sessionTitle(_ agent: Agent) -> String {
+        WorkerNaming.title(of: agent, runs: seats.workerRuns)
     }
 
     /// Runs for the life of the main window.

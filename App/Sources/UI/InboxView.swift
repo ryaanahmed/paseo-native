@@ -166,7 +166,7 @@ private struct InboxListPane: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .help("Open the session at its question")
+        .help(p.tooltip ?? String(localized: "Open the session at its question", bundle: AppBuild.resources))
     }
 
     private func discussionRow(_ d: InboxDiscussion) -> some View {

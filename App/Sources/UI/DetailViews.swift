@@ -36,9 +36,12 @@ struct AgentDetailView: View {
 
     var body: some View {
         AgentView(host: host, agentId: ref.agentId, workspace: model.workspace(of: ref), reading: model.readingState(for: ref), displayCache: model.sessionDisplayCaches.cache(for: ref))
-            .navigationTitle(agent?.displayTitle ?? "会话")
+            .navigationTitle(agent.map { model.sessionTitle($0) } ?? "会话")
             #if os(macOS)
-            .navigationSubtitle([agent.map { model.projectName(of: $0, in: host) }, host.label].compactMap { $0 }.joined(separator: " · "))
+            // A named worker's second line is its plan line and what it was asked for; any other session's is
+            // its project and host.
+            .navigationSubtitle(agent.flatMap { model.workerName($0)?.detail }
+                ?? [agent.map { model.projectName(of: $0, in: host) }, host.label].compactMap { $0 }.joined(separator: " · "))
             #else
             .navigationBarTitleDisplayMode(.inline)
             // Sessions opened without a workspace tab container: opaque bar on iOS 18, unchanged on iOS 26+.
