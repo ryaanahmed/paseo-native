@@ -35,10 +35,16 @@ struct BackgroundWorkTests {
         #expect(items[2].title == nil && items[2].commandDetail == nil)
     }
 
-    @Test func idleAgentWithBackgroundWorkCountsAsRunning() throws {
+    /// The latest turn decides the status: background work after the turn ends leaves the session finished.
+    @Test func idleAgentWithBackgroundWorkIsFinished() throws {
         let idle = try #require(Agent(try JSONValue.parse(#"{"id":"x","status":"idle","backgroundWork":{"count":2}}"#)))
         #expect(idle.backgroundWorkCount == 2)
-        #expect(idle.bucket == .running)
+        #expect(idle.bucket == .done)
+        let unread = try #require(Agent(try JSONValue.parse(
+            #"{"id":"u","status":"idle","requiresAttention":true,"attentionReason":"finished","backgroundWork":{"count":3}}"#)))
+        #expect(unread.bucket == .attention)
+        let turn = try #require(Agent(try JSONValue.parse(#"{"id":"r","status":"running","backgroundWork":{"count":1}}"#)))
+        #expect(turn.bucket == .running)
         let none = try #require(Agent(try JSONValue.parse(#"{"id":"y","status":"idle","backgroundWork":{"count":0}}"#)))
         #expect(none.bucket == .done)
         let old = try #require(Agent(try JSONValue.parse(#"{"id":"z","status":"idle"}"#)))

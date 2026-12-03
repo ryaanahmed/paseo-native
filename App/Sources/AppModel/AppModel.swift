@@ -514,14 +514,16 @@ final class AppModel {
         return groupBucket(roots, in: host, children: children)
     }
 
+    /// A row's status: the most urgent of its sessions' own latest turns. Running subagents and child sessions
+    /// are background work and leave a finished row finished; a descendant waiting for input still shows,
+    /// because it needs the owner.
     func groupBucket(_ roots: [Agent], in host: HostStore, children: [String: [Agent]]) -> StatusBucket {
         var best = roots.map(\.bucket).min() ?? .done
         var stack = roots.map(\.id)
         var seen = Set(stack)
         while let id = stack.popLast() {
-            if host.providerSubagents(of: id).contains(where: { !$0.isFinished }) { best = min(best, .running) }
             for c in children[id] ?? [] where seen.insert(c.id).inserted {
-                if c.bucket == .needsInput || c.bucket == .running { best = min(best, c.bucket) }
+                if c.bucket == .needsInput { best = .needsInput }
                 stack.append(c.id)
             }
         }
@@ -1276,5 +1278,15 @@ final class AppModel {
         #endif
         let stored = hosts.map { StoredHost(label: $0.label, offer: $0.offer) }
         if let data = try? JSONEncoder().encode(stored) { Keychain.save(data, account: Self.hostsKey) }
+    }
+}
+
+extension HostStore {
+    /// A workspace's status mark, from its sessions' latest turns. The daemon's own workspace status counts
+    /// background work as running; it stands in only when no session of the workspace is loaded.
+    func statusBucket(of workspace: Workspace) -> StatusBucket {
+        let sessions = agents.values.filter { $0.workspaceId == workspace.id && $0.archivedAt == nil && !$0.isSubagent }
+        if let most = sessions.map(\.bucket).min() { return most }
+        return workspace.status == .running ? .done : workspace.status
     }
 }

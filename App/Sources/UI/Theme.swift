@@ -273,7 +273,8 @@ struct StatusDot: View {
 
 /// Running: a blue ring with a gap, turning (about one turn a second). Core Animation turns it: a
 /// `TimelineView(.animation)` re-ran the window's SwiftUI graph every frame while any session was running,
-/// which kept the main thread busy and made the timeline drop frames when scrolled.
+/// which kept the main thread busy and made the timeline drop frames when scrolled. It turns with Reduce
+/// Motion on, as the system's own progress spinners do: a still ring did not read as working.
 struct RunningRing: View {
     var size: CGFloat = 10
     @Environment(\.self) private var environment
@@ -294,9 +295,9 @@ struct RunningRing: View {
 
     private var animating: Bool {
         #if os(iOS)
-        !lowPower && !environment.accessibilityReduceMotion && environment.scenePhase == .active
+        !lowPower && environment.scenePhase == .active
         #else
-        !environment.accessibilityReduceMotion
+        true
         #endif
     }
 }

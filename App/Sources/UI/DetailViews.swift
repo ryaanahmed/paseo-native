@@ -229,7 +229,7 @@ struct ProjectsView: View {
                                     model.destination = .newChat
                                 } label: {
                                     HStack {
-                                        StatusDot(bucket: w.status)
+                                        StatusDot(bucket: host.statusBucket(of: w))
                                         VStack(alignment: .leading, spacing: 2) {
                                             HStack(spacing: 6) {
                                                 Text(w.name)

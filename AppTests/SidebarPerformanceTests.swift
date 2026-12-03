@@ -79,9 +79,14 @@ import Testing
         #expect(model.groups[0].rows[0].agent.id == "visible")
         #expect(model.groups[0].rows[0].bucket == .running)
         host.agents[other.id] = nil
+        // A running child is background work and leaves the row finished; a child waiting for input shows.
         let child = try #require(Agent(["id": "child", "title": "不匹配", "status": "running", "labels": ["paseo.parent-agent-id": "visible"]]))
         host.agents[child.id] = child
-        #expect(model.groups[0].rows[0].bucket == .running)
+        #expect(model.groups[0].rows[0].bucket == .done)
+        let asking = try #require(Agent(["id": "child", "title": "不匹配", "status": "idle", "attentionReason": "permission",
+                                         "labels": ["paseo.parent-agent-id": "visible"]]))
+        host.agents[child.id] = asking
+        #expect(model.groups[0].rows[0].bucket == .needsInput)
         host.agents[child.id] = nil
         #expect(model.groups[0].rows[0].bucket == .done)
         model.search = ""
