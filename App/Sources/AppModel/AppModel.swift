@@ -32,6 +32,8 @@ enum Destination: Hashable, Codable, Sendable {
     case overview
     /// The Strength Architect inbox (Mac only).
     case inbox
+    /// The Strength Architect seats: each seat's session, plans, workers and mail (Mac only).
+    case seats
 }
 
 /// One tab in a workspace. Official: workspace-tabs/model.ts (no split panes yet).
@@ -136,6 +138,8 @@ final class AppModel {
     private(set) var usageAgent: AgentRef?
     /// Mail with the seats, from the `sa-inbox` plugin on the host that has it.
     let inbox = InboxModel()
+    /// The seats' readout, from the same plugin as the inbox.
+    let seats = SeatsModel()
 
     var zeroSubHosts: [HostStore] { hosts.filter(\.hasZeroSub) }
 

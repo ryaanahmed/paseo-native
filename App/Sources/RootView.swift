@@ -86,6 +86,7 @@ struct RootView: View {
         .task { await runStartupHooks() }
         #if os(macOS)
         .task { await model.runInboxPolling() }
+        .task { await model.runSeatsPolling() }
         #endif
         .onReceive(NotificationCenter.default.publisher(for: .openSettings)) { _ in showSettings = true }
         .onReceive(NotificationCenter.default.publisher(for: .toggleSidebar)) { _ in
@@ -225,6 +226,16 @@ struct RootView: View {
             #if os(macOS)
             if model.inbox.isShown {
                 InboxView()
+            } else {
+                missing
+            }
+            #else
+            missing
+            #endif
+        case .seats:
+            #if os(macOS)
+            if model.inbox.isShown {
+                SeatsView()
             } else {
                 missing
             }

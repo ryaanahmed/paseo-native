@@ -1,8 +1,9 @@
 import Foundation
 
-// The Strength Architect inbox: Ryaan's mail with the standing seats, kept by the `sa-inbox` daemon plugin.
-// Every plugin method name, record field and label the client relies on is in this file, so a change to the
-// plugin's interface is one edit here.
+// The Strength Architect inbox: Ryaan's mail with the standing seats, kept by the `sa-inbox` daemon plugin, which
+// also answers the Seats page's `seat_state` and `seat_health`. Every plugin method name and label the client
+// relies on is in this file and the readout's records are in SASeatState.swift, so a change to the plugin's
+// interface is an edit to these two.
 
 public enum SAInbox {
     public static let pluginId = "sa-inbox"
@@ -15,7 +16,13 @@ public enum SAInbox {
         static let answer = "answer"
         static let close = "close"
         static let discussPrompt = "discuss_prompt"
+        static let seatState = "seat_state"
+        static let seatHealth = "seat_health"
     }
+
+    /// `seat_state` runs the helper with a 20-second limit of its own, so the client waits longer than for the
+    /// inbox's calls.
+    static let seatStateTimeout: Duration = .seconds(30)
 
     /// The label a discussion session carries; its value is the conversation id, or empty for a subject-only one.
     public static let conversationLabel = "sa.inbox.conversation"
@@ -159,10 +166,20 @@ public struct InboxDiscussPrompt: Sendable, Equatable {
 /// Calls the plugin with a method name and an input object, returning its output.
 public protocol InboxTransport: Sendable {
     func invoke(_ method: String, _ input: [String: JSONValue]) async throws -> JSONValue
+    /// The same call with its own time limit; a transport without one ignores it.
+    func invoke(_ method: String, _ input: [String: JSONValue], timeout: Duration) async throws -> JSONValue
+}
+
+extension InboxTransport {
+    public func invoke(_ method: String, _ input: [String: JSONValue], timeout: Duration) async throws -> JSONValue {
+        try await invoke(method, input)
+    }
 }
 
 public enum InboxError: Error, Equatable {
     case invalidResponse(String)
+    /// The plugin answered `{ "error": "…" }`.
+    case plugin(String)
 }
 
 /// The plugin's calls, decoded. Built on any transport, so tests use a fake plugin.
@@ -215,6 +232,24 @@ public struct InboxClient: Sendable {
         return try await discussPrompt(input)
     }
 
+    /// Every seat's readout, or one seat's. The plugin's `{ "error": "…" }` throws `InboxError.plugin`.
+    public func seatState(seat: String? = nil) async throws -> SeatState {
+        var input: [String: JSONValue] = [:]
+        if let seat, !seat.isEmpty { input["seat"] = .string(seat) }
+        let output = try await transport.invoke(SAInbox.Method.seatState, input, timeout: SAInbox.seatStateTimeout)
+        if let message = output["error"]?.stringValue { throw InboxError.plugin(message) }
+        guard let state = SeatState(output) else { throw InboxError.invalidResponse(SAInbox.Method.seatState) }
+        return state
+    }
+
+    /// Starts a seat's health read; the plugin runs it detached and returns its run directory.
+    public func seatHealth(seat: String) async throws -> SeatHealthStart {
+        let output = try await transport.invoke(SAInbox.Method.seatHealth, ["seat": .string(seat)])
+        if let message = output["error"]?.stringValue { throw InboxError.plugin(message) }
+        guard let started = SeatHealthStart(output) else { throw InboxError.invalidResponse(SAInbox.Method.seatHealth) }
+        return started
+    }
+
     private func discussPrompt(_ input: [String: JSONValue]) async throws -> InboxDiscussPrompt {
         let output = try await transport.invoke(SAInbox.Method.discussPrompt, input)
         guard let prompt = InboxDiscussPrompt(output) else { throw InboxError.invalidResponse(SAInbox.Method.discussPrompt) }
@@ -233,11 +268,15 @@ struct DaemonInboxTransport: InboxTransport {
     let connection: DaemonConnection
 
     func invoke(_ method: String, _ input: [String: JSONValue]) async throws -> JSONValue {
+        try await invoke(method, input, timeout: .seconds(15))
+    }
+
+    func invoke(_ method: String, _ input: [String: JSONValue], timeout: Duration) async throws -> JSONValue {
         let response = try await connection.request("plugin.rpc.invoke.request", [
             "pluginId": .string(SAInbox.pluginId),
             "method": .string(method),
             "input": .object(input),
-        ], timeout: .seconds(15))
+        ], timeout: timeout)
         guard let output = response["payload"]?["output"] else { throw InboxError.invalidResponse(method) }
         return output
     }

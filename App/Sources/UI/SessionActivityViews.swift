@@ -118,6 +118,8 @@ struct SessionWorkersList: View {
     @Environment(AppModel.self) private var model
     let host: HostStore
     let parentIds: [String]
+    /// A line under a worker's title by its agent id; the Seats page passes each open run's plan line.
+    var workerLabels: [String: String] = [:]
     let dismiss: () -> Void
 
     var body: some View {
@@ -140,7 +142,7 @@ struct SessionWorkersList: View {
                                 Image(systemName: "arrow.turn.down.right").font(.ui(size: 10)).foregroundStyle(Theme.muted)
                                     .padding(.leading, 14 + CGFloat(depth - 1) * 16).padding(.trailing, -8)
                             }
-                            SubagentRowButton(label: sub.displayTitle, detail: sub.status == .running ? String(localized: "运行中", bundle: AppBuild.resources) : nil,
+                            SubagentRowButton(label: sub.displayTitle, detail: detail(sub),
                                               tag: subHost.id == host.id ? nil : subHost.label) {
                                 StatusDot(bucket: sub.bucket)
                             } action: {
@@ -199,6 +201,13 @@ struct SessionWorkersList: View {
                 byId[child.serverId].map { (child.agent, $0, child.depth) }
             }
         }
+    }
+
+    /// The worker's plan line when it has one, and "running" while it runs.
+    private func detail(_ sub: Agent) -> String? {
+        let running = sub.status == .running ? String(localized: "运行中", bundle: AppBuild.resources) : nil
+        let parts = [workerLabels[sub.id], running].compactMap { $0 }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 
     private var providerSubagents: [(parentId: String, sub: ProviderSubagent)] {

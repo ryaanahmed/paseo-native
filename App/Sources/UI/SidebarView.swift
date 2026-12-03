@@ -84,7 +84,10 @@ struct SidebarView: View {
                 filterBar.padding(.bottom, 2)
 
                 #if os(macOS)
-                if model.inbox.isShown { inboxRow }
+                if model.inbox.isShown {
+                    inboxRow
+                    seatsRow
+                }
                 #endif
 
                 if model.hosts.isEmpty {
@@ -295,6 +298,25 @@ struct SidebarView: View {
         .buttonStyle(.plain)
         .padding(.horizontal, 8).padding(.top, 4).padding(.bottom, 2)
         .help("Inbox (⌘I)")
+    }
+
+    /// The seats' page, under the inbox and shown with it.
+    private var seatsRow: some View {
+        let selected = model.destination == .seats
+        return Button { model.openSeats() } label: {
+            HStack(spacing: 8) {
+                Image(systemName: "person.3").font(.ui(size: 12)).frame(width: 18)
+                Text("Seats").font(.ui(size: 13))
+                Spacer()
+            }
+            .foregroundStyle(Theme.foreground)
+            .padding(.horizontal, 10).frame(height: 30)
+            .background(selected ? Theme.selection : .clear, in: RoundedRectangle(cornerRadius: 7))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .padding(.horizontal, 8).padding(.bottom, 2)
+        .help("Seats: each seat's session, plans, workers and mail")
     }
     #endif
 
