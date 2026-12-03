@@ -188,7 +188,7 @@ private struct InboxListPane: View {
             .buttonStyle(.plain)
             Button { model.closeDiscussion(d) } label: { Image(systemName: "xmark").font(.ui(size: 10, weight: .semibold)) }
                 .buttonStyle(.plain).foregroundStyle(Theme.muted)
-                .help("Close the discussion: archives its session")
+                .help("Close the discussion: archives it and its running workers")
                 .accessibilityLabel("Close discussion")
         }
         .padding(.horizontal, 14).padding(.vertical, 7)

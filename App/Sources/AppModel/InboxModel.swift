@@ -128,6 +128,40 @@ struct DiscussChoice: Equatable {
     }
 }
 
+/// The permission mode a discussion starts in: the standing seats' `bypassPermissions` when the provider offers
+/// it, since a discussion agent may dispatch workers; otherwise nil, the provider's default.
+func discussionMode(providers: [JSONValue], provider: String) -> String? {
+    let entry = providers.first { $0["provider"]?.stringValue == provider }
+    let modes = (entry?["modes"]?.arrayValue ?? []).compactMap { $0["id"]?.stringValue }
+    return modes.contains(SAInbox.seatPermissionMode) ? SAInbox.seatPermissionMode : nil
+}
+
+/// The running sessions under a discussion, its workers and theirs, on any host, deepest first so each is
+/// archived before its parent. A child whose archive is already pending is left out, and so is everything below
+/// a session the walk has already seen.
+func runningDescendants(of root: AgentRef, in hosts: [SessionChildren.HostSummaries]) -> [AgentRef] {
+    var children: [String: [(serverId: String, summary: ChildSessionSummary)]] = [:]
+    for host in hosts {
+        for child in host.summaries where !host.pendingArchive.contains(child.id) {
+            children[(child.parentServerId ?? host.serverId) + "|" + child.parentAgentId, default: []].append((host.serverId, child))
+        }
+    }
+    var visited: Set<String> = [root.serverId + "|" + root.agentId]
+    var out: [AgentRef] = []
+    func walk(_ key: String) {
+        let siblings = (children[key] ?? []).sorted { ($0.serverId, $0.summary.id) < ($1.serverId, $1.summary.id) }
+        for c in siblings {
+            let childKey = c.serverId + "|" + c.summary.id
+            guard visited.insert(childKey).inserted else { continue }
+            // A finished worker can still have running workers of its own, so the walk goes through every child.
+            walk(childKey)
+            if c.summary.status == .running { out.append(AgentRef(serverId: c.serverId, agentId: c.summary.id)) }
+        }
+    }
+    walk(root.serverId + "|" + root.agentId)
+    return out
+}
+
 /// What a discussion is about.
 enum DiscussSource: Equatable, Identifiable {
     case conversation(id: String, subject: String)

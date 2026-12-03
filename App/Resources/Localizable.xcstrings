@@ -12404,18 +12404,18 @@
         }
       }
     },
-    "Close the discussion: archives its session": {
+    "Close the discussion: archives it and its running workers": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Close the discussion: archives its session"
+            "value": "Close the discussion: archives it and its running workers"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "关闭讨论：归档它的会话"
+            "value": "关闭讨论：归档它和它正在运行的子代理"
           }
         }
       }

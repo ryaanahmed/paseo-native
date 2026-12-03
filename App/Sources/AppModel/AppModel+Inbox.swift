@@ -84,17 +84,28 @@ extension AppModel {
         case .subject(let subject, let seat): opening = try await client.discussPrompt(subject: subject, seat: seat)
         }
         // No workspace is named, so the daemon places the session in its workspace for that directory.
+        let mode = discussionMode(providers: host.providers, provider: choice.provider)
         let id = try await host.createAgent(directory: opening.cwd, workspaceId: nil, provider: choice.provider,
-                                            model: choice.model, modeId: nil, thinkingOptionId: choice.thinking,
+                                            model: choice.model, modeId: mode, thinkingOptionId: choice.thinking,
                                             title: opening.title, labels: opening.labels, prompt: opening.prompt)
         open(AgentRef(serverId: host.id, agentId: id))
         revealDetail += 1
     }
 
-    /// Closing a discussion archives its session, with the sidebar's undo offer.
+    /// Closing a discussion ends it and every worker it has out: its running child sessions and theirs, on any
+    /// host, are archived first, deepest first, then the discussion itself with the sidebar's undo offer. The undo
+    /// brings back only the discussion.
     func closeDiscussion(_ discussion: InboxDiscussion) {
         guard let host = host(discussion.ref.serverId) else { return }
+        let summaries = hosts.map {
+            SessionChildren.HostSummaries(serverId: $0.id, summaries: Array($0.childSummaries.values), pendingArchive: $0.pendingArchive)
+        }
+        let workers = runningDescendants(of: discussion.ref, in: summaries)
         Task {
+            for worker in workers {
+                // One worker the daemon refuses does not keep the rest, or the discussion, open.
+                try? await self.host(worker.serverId)?.archive(worker.agentId)
+            }
             if (try? await host.archive(discussion.ref.agentId)) != nil {
                 offerUndoArchive(discussion.ref, title: discussion.title, open: false)
             }

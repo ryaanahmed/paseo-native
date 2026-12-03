@@ -374,6 +374,45 @@ actor FakeInboxPlugin: InboxTransport {
         #expect(DiscussChoice.defaultChoice(providers: []) == DiscussChoice(provider: "claude", model: nil, thinking: nil))
     }
 
+    @Test func discussionsStartInTheSeatsPermissionModeWhenOffered() {
+        let providers: [JSONValue] = [
+            ["provider": "claude", "defaultModeId": "default",
+             "modes": [["id": "default"], ["id": "acceptEdits"], ["id": "bypassPermissions"]]],
+            ["provider": "codex", "modes": [["id": "auto"], ["id": "full-access"]]],
+        ]
+        #expect(discussionMode(providers: providers, provider: "claude") == "bypassPermissions")
+        // A provider without it starts in its own default.
+        #expect(discussionMode(providers: providers, provider: "codex") == nil)
+        #expect(discussionMode(providers: [], provider: "claude") == nil)
+    }
+
+    @Test func closingADiscussionReachesItsRunningWorkersOnEveryHost() {
+        func child(_ id: String, of parent: String, _ status: AgentStatus, parentServer: String? = nil) -> ChildSessionSummary {
+            ChildSessionSummary(id: id, parentAgentId: parent, parentServerId: parentServer, status: status,
+                                bucket: status == .running ? .running : .done)
+        }
+        let hosts = [
+            SessionChildren.HostSummaries(serverId: "winbox", summaries: [
+                child("w1", of: "disc", .running),
+                child("w2", of: "disc", .closed),
+                child("w2a", of: "w2", .running),
+                child("w1a", of: "w1", .running),
+                child("w3", of: "disc", .running),
+                child("other", of: "engine", .running),
+            ], pendingArchive: ["w3"]),
+            SessionChildren.HostSummaries(serverId: "mac", summaries: [
+                child("m1", of: "disc", .running, parentServer: "winbox"),
+                // Same parent id on another host's own session: not this discussion's.
+                child("m2", of: "disc", .running),
+            ], pendingArchive: []),
+        ]
+        let refs = runningDescendants(of: AgentRef(serverId: "winbox", agentId: "disc"), in: hosts)
+        // Each worker comes before its parent; the finished one is skipped but its running worker is not;
+        // one already being archived, another session's workers and another host's same-named parent are left out.
+        #expect(refs.map { $0.serverId + "|" + $0.agentId } == ["mac|m1", "winbox|w1a", "winbox|w1", "winbox|w2a"])
+        #expect(runningDescendants(of: AgentRef(serverId: "winbox", agentId: "none"), in: hosts).isEmpty)
+    }
+
     @Test func resolvesMessageFilesAgainstTheSeatsDirectory() {
         #expect(inboxFilePath("docs/plans/a/STATUS.md", base: "/home/ryaan/dev/sa") == ("/home/ryaan/dev/sa/docs/plans/a/STATUS.md", nil))
         #expect(inboxFilePath("./src/x.ts:42", base: "/w/") == ("/w/src/x.ts", 42))

@@ -21,6 +21,8 @@ public enum SAInbox {
     public static let conversationLabel = "sa.inbox.conversation"
     /// Discussions are titled "Discuss: <subject>"; a session titled so counts as a discussion even without the label.
     public static let discussTitlePrefix = "Discuss: "
+    /// The permission mode the standing seats run in; discussions start in it when the provider offers it.
+    public static let seatPermissionMode = "bypassPermissions"
     /// The `from` value of Ryaan's own messages; any other value is a seat's name.
     public static let ownerSender = "ryaan"
 }
