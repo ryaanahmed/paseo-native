@@ -313,10 +313,37 @@ private func zip(_ a: Date?, _ b: Date?) -> (Date, Date)? {
     return (a, b)
 }
 
+#if DEBUG
+@MainActor final class TimelineScrollMetrics {
+    static var active: TimelineScrollMetrics?
+    private let clock = ContinuousClock()
+    var rows = 0
+    private var work: [String: (count: Int, elapsed: Duration)] = [:]
+
+    func start() -> ContinuousClock.Instant { clock.now }
+
+    func record(_ name: String, since start: ContinuousClock.Instant) {
+        let elapsed = start.duration(to: clock.now)
+        let previous = work[name, default: (0, .zero)]
+        work[name] = (previous.count + 1, previous.elapsed + elapsed)
+    }
+
+    var summary: String {
+        (["rows=\(rows)"] + work.keys.sorted().map { name in
+            let sample = work[name]!
+            return "\(name)=\(sample.count)/\(sample.elapsed)"
+        }).joined(separator: " ")
+    }
+}
+#endif
+
 struct TimelineItemView: View {
     let item: DisplayItem
 
     var body: some View {
+        #if DEBUG
+        let _ = TimelineScrollMetrics.active?.rows += 1
+        #endif
         switch item {
         case .row(let r, let footer, let turn): RowView(row: r, footer: footer, turn: turn)
         case .group(_, let rows): ToolGroupView(rows: rows)

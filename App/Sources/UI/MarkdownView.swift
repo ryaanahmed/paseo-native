@@ -535,6 +535,11 @@ struct CodeBlock: View {
 
     func blocks(_ next: String) -> [MarkdownBlock] {
         if text == next { return value }
+        #if DEBUG
+        let metrics = TimelineScrollMetrics.active
+        let start = metrics?.start()
+        defer { if let start { metrics?.record("markdown", since: start) } }
+        #endif
         if let previous = text, var open = openCode, next.utf8.starts(with: previous.utf8) {
             let added = String(decoding: next.utf8.dropFirst(previous.utf8.count), as: UTF8.self)
             let newLines = (open.partialLine + added).components(separatedBy: "\n")
@@ -585,6 +590,12 @@ struct CodeBlock: View {
 
     func inline(_ text: String, query: String, _ make: () -> AttributedString) -> AttributedString {
         if let hit = inlines[text], hit.query == query { return hit.value }
+
+        #if DEBUG
+        let metrics = TimelineScrollMetrics.active
+        let start = metrics?.start()
+        defer { if let start { metrics?.record("inline", since: start) } }
+        #endif
         let value = make()
         inlines[text] = (query, value)
         return value
@@ -598,7 +609,7 @@ struct CodeBlock: View {
     }
 }
 
-enum MarkdownBlock {
+enum MarkdownBlock: Equatable {
     /// 转义的竖线属于单元格内容，不能把它拆成新列。
     static func tableCells(_ line: String) -> [String] {
         var cells: [String] = [], cell = "", escaped = false
@@ -625,7 +636,7 @@ enum MarkdownBlock {
         }
     }
 
-    struct ListItem { let marker: String; let text: String; let indent: Int }
+    struct ListItem: Equatable { let marker: String; let text: String; let indent: Int }
     case heading(Int, String)
     case paragraph(String)
     case list([ListItem])
