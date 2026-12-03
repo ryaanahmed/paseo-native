@@ -92,7 +92,8 @@ struct ComposerView: View {
                           onFiles: { uploadFiles($0, to: host, into: $uploads) },
                           onTextAttachment: { uploadPastedText($0, to: host, into: $uploads) },
                           onAlternateSubmit: { send(alternate: true) }, onRecall: recall, onCycleMode: cycleMode,
-                          searchForge: workspace?.isGit == true ? { [host, dir = workspace!.directory] q in try await host.forgeSearch(cwd: dir, query: q) } : nil) {
+                          searchForge: workspace?.isGit == true ? { [host, dir = workspace!.directory] q in try await host.forgeSearch(cwd: dir, query: q) } : nil,
+                          menuOptions: menuOptions, onMenuAction: performMenuAction) {
                 chips
             } controls: {
                 ComposerControls(summary: composerSummary(host, agent?.provider ?? "", agent?.model,
@@ -180,21 +181,31 @@ struct ComposerView: View {
                 }
                 .controlMenuStyle()
             }
-            ForEach(agent.composerFeatures) { f in FeatureChip(feature: f) { value in
-                Task { try? await host.setFeature(agentId, featureId: f.id, value: value) }
-            } }
-            let profiles = host.agentProfiles.filter { $0["provider"]?.stringValue == agent.provider }
-            if !profiles.isEmpty {
-                Menu {
-                    Section("套用配置") {
-                        ForEach(profiles, id: \.self) { p in
-                            Button(p["name"]?.stringValue ?? String(localized: "配置", bundle: AppBuild.resources)) { apply(profile: p) }
-                        }
-                    }
-                } label: { ControlLabel(systemImage: "person.crop.square", title: String(localized: "配置", bundle: AppBuild.resources), rowTitle: String(localized: "套用配置", bundle: AppBuild.resources), rowValue: false) }
-                    .controlMenuStyle()
-                    .help("套用 Agent 配置（模型、思考、模式、开关）")
-            }
+        }
+    }
+
+    /// Everything in the composer menu for a running session: provider features and same-provider profiles.
+    private var menuOptions: ComposerMenuOptions {
+        guard let agent else { return ComposerMenuOptions() }
+        return ComposerMenuOptions(features: agent.composerFeatures.map(ComposerMenuOptions.Feature.init),
+                                   profiles: sessionProfiles.enumerated().map { index, profile in
+                                       .init(id: String(index), label: profile["name"]?.stringValue ?? String(localized: "配置", bundle: AppBuild.resources))
+                                   })
+    }
+
+    private var sessionProfiles: [JSONValue] {
+        host.agentProfiles.filter { $0["provider"]?.stringValue == agent?.provider }
+    }
+
+    private func performMenuAction(_ action: ComposerMenuAction) {
+        switch action {
+        case .setFeature(let id, let value):
+            Task { try? await host.setFeature(agentId, featureId: id, value: value) }
+        case .applyProfile(let id):
+            let profiles = sessionProfiles
+            if let index = Int(id), profiles.indices.contains(index) { apply(profile: profiles[index]) }
+        case .setProvider:
+            break
         }
     }
 
@@ -572,42 +583,6 @@ extension Agent {
     }
 }
 
-/// Provider feature (e.g. fast mode, plan mode): toggle chip or select menu.
-struct FeatureChip: View {
-    let feature: AgentFeature
-    let onChange: (JSONValue) -> Void
-    @Environment(\.controlsInSheet) private var inSheet
-
-    var body: some View {
-        if feature.isToggle, inSheet {
-            Toggle(isOn: Binding(get: { feature.boolValue }, set: { onChange(.bool($0)) })) {
-                HStack(spacing: 12) {
-                    Image(systemName: "bolt").font(.ui(size: 15)).foregroundStyle(Theme.accent).frame(width: 24)
-                    Text(feature.label)
-                }
-            }
-            .tint(Theme.accent)
-        } else if feature.isToggle {
-            Button { onChange(.bool(!feature.boolValue)) } label: {
-                ControlLabel(systemImage: feature.boolValue ? "bolt.fill" : "bolt", title: feature.label, on: feature.boolValue, chevron: false)
-            }
-            .help(feature.boolValue ? "已开启，点击关闭" : "点击开启")
-            .buttonStyle(.plain)
-        } else if !feature.options.isEmpty {
-            Menu {
-                ForEach(feature.options) { o in
-                    Button { onChange(.string(o.id)) } label: {
-                        if o.id == feature.selectedId { Label(o.label, systemImage: "checkmark") } else { Text(o.label) }
-                    }
-                }
-            } label: {
-                ControlLabel(systemImage: "slider.horizontal.3", title: inSheet ? (feature.options.first { $0.id == feature.selectedId }?.label ?? String(localized: "默认", bundle: AppBuild.resources)) : String(localized: "\(feature.label)：\(feature.options.first { $0.id == feature.selectedId }?.label ?? String(localized: "默认", bundle: AppBuild.resources))", bundle: AppBuild.resources), rowTitle: feature.label)
-            }
-            .controlMenuStyle()
-        }
-    }
-}
-
 struct SubagentRowButton<Icon: View>: View {
     let label: String
     let detail: String?
@@ -898,21 +873,11 @@ struct DraftComposerView: View {
                       autocomplete: autocomplete, onPick: { autocomplete.apply($0, to: &text) }, uploads: $uploads,
                       onFiles: { uploadFiles($0, to: host, into: $uploads) },
                           onTextAttachment: { uploadPastedText($0, to: host, into: $uploads) },
-                      searchForge: workspace.isGit ? { [host, dir = workspace.directory] q in try await host.forgeSearch(cwd: dir, query: q) } : nil) {
+                      searchForge: workspace.isGit ? { [host, dir = workspace.directory] q in try await host.forgeSearch(cwd: dir, query: q) } : nil,
+                      menuOptions: menuOptions, onMenuAction: performMenuAction) {
             EmptyView()
         } controls: {
             ComposerControls(summary: composerSummary(host, provider, model.isEmpty ? nil : model, thinking.isEmpty ? nil : thinking)) {
-            Menu {
-                ForEach(host.providers.filter { $0["enabled"]?.boolValue != false }, id: \.self) { p in
-                    let id = p["provider"]?.stringValue ?? ""
-                    Button { provider = id; loadRemembered() } label: {
-                        if id == provider { Label(p["label"]?.stringValue ?? id, systemImage: "checkmark") } else { Text(p["label"]?.stringValue ?? id) }
-                    }
-                }
-            } label: {
-                ControlLabel(systemImage: "cpu", title: providerLabel, rowTitle: String(localized: "提供方", bundle: AppBuild.resources))
-            }
-            .controlMenuStyle()
             ModelMenu(host: host, provider: provider, cwd: workspace.directory, selection: model.isEmpty ? nil : model) { model = $0 ?? ""; thinking = "" }
             ThinkingMenu(host: host, provider: provider, model: model.isEmpty ? nil : model, selection: thinking.isEmpty ? nil : thinking) { thinking = $0 ?? "" }
             let modes = providerEntry?["modes"]?.arrayValue ?? []
@@ -930,21 +895,6 @@ struct DraftComposerView: View {
                                  title: modes.first { $0["id"]?.stringValue == current }?["label"]?.stringValue ?? String(localized: "模式", bundle: AppBuild.resources), rowTitle: String(localized: "模式", bundle: AppBuild.resources))
                 }
                 .controlMenuStyle()
-            }
-            if !host.agentProfiles.isEmpty {
-                Menu {
-                    Section("套用配置") {
-                        ForEach(host.agentProfiles, id: \.self) { p in
-                            Button(p["name"]?.stringValue ?? String(localized: "配置", bundle: AppBuild.resources)) {
-                                provider = p["provider"]?.stringValue ?? provider
-                                model = p["model"]?.stringValue ?? ""
-                                thinking = p["thinkingOptionId"]?.stringValue ?? ""
-                                mode = p["modeId"]?.stringValue ?? ""
-                            }
-                        }
-                    }
-                } label: { ControlLabel(systemImage: "person.crop.square", title: String(localized: "配置", bundle: AppBuild.resources), rowTitle: String(localized: "套用配置", bundle: AppBuild.resources), rowValue: false) }
-                    .controlMenuStyle()
             }
             }
         } trailing: {
@@ -964,6 +914,35 @@ struct DraftComposerView: View {
     }
 
     private var providerEntry: JSONValue? { host.providers.first { $0["provider"]?.stringValue == provider } }
+
+    /// Everything in the composer menu for a new chat: its provider and the saved profiles.
+    private var menuOptions: ComposerMenuOptions {
+        let providers = host.providers.filter { $0["enabled"]?.boolValue != false }.map { p in
+            let id = p["provider"]?.stringValue ?? ""
+            return ComposerMenuOptions.Choice(id: id, label: p["label"]?.stringValue ?? id)
+        }
+        return ComposerMenuOptions(provider: .init(selectedId: provider, choices: providers),
+                                   profiles: host.agentProfiles.enumerated().map { index, profile in
+                                       .init(id: String(index), label: profile["name"]?.stringValue ?? String(localized: "配置", bundle: AppBuild.resources))
+                                   })
+    }
+
+    private func performMenuAction(_ action: ComposerMenuAction) {
+        switch action {
+        case .setProvider(let id):
+            provider = id
+            loadRemembered()
+        case .applyProfile(let id):
+            guard let index = Int(id), host.agentProfiles.indices.contains(index) else { return }
+            let p = host.agentProfiles[index]
+            provider = p["provider"]?.stringValue ?? provider
+            model = p["model"]?.stringValue ?? ""
+            thinking = p["thinkingOptionId"]?.stringValue ?? ""
+            mode = p["modeId"]?.stringValue ?? ""
+        case .setFeature:
+            break
+        }
+    }
 
     /// 新会话没选过模式时默认最宽松的权限模式（Claude bypassPermissions、Codex full-access）；提供方没有这类模式才交给 daemon 默认。
     private var effectiveMode: String {
@@ -995,10 +974,6 @@ struct DraftComposerView: View {
 
     /// Where a new workspace opens: the project's root (a worktree workspace's project is its main checkout).
     private var projectDirectory: String { workspace.projectRootPath.isEmpty ? workspace.directory : workspace.projectRootPath }
-
-    private var providerLabel: String {
-        host.providers.first { $0["provider"]?.stringValue == provider }?["label"]?.stringValue ?? provider
-    }
 
     private func create() {
         let prompt = text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1113,7 +1088,7 @@ struct ComposerControls<Content: View>: View {
             .sheet(isPresented: $showing) {
                 NavigationStack {
                     // One control per row of a grouped list, like system Settings.
-                    // Settings rows rather than toolbar capsules (ControlLabel / FeatureChip read this).
+                    // Settings rows rather than toolbar capsules (ControlLabel reads this).
                     List { content }
                         .environment(\.controlsInSheet, true)
                         .navigationTitle("会话设置")
@@ -1281,9 +1256,6 @@ struct ControlLabel: View {
     let title: String
     /// Row name shown in the settings sheet（模型 / 思考 / 模式…）; `title` becomes the trailing value.
     var rowTitle: String? = nil
-    /// Show `title` as the trailing value of the sheet row (off for action rows like 套用配置).
-    var rowValue = true
-    var on = false
     var chevron = true
     @State private var hovering = false
     @Environment(\.controlsInSheet) private var inSheet
@@ -1300,7 +1272,7 @@ struct ControlLabel: View {
                 .frame(width: 24)
             Text(rowTitle ?? title).foregroundStyle(.primary)
             Spacer(minLength: 8)
-            if rowTitle != nil, rowValue {
+            if rowTitle != nil {
                 Text(title).foregroundStyle(Theme.muted).lineLimit(1)
             }
             if chevron {
@@ -1319,10 +1291,10 @@ struct ControlLabel: View {
             if chevron { Image(systemName: "chevron.down").font(.ui(size: 8, weight: .semibold)).opacity(0.6) }
         }
         .font(.ui(size: 12))
-        .foregroundStyle(on ? Theme.accent : Theme.muted)
+        .foregroundStyle(Theme.muted)
         .padding(.horizontal, 8)
         .frame(height: 26)
-        .background(hovering || on ? Theme.surface2 : .clear, in: Capsule())
+        .background(hovering ? Theme.surface2 : .clear, in: Capsule())
         .contentShape(Capsule())
         .onHover { hovering = $0 }
     }
@@ -1362,6 +1334,9 @@ struct ComposerShell<Chips: View, Controls: View, Trailing: View>: View {
     var onCycleMode: (() -> Void)? = nil
     /// Issue / PR search on the workspace's forge; picks become attachments in `uploads`.
     var searchForge: ((String) async throws -> [ForgeItem])? = nil
+    /// Session options for the composer's one menu, and what choosing one does.
+    var menuOptions = ComposerMenuOptions()
+    var onMenuAction: (ComposerMenuAction) -> Void = { _ in }
     @ViewBuilder let chips: Chips
     @ViewBuilder let controls: Controls
     @ViewBuilder let trailing: Trailing
@@ -1418,6 +1393,45 @@ struct ComposerShell<Chips: View, Controls: View, Trailing: View>: View {
     }
     @Environment(\.scrollToBottom) private var scrollToBottom
 
+    private var menuSections: [[ComposerMenuItem]] {
+        #if os(iOS)
+        let phone = true
+        #else
+        let phone = false
+        #endif
+        return ComposerMenuItem.sections(options: menuOptions, forge: searchForge != nil && uploads != nil, phone: phone)
+    }
+
+    @ViewBuilder private func menuEntry(_ item: ComposerMenuItem) -> some View {
+        switch item {
+        case .addFiles:
+            Button(item.title, systemImage: item.systemImage) { pickingFiles = true }
+        case .addIssueOrPR:
+            Button(item.title, systemImage: item.systemImage) { pickingForge = true }
+        case .choosePhotos:
+            #if os(iOS)
+            Button(item.title, systemImage: item.systemImage) { pickingPhotos = true }
+            #endif
+        case .takePhoto:
+            #if os(iOS)
+            Button(item.title, systemImage: item.systemImage) {
+                focused.wrappedValue = false
+                PhoneKeyboard.dismiss()
+                takingPhoto = true
+            }
+            #endif
+        case .pasteTable:
+            Button(item.title, systemImage: item.systemImage) {
+                if let value = TableClipboard.pasted(explicit: true) { insertPastedTable(value) }
+                else { tablePasteFailed = true }
+            }
+        case .fullScreen:
+            Button(item.title, systemImage: item.systemImage) { fullscreen = true }
+        case .provider, .feature, .applyProfile:
+            ComposerSessionMenuItem(item: item, perform: onMenuAction)
+        }
+    }
+
     var body: some View {
         CompatibleGlassEffectContainer {
             VStack(alignment: .leading, spacing: 8) {
@@ -1459,45 +1473,18 @@ struct ComposerShell<Chips: View, Controls: View, Trailing: View>: View {
                     #endif
                     HStack(spacing: 2) {
                         Menu {
-                            #if os(iOS)
-                            // Preserve the bottom-anchored menu's visible order, with
-                            // camera capture fixed at the bottom instead of auto-reversing.
-                            Button("全屏编辑", systemImage: "arrow.up.left.and.arrow.down.right") { fullscreen = true }
-                            Button("粘贴为表格", systemImage: "tablecells") {
-                                if let value = TableClipboard.pasted(explicit: true) { insertPastedTable(value) }
-                                else { tablePasteFailed = true }
+                            ForEach(Array(menuSections.enumerated()), id: \.offset) { index, section in
+                                if index > 0 { Divider() }
+                                ForEach(Array(section.enumerated()), id: \.offset) { _, item in menuEntry(item) }
                             }
-                            Divider()
-                            if searchForge != nil, uploads != nil {
-                                Button("添加 Issue / PR…", systemImage: "number") { pickingForge = true }
-                            }
-                            Button("选择文件…", systemImage: "doc") { pickingFiles = true }
-                            Button("照片与视频…", systemImage: "photo.on.rectangle") { pickingPhotos = true }
-                            Button("相机拍照", systemImage: "camera") {
-                                focused.wrappedValue = false
-                                PhoneKeyboard.dismiss()
-                                takingPhoto = true
-                            }
-                            #else
-                            Button("添加附件…", systemImage: "paperclip") { pickingFiles = true }
-                            if searchForge != nil, uploads != nil {
-                                Button("添加 Issue / PR…", systemImage: "number") { pickingForge = true }
-                            }
-                            Divider()
-                            Button("粘贴为表格", systemImage: "tablecells") {
-                                if let value = TableClipboard.pasted(explicit: true) { insertPastedTable(value) }
-                                else { tablePasteFailed = true }
-                            }
-                            Button("全屏编辑", systemImage: "arrow.up.left.and.arrow.down.right") { fullscreen = true }
-                            #endif
                         } label: {
-                            Image(systemName: "plus").font(.ui(size: 15, weight: .medium)).frame(width: 28, height: 28)
-                                .foregroundStyle(Theme.muted)
+                            Image(systemName: "ellipsis").font(.ui(size: 15, weight: .medium)).frame(width: 28, height: 28)
+                                .foregroundStyle(menuOptions.anyFeatureOn ? Theme.accent : Theme.muted)
                         }
                         .menuOrder(.fixed)
                         .controlMenuStyle()
-                        .help("添加附件")
-                        .accessibilityLabel("添加附件")
+                        .help("附件与会话选项")
+                        .accessibilityLabel("附件与会话选项")
                         .popover(isPresented: $pickingForge, arrowEdge: .bottom) { forgePicker }
                         #if os(iOS)
                         // ComposerControls folds itself into one button when the row is too narrow.

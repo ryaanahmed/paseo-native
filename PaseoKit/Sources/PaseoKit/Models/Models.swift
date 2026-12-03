@@ -83,6 +83,8 @@ public struct AgentFeature: Sendable, Identifiable {
     public struct Option: Sendable, Hashable, Identifiable { public let id: String; public let label: String }
     public let id: String
     public let label: String
+    /// What the feature does, in the provider's words (Claude's Ultracode: "Let Claude plan workflows …").
+    public let description: String?
     public let isToggle: Bool
     public let boolValue: Bool
     public let selectedId: String?
@@ -93,6 +95,7 @@ public struct AgentFeature: Sendable, Identifiable {
         guard let id = v["id"]?.stringValue else { return nil }
         self.id = id
         label = v["label"]?.stringValue ?? id
+        description = v["description"]?.stringValue
         isToggle = v["type"]?.stringValue == "toggle"
         boolValue = v["value"]?.boolValue ?? false
         selectedId = v["value"]?.stringValue

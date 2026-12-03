@@ -499,6 +499,12 @@
             "state": "new",
             "value": "%1$@：%2$@"
           }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@: %2$@"
+          }
         }
       }
     },
@@ -4111,26 +4117,6 @@
         }
       }
     },
-    "套用 Agent 配置（模型、思考、模式、开关）": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Apply agent settings (model, thinking, mode, toggles)"
-          }
-        }
-      }
-    },
-    "套用配置": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Apply Settings"
-          }
-        }
-      }
-    },
     "好": {
       "localizations": {
         "en": {
@@ -4547,16 +4533,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Auto-merge turned on"
-          }
-        }
-      }
-    },
-    "已开启，点击关闭": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "On, click to turn off"
           }
         }
       }
@@ -5665,16 +5641,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Commit message (leave blank to generate with AI)"
-          }
-        }
-      }
-    },
-    "提供方": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Providers"
           }
         }
       }
@@ -7701,16 +7667,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Scroll to bottom"
-          }
-        }
-      }
-    },
-    "点击开启": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Click to Enable"
           }
         }
       }
@@ -11906,16 +11862,6 @@
         }
       }
     },
-    "添加附件": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Add Attachments"
-          }
-        }
-      }
-    },
     "照片与视频…": {
       "localizations": {
         "en": {
@@ -12222,6 +12168,36 @@
           "stringUnit": {
             "state": "translated",
             "value": "Couldn't read this worktree's git status, so it wasn't archived to avoid deleting unsaved changes.\n%@"
+          }
+        }
+      }
+    },
+    "附件与会话选项": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Attachments and Session Options"
+          }
+        }
+      }
+    },
+    "套用已保存的 Agent 配置": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Apply a Saved Agent Profile"
+          }
+        }
+      }
+    },
+    "提供方：%@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Provider: %@"
           }
         }
       }
