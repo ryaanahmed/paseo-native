@@ -125,6 +125,7 @@ struct ComposerView: View {
         .onDisappear { model.saveDraft(text, for: agentId); model.flushDrafts() }
         .task(id: host.state == .connected) { await host.watchProviderSubagents(agentId) }
         .task(id: host.state == .connected) { await host.watchBackgroundWork(agentId) }
+        .task(id: host.state == .connected) { await host.watchChildSessions(agentId) }
         .onChange(of: text) { _, t in autocomplete.update(text: t, host: host, agentId: agentId, cwd: agent?.cwd) }
         .onChange(of: agent?.status) { _, status in
             if status != .running { flushQueue() }
@@ -347,54 +348,45 @@ private struct ComposerSubagents: View {
         .task { if model.debugPane == "subagents" { showSubagents = true } }
         #endif
     }
-    /// 直接子会话（含跨机器的），带上它所在的主机：归档、解除父子关系都要发给那台主机。
+    /// Direct children (on any host), with the host that owns each: archive and detach go to that host.
     private var subagents: [(agent: Agent, host: HostStore)] {
         descendants.filter { $0.depth == 0 }.map { ($0.agent, $0.host) }
     }
-    /// 全部后代会话（子会话、子会话的子会话……），深度优先，depth 0 = 直接子会话；弹层按它缩进成树，
-    /// 不然孙会话只能先点进子会话才看得到。子会话可能开在别的机器上（label `paseo.parent-server-id`
-    /// 指回父会话所在主机），所以在所有已连接主机里找，按「父主机|父会话 id」归组。
+
+    /// Every descendant, depth first (depth 0 = direct child); the popover indents them into a tree. Children
+    /// come from each host's directory and from the children the composer watches, which include the workers
+    /// in background workspaces that the directory leaves out.
     private var descendants: [(agent: Agent, host: HostStore, depth: Int)] {
-        var children: [String: [(agent: Agent, host: HostStore)]] = [:]
-        for h in model.hosts {
-            for a in h.agents.values where a.archivedAt == nil {
-                guard let parent = a.parentAgentId else { continue }
-                children[(a.parentServerId ?? h.id) + "|" + parent, default: []].append((a, h))
-            }
+        let hosts = model.hosts.map { h in
+            SessionChildren.HostSessions(serverId: h.id, agents: Array(h.agents.values) + h.childSessions.values.flatMap(\.values),
+                                         pendingArchive: h.pendingArchive)
         }
-        var out: [(agent: Agent, host: HostStore, depth: Int)] = []
-        var seen: Set<String> = [host.id + "|" + agentId]
-        func walk(_ serverId: String, _ id: String, _ depth: Int) {
-            for c in (children[serverId + "|" + id] ?? []).sorted(by: { ($0.agent.createdAt ?? .distantPast) > ($1.agent.createdAt ?? .distantPast) })
-            where seen.insert(c.host.id + "|" + c.agent.id).inserted {
-                out.append((c.agent, c.host, depth))
-                walk(c.host.id, c.agent.id, depth + 1)
-            }
+        let byId = Dictionary(model.hosts.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        return SessionChildren.descendants(of: agentId, on: host.id, hosts: hosts).compactMap { child in
+            byId[child.serverId].map { (child.agent, $0, child.depth) }
         }
-        walk(host.id, agentId, 0)
-        return out
     }
 
     /// Subagents live beside the context ring in the bottom row: both are this session's current state.
     @ViewBuilder private var subagentPill: some View {
         let providerSubs = host.providerSubagents(of: agentId)
-        let nested = descendants.map(\.agent)
-        if !nested.isEmpty || !providerSubs.isEmpty {
+        let counts = SessionChildren.Counts(children: subagents.map(\.agent), providerSubagents: providerSubs)
+        if counts.total > 0 {
             Button { showSubagents.toggle() } label: {
                 Chip {
                     Image(systemName: "person.2")
                     // Narrow composer (iPad portrait, split view): just the count.
                     ViewThatFits(in: .horizontal) {
-                        Text(subagentPillLabel(providerSubs)).fixedSize()
-                        Text("\(nested.count + providerSubs.count)").fixedSize()
+                        Text(subagentPillLabel(counts)).fixedSize()
+                        Text("\(counts.total)").fixedSize()
                     }
-                    if providerSubs.contains(where: { !$0.isFinished }) || nested.contains(where: { $0.status == .running }) {
+                    if counts.working > 0 {
                         ProgressView().controlSize(.mini)
                     }
                 }
             }
             .buttonStyle(.plain)
-            .help(subagentPillLabel(providerSubs))
+            .help(subagentPillLabel(counts))
             .popover(isPresented: $showSubagents, arrowEdge: .bottom) {
                 // A real popover on iPhone too, not a full-height sheet with the list floating in it.
                 subagentList.compactPopover()
@@ -402,19 +394,13 @@ private struct ComposerSubagents: View {
         }
     }
 
-    /// Like the official pill: active states with counts, otherwise the total.
-    private func subagentPillLabel(_ providerSubs: [ProviderSubagent]) -> String {
-        let subagents = descendants.map(\.agent)
-        let running = providerSubs.filter { !$0.isFinished }.count + subagents.filter { $0.status == .running }.count
-        let failed = providerSubs.filter { $0.status == "failed" }.count + subagents.filter { $0.status == .error }.count
-        let needsInput = subagents.filter { $0.bucket == .needsInput }.count
-        let review = subagents.filter { $0.bucket == .attention }.count
+    /// Like the stock pill: each active state with its count, otherwise the total.
+    private func subagentPillLabel(_ counts: SessionChildren.Counts) -> String {
         var parts: [String] = []
-        if needsInput > 0 { parts.append(String(localized: "\(needsInput) 个需要输入", bundle: AppBuild.resources)) }
-        if failed > 0 { parts.append(String(localized: "\(failed) 个失败", bundle: AppBuild.resources)) }
-        if running > 0 { parts.append(String(localized: "\(running) 个运行中", bundle: AppBuild.resources)) }
-        if review > 0 { parts.append(String(localized: "\(review) 个待查看", bundle: AppBuild.resources)) }
-        return parts.isEmpty ? String(localized: "\(subagents.count + providerSubs.count) 个子代理", bundle: AppBuild.resources) : parts.joined(separator: " · ")
+        if counts.needsInput > 0 { parts.append(String(localized: "\(counts.needsInput) 个需要输入", bundle: AppBuild.resources)) }
+        if counts.failed > 0 { parts.append(String(localized: "\(counts.failed) 个失败", bundle: AppBuild.resources)) }
+        if counts.working > 0 { parts.append(String(localized: "\(counts.working) 个运行中", bundle: AppBuild.resources)) }
+        return parts.isEmpty ? String(localized: "\(counts.total) 个子代理", bundle: AppBuild.resources) : parts.joined(separator: " · ")
     }
 
     private var finishedSubagentCount: Int {

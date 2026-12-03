@@ -624,16 +624,6 @@
         }
       }
     },
-    "%lld 个待查看": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%lld to review"
-          }
-        }
-      }
-    },
     "%lld 个运行中": {
       "localizations": {
         "en": {

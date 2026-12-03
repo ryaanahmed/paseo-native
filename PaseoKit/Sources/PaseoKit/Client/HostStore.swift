@@ -197,6 +197,14 @@ public final class HostStore: Identifiable {
     public internal(set) var daemonConfig: JSONValue?
     /// Provider-internal subagents by parent agent id.
     public internal(set) var providerSubagents: [String: [ProviderSubagent]] = [:]
+    /// Child sessions of a watched session, by parent agent id, read with background workspaces included: the
+    /// workers a session dispatched. They stay out of `agents`, so worker projects never reach the sidebar.
+    /// See HostStore+ChildSessions.swift.
+    public internal(set) var childSessions: [String: [String: Agent]] = [:]
+    /// Sessions this client asked the daemon to archive and has not yet seen archived.
+    public internal(set) var pendingArchive: Set<String> = []
+    @ObservationIgnored var childSessionSubscriptions: [String: String] = [:]
+    @ObservationIgnored var childSessionWatchers: [String: Int] = [:]
     /// 正在看的会话的后台任务（官方 background work），按 agent id；见 HostStore+BackgroundWork.swift。
     public internal(set) var backgroundWork: [String: BackgroundWorkState] = [:]
     /// Finished provider subagents the user cleared from the composer pill (this client only, like the official app).
@@ -313,6 +321,7 @@ public final class HostStore: Identifiable {
         subscriptionIds.removeAll()
         timelineSubscriptionId = nil
         providerSubagentSubscriptionId = nil
+        childSessionSubscriptions.removeAll()
         Task { await c?.close() }
         state = automaticConnectionPaused ? .paused : .idle
     }
@@ -486,6 +495,7 @@ public final class HostStore: Identifiable {
                     subscriptionIds.removeAll()
                     timelineSubscriptionId = nil
                     providerSubagentSubscriptionId = nil
+                    childSessionSubscriptions.removeAll()
                 }
                 await c.close()
             }
@@ -678,7 +688,12 @@ public final class HostStore: Identifiable {
         if let sub = p["subscriptionId"]?.stringValue, !subscriptionIds.contains(sub), sub != timelineSubscriptionId,
            !terminalStreamSubs.values.contains(sub) { return }
         switch type {
+        case "agent_update" where childSessionParent(forSubscription: p["subscriptionId"]?.stringValue) != nil:
+            applyChildSessionUpdate(p)
         case "agent_update":
+            if let id = p["agentId"]?.stringValue ?? p["agent"]?["id"]?.stringValue, p["kind"]?.stringValue == "remove" || p["agent"]?["archivedAt"]?.dateValue != nil {
+                pendingArchive.remove(id)
+            }
             if p["kind"]?.stringValue == "remove" {
                 if let id = p["agentId"]?.stringValue { agents[id] = nil }
             } else if let a = p["agent"].flatMap(Agent.init) {
@@ -1476,8 +1491,16 @@ public final class HostStore: Identifiable {
         try check(try await conn().request("update_agent_request", ["agentId": .string(agentId), "name": .string(name)]))
     }
 
+    /// The session leaves the subagent list as soon as the request goes out, as in the stock client, and comes
+    /// back if the daemon refuses.
     public func archive(_ agentId: String) async throws {
-        _ = try await conn().request("archive_agent_request", ["agentId": .string(agentId)])
+        pendingArchive.insert(agentId)
+        do {
+            _ = try await conn().request("archive_agent_request", ["agentId": .string(agentId)])
+        } catch {
+            pendingArchive.remove(agentId)
+            throw error
+        }
     }
 
     public func clearAttention(_ agentId: String) {
