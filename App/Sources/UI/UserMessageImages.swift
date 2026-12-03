@@ -37,6 +37,7 @@ struct UserMessageImages: View {
                     let images = try await reader.messageImages(messageId)
                     guard !Task.isCancelled else { return }
                     remoteImages = images
+                    gallery?.rememberMessageImages(images, for: messageId)
                     return
                 } catch {
                     guard !Task.isCancelled, attempt < 2 else { return }

@@ -13,6 +13,7 @@ struct AgentView: View {
     @AppStorage("autoExpandReasoning", store: AppDefaults.store) private var autoExpandReasoning = true
     @AppStorage("restoreSessionReadingPosition", store: AppDefaults.store) private var restoreSessionReadingPosition = false
     private var collapseTurns: Bool { timelineDetail == TimelineDetail.collapseTurns.rawValue }
+    private static let bottomID = "paseo-timeline-bottom"
     @State private var toolDetailID: String?
     @State private var lightboxGallery = LightboxGallery()
     @State private var atBottom = true
@@ -28,13 +29,13 @@ struct AgentView: View {
     @State private var historyTask: Task<Void, Never>?
     @State private var matches: [String] = []
     @State private var reading: TimelineReadingState
-    @State private var renderWindow: TimelineRenderWindow
     @State private var userScrolled = false
     @State private var restoreOffset: CGFloat?
     @State private var pendingJump: String?
-    @State private var prependGeometry: (offset: CGFloat, height: CGFloat)?
-    @State private var contentHeight: CGFloat = 0
-    @State private var scrollPosition = ScrollPosition(edge: .bottom)
+    @State private var viewport = TimelineViewport()
+    @State private var prependAnchor: TimelineReadingAnchor?
+    @State private var pendingAnchor: TimelineReadingAnchor?
+    @State private var scrollPosition = ScrollPosition(idType: String.self, edge: .bottom)
     @State private var displayCache: DisplayItemCache
     /// One older page at a time.
     @State private var loadingOlder = false
@@ -48,8 +49,12 @@ struct AgentView: View {
             enabled: reading.restoreOnNextAppearance || AppDefaults.store.bool(forKey: "restoreSessionReadingPosition"),
             liveFirstRowID: host.timelines[agentId]?.rows.first?.id)
         _atBottom = State(initialValue: !restore)
-        _restoreOffset = State(initialValue: restore ? max(0, reading.offset) : nil)
-        _renderWindow = State(initialValue: TimelineRenderWindow(startID: restore ? reading.renderStartID : nil))
+        if restore, let anchor = reading.anchor {
+            _scrollPosition = State(initialValue: ScrollPosition(id: anchor.id, anchor: .top))
+            _pendingAnchor = State(initialValue: anchor)
+        } else {
+            _restoreOffset = State(initialValue: restore ? max(0, reading.offset) : nil)
+        }
     }
 
     private var allDisplayItems: [DisplayItem] {
@@ -58,19 +63,16 @@ struct AgentView: View {
     }
 
     private func loadEarlier() {
-        guard reading.historyWindow == nil, !loadingOlder, restoreOffset == nil else { return }
-        let items = allDisplayItems
-        prependGeometry = (reading.offset, contentHeight)
-        if renderWindow.start(in: items) > 0 {
-            renderWindow.revealOlder(items)
-        } else if timeline?.hasOlder == true {
-            loadingOlder = true
-            Task {
-                await host.loadOlder(agentId)
-                renderWindow.startID = allDisplayItems.first?.id
-                loadingOlder = false
-            }
-        } else { prependGeometry = nil }
+        guard reading.historyWindow == nil, !loadingOlder, pendingAnchor == nil,
+              restoreOffset == nil, let timeline, timeline.hasOlder else { return }
+        let start = timeline.startSeq
+        prependAnchor = viewport.anchor
+        loadingOlder = true
+        Task {
+            await host.loadOlder(agentId)
+            if self.timeline?.startSeq == start { prependAnchor = nil }
+            loadingOlder = false
+        }
     }
 
     @Environment(AppModel.self) private var model
@@ -130,14 +132,7 @@ struct AgentView: View {
             let rows = searchableTimeline?.rows ?? []
             do { try await Task.sleep(for: .milliseconds(120)) } catch { return }
             let found = await Task.detached(priority: .userInitiated) {
-                guard !query.isEmpty else { return [String]() }
-                return rows.compactMap { row -> String? in
-                    switch row.item {
-                    case .userMessage(let text, _), .assistantMessage(let text, _):
-                        return text.lowercased().contains(query) ? row.id : nil
-                    default: return nil
-                    }
-                }
+                TimelineSearch.matches(query, in: rows)
             }.value
             guard !Task.isCancelled else { return }
             matches = found
@@ -227,18 +222,19 @@ struct AgentView: View {
         // Preserve the history view for targets hidden inside a collapsed live turn.
         let liveContainsTarget = displayCache.items(timeline, lastTurnActive: agent?.status == .running,
             collapse: collapseTurns, separateReasoning: autoExpandReasoning).contains { $0.id == id }
-        reading.historyWindow = window.rows.last?.id == source.rows.last?.id && liveContainsTarget ? nil : window
+        let useLiveTimeline = liveContainsTarget && (!preferLatest || window.rows.last?.id == source.rows.last?.id)
+        reading.historyWindow = useLiveTimeline ? nil : window
         atBottom = false
+        pendingAnchor = nil
         pendingJump = id
     }
 
     private func returnToLatest() {
         reading.historyWindow = nil
-        renderWindow = TimelineRenderWindow()
-        renderWindow.pin(allDisplayItems)
         atBottom = true
+        pendingAnchor = nil
         pendingJump = nil
-        scrollPosition.scrollTo(edge: .bottom)
+        scrollPosition.scrollTo(id: Self.bottomID, anchor: .bottom)
     }
 
     /// Built once per session view so the environment values below keep their identity.
@@ -428,13 +424,13 @@ struct AgentView: View {
 
     var body: some View {
         let items = allDisplayItems
-        let start = reading.historyWindow == nil ? renderWindow.start(in: items) : items.startIndex
-        let visibleItems = items[start...]
+        let reader = env?.fileReader
+        let detail = TimelineDetail(rawValue: timelineDetail) ?? .collapseTurns
+        let galleryInputs = GalleryInputs(revision: displayedTimeline?.revision, running: agent?.status == .running,
+                                          detail: detail, separateReasoning: autoExpandReasoning, scope: reader?.cacheScope)
         return VStack(spacing: 0) {
             ScrollView {
-                // Plain VStack, not LazyVStack: lazy height estimates made the bottom anchor scroll past the end now and
-                // then after switching sessions (blank page until touched, seen on an iPhone; docs/STATUS.md).
-                VStack(alignment: .leading, spacing: 14) {
+                LazyVStack(alignment: .leading, spacing: 14) {
                     // The scroll target layout must start at (0, 0) and span the full width: SwiftUI resolves scroll
                     // targets from its left / bottom edge, so an outer padding of 16 showed up as a sideways offset of 16
                     // (column hugging the left edge) and a bottom 16 short. The reading column is applied per row instead,
@@ -452,7 +448,7 @@ struct AgentView: View {
                         ContentUnavailableView("还没有消息", systemImage: "bubble.left", description: Text("在下面输入要做的事"))
                             .frame(maxWidth: .infinity).padding(.top, 60)
                     }
-                    if reading.historyWindow == nil, start > 0 || timeline?.hasOlder == true {
+                    if reading.historyWindow == nil, timeline?.hasOlder == true {
                         if loadingOlder { ProgressView().frame(maxWidth: .infinity) }
                         else { Button("加载更早", action: loadEarlier).frame(maxWidth: .infinity) }
                     }
@@ -467,11 +463,15 @@ struct AgentView: View {
                             Button("返回最新消息") { returnToLatest() }
                         }
                     }
-                    ForEach(visibleItems) { item in
+                    ForEach(items) { item in
                         TimelineItemView(item: item)
                             .modifier(LayoutProbe(label: "item " + item.id))
                             .padding(4)
                             .background(item.id == currentMatch ? Theme.dotWarning.opacity(0.18) : .clear, in: RoundedRectangle(cornerRadius: 8))
+                            .onGeometryChange(for: CGRect.self) { $0.frame(in: .scrollView(axis: .vertical)) } action: {
+                                viewport.record($0, for: item.id)
+                            }
+                            .onDisappear { viewport.frames[item.id] = nil }
                     }
                     .environment(\.timelineReadingState, reading)
                     .environment(\.sentImages, host.sentImages)
@@ -492,7 +492,7 @@ struct AgentView: View {
                     }
                     }
                     .modifier(ReadingColumn())
-                    Color.clear.frame(height: 2)
+                    Color.clear.frame(height: 2).id(Self.bottomID)
                 }
                 // 内容不满一屏时撑满可视区、贴底：上方空白归内容所有。否则那块是滚动区里没有内容的空白，
                 // macOS 26 上鼠标悬停在那里（或工具栏）时整块变亮（用户报告「新会话上面一截悬停变色」）
@@ -528,19 +528,15 @@ struct AgentView: View {
             .alert("操作失败", isPresented: Binding(get: { actionError != nil }, set: { if !$0 { actionError = nil } })) {
                 Button("好") {}
             } message: { Text(actionError ?? "") }
-            .defaultScrollAnchor(.bottom)
+            .defaultScrollAnchor(.bottom, for: .initialOffset)
+            .defaultScrollAnchor(.bottom, for: .alignment)
             .modifier(TimelineBottomFollow(following: $atBottom, position: $scrollPosition,
                 enabled: reading.historyWindow == nil && restoreOffset == nil &&
-                    pendingJump == nil && prependGeometry == nil))
+                    pendingJump == nil && pendingAnchor == nil && !loadingOlder, bottomID: Self.bottomID))
             // Sending a message always jumps to it.
             .onChange(of: lastUserMessageId) { old, new in
                 guard old != nil, new != nil else { return }
                 withAnimation(.snappy(duration: 0.25)) { returnToLatest() }
-            }
-            .onScrollTargetVisibilityChange(idType: String.self, threshold: 0.1) { ids in
-                guard restoreOffset == nil else { return }
-                _ = allDisplayItems
-                reading.anchorID = displayCache.firstVisibleID(in: ids)
             }
             // 可视高度：布局给滚动区的尺寸本身已不含工具栏和底部输入框，直接用，不再扣边距。
             // 不能用 onScrollGeometryChange 的 containerSize − contentInsets：内容不满一屏时 SwiftUI 为贴底把上方空白算进
@@ -548,9 +544,6 @@ struct AgentView: View {
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { viewportHeight = $0 }
             .onScrollPhaseChange { _, phase in
                 if phase == .interacting { userScrolled = true }
-            }
-            .onChange(of: displayedTimeline?.revision) { _, _ in
-                if !loadingOlder { renderWindow.pin(allDisplayItems) }
             }
             // Initial bottom-anchor layout can briefly report offset zero. Only user scrolling loads older pages.
             .onScrollGeometryChange(for: Bool.self) { g in
@@ -563,27 +556,30 @@ struct AgentView: View {
                 TimelineGeometry(offset: g.contentOffset.y, height: g.contentSize.height, viewport: g.containerSize.height)
             } action: { _, geometry in
                 if SessionSwitchTrace.enabled, displayedTimeline?.isLoaded == true, geometry.viewport > 0 {
-                    SessionSwitchTrace.mark(agentId, "contentGeometry", detail: "rows=\(displayedTimeline?.rows.count ?? 0) rendered=\(visibleItems.count)")
+                    SessionSwitchTrace.mark(agentId, "contentGeometry", detail: "rows=\(displayedTimeline?.rows.count ?? 0) available=\(items.count)")
                     let generation = SessionSwitchTrace.generation(for: agentId)
                     DispatchQueue.main.async { SessionSwitchTrace.mark(agentId, "layoutYield", generation: generation) }
                 }
-                contentHeight = geometry.height
-                if LayoutProbe.on { print("[layout] \(agentId.prefix(7)) height \(geometry.height) offset \(geometry.offset) viewport \(geometry.viewport)") }
+                viewport.offset = geometry.offset
+                viewport.height = geometry.viewport
                 if let offset = restoreOffset, geometry.viewport > 0, displayedTimeline?.isLoaded == true {
                     restoreOffset = nil
-                    if geometry.height >= offset + geometry.viewport - 1 {
-                        scrollPosition.scrollTo(y: offset)
-                    } else if let anchor = reading.anchorID {
-                        scrollPosition.scrollTo(id: anchor, anchor: .top)
-                    } else {
-                        scrollPosition.scrollTo(y: max(0, geometry.height - geometry.viewport))
-                    }
-                } else if let before = prependGeometry, !loadingOlder, geometry.height != before.height {
-                    prependGeometry = nil
-                    scrollPosition.scrollTo(y: max(0, before.offset + geometry.height - before.height))
-                } else if restoreOffset == nil {
-                    reading.offset = geometry.offset
+                    scrollPosition.scrollTo(y: min(offset, max(0, geometry.height - geometry.viewport)))
                 }
+            }
+            .task(id: pendingAnchor) {
+                guard let anchor = pendingAnchor else { return }
+                scrollPosition.scrollTo(id: anchor.id, anchor: .top)
+                // Correct the saved intra-row offset once the lazy stack has measured the target.
+                for _ in 0..<12 {
+                    do { try await Task.sleep(for: .milliseconds(16)) } catch { return }
+                    if let frame = viewport.frames[anchor.id], abs(frame.minY) < 30 {
+                        let corrected = max(0, viewport.offset + frame.minY - anchor.top)
+                        if abs(corrected - viewport.offset) > 1 { scrollPosition.scrollTo(y: corrected) }
+                        break
+                    }
+                }
+                pendingAnchor = nil
             }
             .task(id: pendingJump) {
                 guard let id = pendingJump else { return }
@@ -618,14 +614,19 @@ struct AgentView: View {
         }
         .modifier(ToolDetailsPresenter(rows: displayedTimeline?.rows ?? [], selectedID: $toolDetailID))
         .environment(\.hostFileReader, env?.fileReader)
+        .onChange(of: galleryInputs, initial: true) { [host, reading] _, _ in
+            lightboxGallery.timelinePages = { received in
+                TimelineGalleryContent(reader: reader, detail: detail, expanded: reading.expanded,
+                                       sent: host.sentImages, received: received).pages(in: items)
+            }
+        }
         .onAppear {
             SessionSwitchTrace.mark(agentId, "appear")
             if !restoreSessionReadingPosition && !reading.restoreOnNextAppearance {
                 restoreOffset = nil
-                prependGeometry = nil
                 userScrolled = false
                 returnToLatest()
-            } else { renderWindow.pin(allDisplayItems) }
+            }
             reading.restoreOnNextAppearance = false
             if env == nil { env = makeEnvironment() }
             host.openTimeline(agentId)
@@ -635,7 +636,8 @@ struct AgentView: View {
         .onDisappear {
             reading.atBottom = atBottom && reading.historyWindow == nil
             reading.hasPosition = true
-            reading.renderStartID = renderWindow.startID
+            reading.anchor = viewport.anchor ?? viewport.lastAnchor
+            reading.offset = viewport.offset
             reading.firstRowID = timeline?.rows.first?.id
             historyTask?.cancel()
             host.closeTimeline(agentId)
@@ -660,11 +662,10 @@ struct AgentView: View {
             if let window = reading.historyWindow, let epoch, window.epoch != epoch { returnToLatest(); history = nil }
             if reading.historyWindow != nil, history == nil { ensureFullHistory() }
         }
-        .onChange(of: loadingOlder) { _, loading in
-            if !loading, let before = prependGeometry, contentHeight != before.height {
-                prependGeometry = nil
-                scrollPosition.scrollTo(y: max(0, before.offset + contentHeight - before.height))
-            }
+        .onChange(of: timeline?.startSeq) { old, new in
+            defer { prependAnchor = nil }
+            guard reading.historyWindow == nil, !atBottom, let old, let new, new < old else { return }
+            pendingAnchor = prependAnchor ?? viewport.anchor
         }
         .onChange(of: agent?.requiresAttention) { _, needs in if needs == true { host.clearAttention(agentId) } }
     }
@@ -977,6 +978,14 @@ struct QuestionButtonStyle: ButtonStyle {
             .overlay(RoundedRectangle(cornerRadius: 10).stroke(primary ? .clear : Theme.border))
             .opacity(enabled ? (configuration.isPressed ? 0.8 : 1) : 0.5)
     }
+}
+
+private struct GalleryInputs: Equatable {
+    let revision: Int?
+    let running: Bool
+    let detail: TimelineDetail
+    let separateReasoning: Bool
+    let scope: String?
 }
 
 private struct TimelineGeometry: Equatable {

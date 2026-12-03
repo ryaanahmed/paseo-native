@@ -31,7 +31,6 @@ import Testing
             }
         })
         window.contentView = view
-        window.orderFront(nil)
         for _ in 0..<100 {
             view.layoutSubtreeIfNeeded()
             if await calls.pixelReads > 0 { break }

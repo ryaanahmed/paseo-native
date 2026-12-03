@@ -313,10 +313,37 @@ private func zip(_ a: Date?, _ b: Date?) -> (Date, Date)? {
     return (a, b)
 }
 
+#if DEBUG
+@MainActor final class TimelineScrollMetrics {
+    static var active: TimelineScrollMetrics?
+    private let clock = ContinuousClock()
+    var rows = 0
+    private var work: [String: (count: Int, elapsed: Duration)] = [:]
+
+    func start() -> ContinuousClock.Instant { clock.now }
+
+    func record(_ name: String, since start: ContinuousClock.Instant) {
+        let elapsed = start.duration(to: clock.now)
+        let previous = work[name, default: (0, .zero)]
+        work[name] = (previous.count + 1, previous.elapsed + elapsed)
+    }
+
+    var summary: String {
+        (["rows=\(rows)"] + work.keys.sorted().map { name in
+            let sample = work[name]!
+            return "\(name)=\(sample.count)/\(sample.elapsed)"
+        }).joined(separator: " ")
+    }
+}
+#endif
+
 struct TimelineItemView: View {
     let item: DisplayItem
 
     var body: some View {
+        #if DEBUG
+        let _ = TimelineScrollMetrics.active?.rows += 1
+        #endif
         switch item {
         case .row(let r, let footer, let turn): RowView(row: r, footer: footer, turn: turn)
         case .group(_, let rows): ToolGroupView(rows: rows)
@@ -356,6 +383,79 @@ private struct TurnSummaryView: View {
             } else {
                 ReadImageStrip(rows: hidden.flatMap(\.rows))
             }
+        }
+    }
+}
+
+/// Gallery order follows the displayed timeline and its fold state. Image bytes
+/// stay with the image loader, so opening a gallery does not mount other rows.
+@MainActor struct TimelineGalleryContent {
+    let reader: HostFileReader?
+    let detail: TimelineDetail
+    let expanded: [String: Bool]
+    let sent: [String: [ImageAttachment]]
+    let received: [String: [MessageImage]]
+
+    func pages(in items: [DisplayItem]) -> [LightboxPage] {
+        items.flatMap(pages)
+    }
+
+    private func pages(_ item: DisplayItem) -> [LightboxPage] {
+        switch item {
+        case .turnSummary(let id, _, let hidden):
+            if expanded[id] == true { return pages(in: hidden) }
+            return readImages(hidden.flatMap(\.rows))
+        case .group(_, let rows):
+            return toolPages(rows)
+        case .row(let row, _, _):
+            switch row.item {
+            case .assistantMessage(let text, _):
+                return markdownImages(text)
+            case .userMessage:
+                if let images = sent[row.id], !images.isEmpty {
+                    return images.map { LightboxPage(id: $0.id.uuidString, source: ImageSource(name: "", data: $0.data)) }
+                }
+                return (received[row.id] ?? []).compactMap {
+                    MarkdownImage.galleryPage(alt: "Image", url: $0.path, reader: reader)
+                }
+            case .toolCall(_, _, _, let detail, _, nil):
+                if case .plan(let text) = detail { return markdownImages(text) }
+                return row.item.outgoingMessage == nil ? toolPages([row]) : []
+            default:
+                return []
+            }
+        }
+    }
+
+    private func toolPages(_ rows: [TimelineRow]) -> [LightboxPage] {
+        guard let first = rows.first else { return [] }
+        guard expanded["tools-" + first.id] ?? (detail == .full) else { return readImages(rows) }
+        return rows.flatMap { row -> [LightboxPage] in
+            if row.readImagePath != nil { return readImages([row]) }
+            guard case .toolCall(_, _, _, let detail, _, _) = row.item else { return [] }
+            switch detail {
+            case .fetch(_, let text): return markdownImages(String((text ?? "").prefix(4_000)))
+            case .plainText(_, let text, _): return markdownImages(text ?? "")
+            case .plan(let text): return markdownImages(text)
+            case .unknown(let json): return markdownImages(UnknownToolDetail.markdownOutput(json["output"]) ?? "")
+            default: return []
+            }
+        }
+    }
+
+    private func readImages(_ rows: [TimelineRow]) -> [LightboxPage] {
+        rows.compactMap { row in
+            guard let path = row.readImagePath else { return nil }
+            return MarkdownImage.galleryPage(alt: (path as NSString).lastPathComponent, url: path,
+                                             snapshotKey: row.id, reader: reader)
+        }
+    }
+
+    private func markdownImages(_ text: String) -> [LightboxPage] {
+        guard text.contains("![") else { return [] }
+        return MarkdownBlock.parse(text).compactMap { block in
+            guard case .image(let alt, let url) = block else { return nil }
+            return MarkdownImage.galleryPage(alt: alt, url: url, reader: reader)
         }
     }
 }
@@ -1239,16 +1339,22 @@ private struct UnknownToolDetail: View {
             }
             if let output, output != .null {
                 section("输出") {
-                    if let s = output.stringValue { MarkdownView(text: String(s.prefix(6000))) }
-                    else if let text = output["content"]?.arrayValue?.compactMap({ $0["text"]?.stringValue }), !text.isEmpty {
-                        MarkdownView(text: String(text.joined(separator: "\n").prefix(6000)))
-                    } else { CodeBlock(code: String(pretty(output).prefix(6000))) }
+                    if let text = Self.markdownOutput(output) { MarkdownView(text: text) }
+                    else { CodeBlock(code: String(pretty(output).prefix(6000))) }
                 }
             }
             if (input == nil || input == .null) && (output == nil || output == .null) {
                 CodeBlock(code: String(pretty(raw).prefix(4000)))
             }
         }
+    }
+
+    static func markdownOutput(_ output: JSONValue?) -> String? {
+        if let text = output?.stringValue { return String(text.prefix(6_000)) }
+        guard let parts = output?["content"]?.arrayValue?.compactMap({ $0["text"]?.stringValue }), !parts.isEmpty else {
+            return nil
+        }
+        return String(parts.joined(separator: "\n").prefix(6_000))
     }
 
     private func section<C: View>(_ title: String, @ViewBuilder _ content: () -> C) -> some View {

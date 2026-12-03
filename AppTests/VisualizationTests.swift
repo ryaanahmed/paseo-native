@@ -114,7 +114,6 @@ import UIKit
             let view = NSHostingView(rootView: root)
             view.sizingOptions = []
             window.contentView = view
-            window.orderFront(nil)
             defer { window.close() }
             view.frame = window.contentView!.bounds
             view.layoutSubtreeIfNeeded()
@@ -161,10 +160,17 @@ import UIKit
             let preview = try #require(web.navigationDelegate as? VisualizationWebController)
             _ = try await web.evaluateJavaScript("window.previewContinuity = 42")
             let inlineContainer = try #require(web.superview)
+            #if os(macOS)
+            // Exercise the same handoff without presenting a sheet or ordering a window.
+            let fullContainer = NSView(frame: NSRect(x: 0, y: 0, width: 960, height: 640))
+            preview.attachWebView(to: fullContainer)
+            #expect(web.superview === fullContainer)
+            #expect(web.frame == fullContainer.bounds)
+            preview.attachWebView(to: inlineContainer)
+            #else
             preview.expanded = true
             try await waitUntil { web.superview != nil && web.superview !== inlineContainer && web.window != nil }
             let fullContainer = try #require(web.superview)
-            #if os(iOS)
             let fullController = try #require(host.presentedViewController)
             await finishTransition(fullController)
             let fullView = try #require(fullController.view)
@@ -177,10 +183,8 @@ import UIKit
             let fullURL = FileManager.default.temporaryDirectory.appendingPathComponent("visualization-fullscreen-\(width).png")
             try #require(fullImage.pngData()).write(to: fullURL)
             print("VISUALIZATION_FULLSCREEN_SCREENSHOT \(fullURL.path)")
-            #endif
             preview.expanded = false
             try await waitUntil { web.superview != nil && web.superview !== fullContainer && web.window === window }
-            #if os(iOS)
             await finishTransition(fullController)
             #endif
             #expect(try await findWeb(in: view) === web)

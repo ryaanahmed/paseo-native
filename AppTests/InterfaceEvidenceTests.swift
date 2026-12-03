@@ -44,7 +44,6 @@ import Testing
         let host = NSHostingView(rootView: MacComposerPerformanceFixture(state: state))
         host.sizingOptions = []
         window.contentView = host
-        window.makeKeyAndOrderFront(nil)
         host.layoutSubtreeIfNeeded()
         func editor(in view: NSView) -> MacComposerEditor? {
             (view as? MacComposerEditor) ?? view.subviews.lazy.compactMap { editor(in: $0) }.first

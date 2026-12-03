@@ -77,7 +77,6 @@ private typealias PreviewNativeView = UIView
             let view = NSHostingView(rootView: root)
             view.sizingOptions = []
             window.contentView = view
-            window.orderFront(nil)
             defer { window.close() }
             #else
             let window = UIWindow(windowScene: scene)

@@ -52,7 +52,7 @@ struct ReplyTextView: View {
 }
 
 struct ReplyDocument {
-    struct Code {
+    struct Code: Equatable {
         var range: NSRange
         let text: String
     }
@@ -65,10 +65,24 @@ struct ReplyDocument {
     private var pieces: [String: NSAttributedString] = [:]
     private var codeCaches: [Int: CodeHighlightCache] = [:]
     private var appearance: String = ""
+    private var previousBlocks: [MarkdownBlock] = []
+    private var previousDocument: ReplyDocument?
 
     func document(_ blocks: [MarkdownBlock], query: String, environment: EnvironmentValues) -> ReplyDocument {
-        let appearance = "\(environment.colorScheme)-\(Theme.content)-\(query)"
-        if appearance != self.appearance { pieces = [:]; self.appearance = appearance }
+        let appearance = "\(environment.colorScheme)-\(environment.colorSchemeContrast)-\(Theme.content)-\(query)"
+        if appearance == self.appearance {
+            // Updating the timeline environment can revisit every reply while only the tail text changed.
+            if let previousDocument, previousBlocks == blocks { return previousDocument }
+        } else {
+            pieces.removeAll(keepingCapacity: true)
+            self.appearance = appearance
+        }
+
+        #if DEBUG
+        let metrics = TimelineScrollMetrics.active
+        let start = metrics?.start()
+        defer { if let start { metrics?.record("document", since: start) } }
+        #endif
         let result = NSMutableAttributedString(string: "")
         var codes: [ReplyDocument.Code] = []
         var used = Set<String>()
@@ -154,7 +168,10 @@ struct ReplyDocument {
         }
         pieces = pieces.filter { used.contains($0.key) }
         codeCaches = codeCaches.filter { usedCodes.contains($0.key) }
-        return ReplyDocument(text: result, codes: codes)
+        let document = ReplyDocument(text: NSAttributedString(attributedString: result), codes: codes)
+        previousBlocks = blocks
+        previousDocument = document
+        return document
     }
 }
 
@@ -172,8 +189,9 @@ struct ReplyDocument {
         guard let view else { return }
         if view.replySelectedRange.length > 0 { pending = document; return }
         pending = nil
-        // TextKit 会整理字体属性，不能用处理后的 storage 判断原始文档是否变化。
-        guard appliedText?.isEqual(to: document.text) != true else { return }
+        // TextKit normalizes attributes in its storage. Compare the original documents and copy metadata.
+        if let appliedText, view.codes == document.codes,
+           appliedText === document.text || appliedText.isEqual(to: document.text) { return }
         appliedText = document.text.copy() as? NSAttributedString
         applying = true
         view.replyStorage.setAttributedString(document.text)
@@ -276,6 +294,11 @@ final class ReplyTextHostView: NSView {
         layout.addTextContainer(container)
     }
     func size(_ text: NSAttributedString, width: CGFloat) -> CGSize {
+        #if DEBUG
+        let metrics = TimelineScrollMetrics.active
+        let start = metrics?.start()
+        defer { if let start { metrics?.record("measure", since: start) } }
+        #endif
         // 测量用的 TextKit 也会整理字体属性，保存输入副本以免误判为新正文。
         if sourceText?.isEqual(to: text) != true {
             sourceText = text.copy() as? NSAttributedString
