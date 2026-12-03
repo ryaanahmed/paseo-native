@@ -53,6 +53,9 @@ struct WorkspaceTabsView: View {
     private var selected: WorkspaceTab? { model.selectedTab(ref) }
 
     var body: some View {
+        #if DEBUG && os(macOS)
+        let _ = DailyUseBodyCounters.counts?.workspace += 1
+        #endif
         HStack(spacing: 0) {
             VStack(spacing: 0) {
                 setupBanner

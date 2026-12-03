@@ -32,6 +32,14 @@ private struct ZeroSubHostUsageView: View {
     @State private var usage: ZeroSubUsage?
     @State private var unavailable = false
     @State private var lastRefresh = 0
+    @State private var history = ZeroSubUsageHistory()
+
+    private struct Request: Equatable {
+        let refresh: Int
+        let agentId: String?
+    }
+
+    private var historyKey: String { "zerosub.usage-history.v1." + host.id }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -44,13 +52,7 @@ private struct ZeroSubHostUsageView: View {
                 if usage.accounts.isEmpty {
                     Text("没有用量数据").foregroundStyle(.secondary)
                 } else {
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 260), spacing: 14, alignment: .top)],
-                              alignment: .leading, spacing: 14) {
-                        ForEach(Array(usage.accounts.enumerated()), id: \.element.id) { index, account in
-                            ZeroSubAccountCard(account: account, number: index + 1,
-                                               isCurrent: usage.currentAccountId == account.id)
-                        }
-                    }
+                    ZeroSubUsageSummary(usage: usage, history: history, now: Date())
                 }
             } else if unavailable {
                 Text("ZeroSub 用量暂不可用").foregroundStyle(.secondary)
@@ -58,7 +60,11 @@ private struct ZeroSubHostUsageView: View {
                 ProgressView().controlSize(.small)
             }
         }
-        .task(id: refresh) {
+        .task(id: Request(refresh: refresh, agentId: agentId)) {
+            if let data = UserDefaults.standard.data(forKey: historyKey),
+               let saved = try? JSONDecoder().decode(ZeroSubUsageHistory.self, from: data) {
+                history = saved
+            }
             await load(force: lastRefresh != refresh)
             guard !Task.isCancelled else { return }
             lastRefresh = refresh
@@ -73,6 +79,12 @@ private struct ZeroSubHostUsageView: View {
         do {
             let result = try await host.zeroSubUsage(agentId: agentId, refreshUsage: force)
             guard !Task.isCancelled else { return }
+            var updated = history
+            updated.record(result, now: Date())
+            if updated != history, let data = try? JSONEncoder().encode(updated) {
+                history = updated
+                UserDefaults.standard.set(data, forKey: historyKey)
+            }
             usage = result
             unavailable = false
         } catch {
@@ -83,13 +95,89 @@ private struct ZeroSubHostUsageView: View {
     }
 }
 
-private struct ZeroSubAccountCard: View {
-    let account: ZeroSubUsage.Account
-    let number: Int
-    let isCurrent: Bool
+private struct ZeroSubUsageSummary: View {
+    let usage: ZeroSubUsage
+    let history: ZeroSubUsageHistory
+    let now: Date
 
-    private var status: LocalizedStringKey {
-        switch account.status {
+    var body: some View {
+        let pools = summarizeZeroSubPools(usage, history: history, now: now)
+        VStack(alignment: .leading, spacing: 10) {
+            ForEach(pools) { pool in
+                ZeroSubPoolRow(summary: pool, now: now)
+            }
+
+            if let advice = adviseZeroSubReset(usage, pools: pools, now: now) {
+                Divider()
+                resetAdvice(advice)
+                if let balances = usage.bankedResets {
+                    ForEach(balances) { balance in
+                        bankedResets(balance)
+                    }
+                }
+            }
+
+            Divider()
+            accounts
+        }
+        .font(.subheadline)
+    }
+
+    private var accounts: some View {
+        let rows = sortedZeroSubAccounts(usage.accounts, now: now)
+        let showLiveAgents = rows.contains { $0.liveAgentCount != nil }
+        return ScrollView(.horizontal) {
+            Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 8) {
+                GridRow {
+                    Text("账号")
+                    Text("提供商")
+                    Text("状态")
+                    Text("5 小时")
+                    Text("每周")
+                    if showLiveAgents { Text("在线会话") }
+                }
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.secondary)
+
+                ForEach(rows) { account in
+                    Divider().gridCellUnsizedAxes(.horizontal)
+                    GridRow {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(accountLabel(account))
+                            if usage.currentAccountId == account.id {
+                                Text("当前会话").font(.caption).foregroundStyle(Theme.accent)
+                            }
+                        }
+                        .frame(minWidth: 96, alignment: .leading)
+
+                        Text(verbatim: providerName(account.provider))
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(status(account.status))
+                            if account.hasFableSpentWithSharedQuota(now: now) {
+                                Text("Fable 已用尽，仍有共享额度")
+                                    .font(.caption)
+                                    .foregroundStyle(Theme.accent)
+                            }
+                        }
+                        usageWindow(account.fiveHourWindow)
+                        usageWindow(account.weeklyWindow)
+                        if showLiveAgents {
+                            Text(account.liveAgentCount?.formatted() ?? "—").monospacedDigit()
+                        }
+                    }
+                }
+            }
+            .fixedSize(horizontal: true, vertical: false)
+        }
+    }
+
+    private func accountLabel(_ account: ZeroSubUsage.Account) -> String {
+        let index = usage.accounts.firstIndex { $0.id == account.id } ?? 0
+        return account.label ?? String(localized: "账号 \(index + 1)", bundle: AppBuild.resources)
+    }
+
+    private func status(_ status: ZeroSubUsage.Account.Status) -> LocalizedStringKey {
+        switch status {
         case .ready: "可用"
         case .limited: "已达用量上限"
         case .disabled: "已停用"
@@ -98,43 +186,107 @@ private struct ZeroSubAccountCard: View {
         }
     }
 
-    var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                Text(verbatim: account.provider == .claude ? "Claude" : "ChatGPT").font(.headline)
-                Spacer()
-                if isCurrent {
-                    Text("当前会话").foregroundStyle(Theme.accent).font(.caption)
+    @ViewBuilder private func usageWindow(_ window: ZeroSubUsage.Window?) -> some View {
+        if let window {
+            VStack(alignment: .leading, spacing: 2) {
+                ProgressView(value: window.usedPercent, total: 100)
+                    .accessibilityLabel(Text("\(Int(window.usedPercent.rounded()))% 已用"))
+                Text("\(Int(window.usedPercent.rounded()))% 已用").monospacedDigit()
+                if let reset = window.resetsAt {
+                    Text("\(usageDate(reset)) 重置").foregroundStyle(.secondary)
                 }
             }
-            HStack {
-                Text(account.label ?? String(localized: "账号 \(number)", bundle: AppBuild.resources))
-                Spacer()
-                Text(status).foregroundStyle(.secondary)
-            }
-            .font(.subheadline)
-
-            if account.windows.isEmpty {
-                Text("没有用量数据").font(.caption).foregroundStyle(.secondary)
-            }
-            ForEach(account.windows) { window in
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack {
-                        Text(window.label ?? String(localized: "用量窗口", bundle: AppBuild.resources))
-                        Spacer()
-                        Text("\(Int(window.usedPercent.rounded()))% 已用").monospacedDigit()
-                    }
-                    .font(.subheadline)
-                    ProgressView(value: window.usedPercent, total: 100)
-                    if let resetsAt = window.resetsAt {
-                        Text("\(resetsAt.formatted(.dateTime.month().day().hour().minute())) 重置")
-                            .font(.caption).foregroundStyle(.secondary)
-                    }
-                }
-            }
+            .font(.caption)
+            .frame(minWidth: 116, alignment: .leading)
+        } else {
+            Text(verbatim: "—").foregroundStyle(.secondary)
         }
-        .padding(16)
-        .background(Theme.surface1, in: RoundedRectangle(cornerRadius: 16))
-        .overlay(RoundedRectangle(cornerRadius: 16).stroke(Theme.borderAccent))
     }
+
+    @ViewBuilder private func resetAdvice(_ advice: ZeroSubResetAdvice) -> some View {
+        switch advice {
+        case let .spend(accountID):
+            if let account = usage.accounts.first(where: { $0.id == accountID }) {
+                let target = "\(providerName(account.provider)) · \(accountLabel(account))"
+                if let count = account.liveAgentCount, count > 0 {
+                    Text("建议重置 \(target) · 额度将用尽，\(count) 个在线会话")
+                        .fontWeight(.semibold)
+                } else {
+                    Text("建议重置 \(target) · 额度将用尽").fontWeight(.semibold)
+                }
+            }
+        case .noResetNeeded:
+            Text("无需重置")
+        case .keepForOpus:
+            Text("暂不重置 Claude · Opus 仍有额度")
+        case .noEligibleReset:
+            Text("额度将用尽 · 当前没有可用的重置次数")
+        case .insufficientReadings:
+            Text("暂无法判断是否需要重置")
+        }
+    }
+
+    @ViewBuilder private func bankedResets(_ balance: ZeroSubUsage.BankedResets) -> some View {
+        let provider = providerName(balance.provider)
+        if let expires = balance.expiresAt {
+            Text("\(provider) 剩余 \(balance.available) 次重置 · 最近到期 \(usageDate(expires))")
+                .font(.caption).foregroundStyle(.secondary)
+        } else {
+            Text("\(provider) 剩余 \(balance.available) 次重置")
+                .font(.caption).foregroundStyle(.secondary)
+        }
+    }
+}
+
+private struct ZeroSubPoolRow: View {
+    let summary: ZeroSubPoolSummary
+    let now: Date
+
+    private var title: LocalizedStringKey {
+        switch summary.pool {
+        case .fable: "Claude Fable"
+        case .opus: "Claude 共享周额度（仅 Opus）"
+        case .codex: "Codex"
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(title).fontWeight(.semibold)
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 12) { details }
+                VStack(alignment: .leading, spacing: 2) { details }
+            }
+            .font(.caption)
+            .monospacedDigit()
+        }
+    }
+
+    @ViewBuilder private var details: some View {
+        Text("\(summary.ready)/\(summary.total) 个账号可用")
+        if let percent = summary.percentLeft {
+            Text("剩余 \(Int(percent.rounded()))%")
+        }
+        if let reset = summary.nextReset {
+            Text("\(usageDate(reset)) 重置")
+        }
+        switch summary.projection {
+        case let .runsOut(at) where at <= now:
+            Text("额度已用尽").foregroundStyle(.orange)
+        case let .runsOut(at):
+            Text("约 \(usageDate(at)) 用尽").foregroundStyle(.orange)
+        case .holdsUntilReset:
+            Text("可用至下次重置").foregroundStyle(.secondary)
+        case .insufficientReadings:
+            Text("读数暂不足").foregroundStyle(.secondary)
+        }
+    }
+}
+
+private func usageDate(_ date: Date) -> String {
+    date.formatted(.dateTime.month().day().hour().minute())
+}
+
+private func providerName(_ provider: ZeroSubUsage.Account.Provider) -> String {
+    provider == .claude ? "Claude" : "Codex"
 }

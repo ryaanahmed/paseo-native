@@ -142,6 +142,16 @@ struct VisualizationPreview: View {
         decisionHandler(allowed ? .allow : .cancel)
     }
 
+    #if os(macOS)
+    func attachWebView(to container: NSView) {
+        guard webView.superview !== container else { return }
+        webView.removeFromSuperview()
+        webView.frame = container.bounds
+        webView.autoresizingMask = [.width, .height]
+        container.addSubview(webView)
+    }
+    #endif
+
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) { failed = true }
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) { failed = true }
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) { failed = true }
@@ -154,12 +164,8 @@ private struct VisualizationWeb: NSViewRepresentable {
     let fullScreen: Bool
     func makeNSView(context: Context) -> NSView { NSView() }
     func updateNSView(_ container: NSView, context: Context) {
-        let web = controller.webView
-        guard controller.expanded == fullScreen, web.superview !== container else { return }
-        web.removeFromSuperview()
-        web.frame = container.bounds
-        web.autoresizingMask = [.width, .height]
-        container.addSubview(web)
+        guard controller.expanded == fullScreen else { return }
+        controller.attachWebView(to: container)
     }
 }
 #else

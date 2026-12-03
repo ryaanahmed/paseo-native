@@ -82,6 +82,9 @@ struct ComposerView: View {
     private var behavior: SendBehavior { SendBehavior(rawValue: sendBehavior) ?? .steer }
     private var queued: [QueuedMessage] { model.queue[agentId] ?? [] }
     var body: some View {
+        #if DEBUG && os(macOS)
+        let _ = DailyUseBodyCounters.counts?.composer += 1
+        #endif
         VStack(spacing: 0) {
             if !queued.isEmpty { queueTrack }
             ComposerShell(text: $text, images: $images, focused: $focused, error: error, placeholder: placeholder,
@@ -488,6 +491,9 @@ private struct ComposerTaskChips: View {
     @State private var showBackgroundTasks = false
     private var agent: Agent? { host.agents[agentId] }
     var body: some View {
+        #if DEBUG && os(macOS)
+        let _ = DailyUseBodyCounters.counts?.composerTasks += 1
+        #endif
         Group {
         if let todos = latestTodos, !todos.isEmpty, todos.contains(where: { !$0.completed }) {
             Chip {

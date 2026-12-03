@@ -1,3 +1,4 @@
+import PaseoKit
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -429,6 +430,12 @@ extension View {
     }
 
     private var entries: [String: Entry] = [:]
+    private var messageImages: [String: [MessageImage]] = [:]
+    var timelinePages: (([String: [MessageImage]]) -> [LightboxPage])?
+
+    func rememberMessageImages(_ images: [MessageImage], for messageId: String) {
+        messageImages[messageId] = images
+    }
 
     func register(_ key: String, page: LightboxPage, frame: CGRect) {
         entries[key] = Entry(page: page, frame: frame)
@@ -448,8 +455,14 @@ extension View {
         let ordered = entries.values.sorted {
             abs($0.frame.minY - $1.frame.minY) > 1 ? $0.frame.minY < $1.frame.minY : $0.frame.minX < $1.frame.minX
         }
+        // Use mounted thumbnails when available. Unmounted rows still contribute the
+        // address used to load the original when that page is opened.
+        let mounted = ordered.map(\.page)
+        let thumbnails = Dictionary(mounted.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let timeline = timelinePages?(messageImages) ?? []
         var seen = Set<String>()
-        let pages = ordered.map(\.page).filter { seen.insert($0.id).inserted }
+        let pages = (timeline.map { thumbnails[$0.id] ?? $0 } + mounted)
+            .filter { seen.insert($0.id).inserted }
         guard let index = pages.firstIndex(where: { $0.id == selected.page.id }) else { return nil }
         return LightboxItem(pages: pages, index: index)
     }
