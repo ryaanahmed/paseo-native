@@ -262,6 +262,9 @@ public final class HostStore: Identifiable {
     @ObservationIgnored var heartbeatTicks = 0
     /// Server pushes handled since start, by message type (paseo-probe PASEO_PUSH measures traffic with it).
     @ObservationIgnored public private(set) var pushCounts: [String: Int] = [:]
+    /// Sessions that arrived, changed or left in any host's table since launch; an equal record is not a change.
+    /// The app's derivation cost log reports it.
+    public static private(set) var sessionChangesSinceLaunch = 0
 
     /// Called for `agent_attention_required`; the app decides whether to show a local notification.
     @ObservationIgnored public var onAttention: (@MainActor (AttentionEvent) -> Void)?
@@ -269,6 +272,8 @@ public final class HostStore: Identifiable {
     /// Called with a session the store did not hold before, or whose title changed, in its directory or a parent's
     /// child list. The app names worker sessions from it without scanning every session.
     @ObservationIgnored public var onSessionArrived: (@MainActor (Agent) -> Void)?
+    /// Called each time the connection is up and the directory has been read.
+    @ObservationIgnored public var onConnected: (@MainActor () -> Void)?
 
     @ObservationIgnored private let clientId: String
     @ObservationIgnored private let appVersion: String
@@ -503,6 +508,7 @@ public final class HostStore: Identifiable {
                 updateReconnectProgress(nil)
                 failureStartedAt = nil
                 state = .connected
+                onConnected?()
                 scheduleTimelineSync()
                 startHeartbeat()
                 for await message in c.events {
@@ -775,6 +781,19 @@ public final class HostStore: Identifiable {
         }
     }
 
+    /// Several snapshots, each accepted as `acceptAgentSnapshot` accepts one, and written in one change.
+    func acceptAgentSnapshots(_ snapshots: [Agent]) {
+        var next = agentTable
+        var accepted: [(agent: Agent, previous: Agent?)] = []
+        for agent in snapshots where !agent.isBackground && agent.archivedAt == nil {
+            guard next[agent.id] != nil || agent.workspaceId.flatMap({ workspaces[$0] }) != nil else { continue }
+            accepted.append((agent, next[agent.id]))
+            next[agent.id] = agent
+        }
+        replaceAgents(with: next)
+        for (agent, previous) in accepted { noteSessionArrived(agent, previous: previous) }
+    }
+
     /// Passes a session to `onSessionArrived` when it is new to the store or its title changed. One comparison per
     /// update; nothing is scanned.
     func noteSessionArrived(_ agent: Agent, previous: Agent?) {
@@ -802,6 +821,7 @@ public final class HostStore: Identifiable {
     /// Stores a session's record. An equal record writes nothing, so it notifies no view.
     func setAgent(_ agent: Agent) {
         if agentTable[agent.id] == agent { return }
+        Self.sessionChangesSinceLaunch += 1
         agentTable[agent.id] = agent
         if let observed = observedAgents[agent.id] {
             observed.value = agent
@@ -814,6 +834,7 @@ public final class HostStore: Identifiable {
     /// Drops a session. Its observed value reads nil first, so a view that drew it reads again.
     func removeAgent(_ id: String) {
         guard agentTable[id] != nil else { return }
+        Self.sessionChangesSinceLaunch += 1
         agentTable[id] = nil
         observedAgents.removeValue(forKey: id)?.value = nil
         agentIds.remove(id)
@@ -821,9 +842,40 @@ public final class HostStore: Identifiable {
 
     /// Makes the held sessions exactly `next`. Only the sessions that arrived, changed or left are written, so a
     /// directory read that brings back what the store holds notifies nothing. One comparison per session.
+    ///
+    /// The table and the id set are built aside and each written once, so a directory page, a re-read or a batch of
+    /// refreshed sessions notifies a whole-table reader once however many sessions it changes. Each changed
+    /// session's own value is written as it is compared; only that session's readers see it.
     private func replaceAgents(with next: [String: Agent]) {
-        for id in Array(agentTable.keys) where next[id] == nil { removeAgent(id) }
-        for agent in next.values { setAgent(agent) }
+        var table = agentTable
+        var ids = agentIds
+        var changed = false
+
+        // Sessions that left.
+        for id in agentTable.keys where next[id] == nil {
+            changed = true
+            Self.sessionChangesSinceLaunch += 1
+            table[id] = nil
+            ids.remove(id)
+            observedAgents.removeValue(forKey: id)?.value = nil
+        }
+
+        // Sessions that arrived or changed.
+        for agent in next.values where agentTable[agent.id] != agent {
+            changed = true
+            Self.sessionChangesSinceLaunch += 1
+            table[agent.id] = agent
+            if let observed = observedAgents[agent.id] {
+                observed.value = agent
+            } else {
+                observedAgents[agent.id] = ObservedAgent(agent)
+                ids.insert(agent.id)
+            }
+        }
+
+        guard changed else { return }
+        agentTable = table
+        if ids != agentIds { agentIds = ids }
     }
 
     // MARK: Push handling
@@ -1742,10 +1794,28 @@ public final class HostStore: Identifiable {
     }
 
     /// The daemon bumps `updatedAt` on every streamed event but only pushes the agent on state changes;
-    /// refetch running ones so "how long since it last did something" stays true.
+    /// refetch running ones so "how long since it last did something" stays true. The answers are applied
+    /// together, so one refresh changes the session table once.
     public func refreshRunningAgents() {
-        guard state == .connected else { return }
-        for a in agents.values where a.status == .running && a.archivedAt == nil { refreshAgent(a.id) }
+        guard state == .connected, let c = connection else { return }
+        let ids = agents.values.filter { $0.status == .running && $0.archivedAt == nil }.map(\.id)
+        guard !ids.isEmpty else { return }
+        Task {
+            let fetched = await withTaskGroup(of: Agent?.self) { group in
+                for id in ids {
+                    group.addTask {
+                        let r = try? await c.request("fetch_agent_request", ["agentId": .string(id)])
+                        return r?["payload"]?["agent"].flatMap(Agent.init)
+                    }
+                }
+                var fetched: [Agent] = []
+                for await agent in group {
+                    if let agent { fetched.append(agent) }
+                }
+                return fetched
+            }
+            if connection === c { acceptAgentSnapshots(fetched) }
+        }
     }
 
     private func refreshAgent(_ agentId: String) {

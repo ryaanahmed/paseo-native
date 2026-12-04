@@ -48,7 +48,8 @@ import PaseoKit
 
     /// Keeps `followed` current until the calling task is cancelled.
     func follow(model: AppModel, serverId: String, parentIds: [String]) async {
-        await followDerivation({ Self.make(model: model, serverId: serverId, parentIds: parentIds) }) { rows in
+        await followDerivation({ Self.make(model: model, serverId: serverId, parentIds: parentIds) },
+                               cost: model.derivationCost) { rows in
             if self.followed != rows { self.followed = rows }
         }
         followed = nil

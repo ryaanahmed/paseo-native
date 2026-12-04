@@ -72,6 +72,30 @@ import Testing
         #expect(host.agent("a")?.title == "x")
     }
 
+    /// The running-session refresh applies its answers together, by the same rule as one snapshot: a held session
+    /// is updated, a new one is added only in a workspace the host shows, and background or archived ones are not.
+    @Test func aBatchOfSnapshotsIsAcceptedAsOneAtATimeWouldBe() {
+        let host = Self.host()
+        host.setAgent(Self.agent("held"))
+        host.setAgent(Self.agent("other"))
+        host.workspaces["w"] = Workspace(["id": "w", "projectId": "p", "workspaceDirectory": "/test/project"])!
+        var arrived: [String] = []
+        host.onSessionArrived = { arrived.append($0.id) }
+
+        let batch = [Self.agent("held", ["status": "running", "title": "renamed"]),
+                     Self.agent("new", ["workspaceId": "w"]),
+                     Self.agent("elsewhere", ["workspaceId": "unknown"]),
+                     Self.agent("worker", ["workspaceId": "w", "background": .bool(true)]),
+                     Self.agent("archived", ["workspaceId": "w", "archivedAt": "2026-12-04T09:00:00Z"])]
+        #expect(!notifies(reading: { _ = host.agent("other") }, after: { host.acceptAgentSnapshots(batch) }))
+        #expect(host.agent("held")?.status == .running)
+        #expect(Set(host.agents.keys) == ["held", "other", "new"])
+        #expect(Set(arrived) == ["held", "new"])
+
+        // The same answers again change nothing.
+        #expect(!notifies(reading: { _ = host.agents }, after: { host.acceptAgentSnapshots(batch) }))
+    }
+
     @Test func aReaderLearnsWhenItsSessionArrivesAndLeaves() {
         let host = Self.host()
         #expect(notifies(reading: { _ = host.agent("late") }, after: { host.setAgent(Self.agent("late")) }))

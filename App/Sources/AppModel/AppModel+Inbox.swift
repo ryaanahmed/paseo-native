@@ -57,18 +57,10 @@ extension AppModel {
 
     /// Keeps `inboxGroups` current while the inbox is on screen; the inbox's `.task` runs it and cancels it when the
     /// inbox goes. The groups read every host's sessions, so they are derived here once per change of what they
-    /// read, not in the list's `body` on every pass. An equal result assigns nothing a view sees.
+    /// read, at most ten times a second, not in the list's `body` on every pass. An equal result assigns nothing a
+    /// view sees.
     func followInboxGroups() async {
-        while !Task.isCancelled {
-            let (changed, continuation) = AsyncStream<Void>.makeStream()
-            let groups = withObservationTracking { makeInboxGroups() } onChange: {
-                continuation.yield()
-                continuation.finish()
-            }
-            inboxGroups = groups
-            // Ends at the next change of anything the groups read, or when the task is cancelled.
-            for await _ in changed { break }
-        }
+        await followDerivation(makeInboxGroups, cost: derivationCost) { self.inboxGroups = $0 }
     }
 
     func openInbox() {
