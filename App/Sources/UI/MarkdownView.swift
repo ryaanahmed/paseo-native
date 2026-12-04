@@ -12,14 +12,18 @@ struct MarkdownView: View {
     // 用户粘贴的表格只做本地排版，不因同条消息含图片或图表而加载外部资源。
     var renderMedia = true
     var continuousSelection = false
-    @State private var renderCache = MarkdownRenderCache()
+    @State private var localRenderCache = MarkdownRenderCache()
     @Environment(\.findQuery) private var findQuery
+    @Environment(\.timelineRenderRow) private var renderRow
+
+    /// A timeline row's reply parses into the session's render cache, which outlives this view.
+    private var renderCache: MarkdownRenderCache { renderRow?.entry.markdown ?? localRenderCache }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             if continuousSelection {
                 ForEach(ReplyTextSection.split(renderCache.blocks(text))) { section in
-                    if section.isText { ReplyTextView(blocks: section.blocks) }
+                    if section.isText { ReplyTextView(blocks: section.blocks, section: section.id) }
                     else { view(for: section.blocks[0]) }
                 }
             } else {
@@ -586,6 +590,20 @@ struct CodeBlock: View {
         let strings = Set(value.flatMap(\.inlineStrings))
         inlines = inlines.filter { strings.contains($0.key) }
         return value
+    }
+
+    /// Whether the blocks for `text` are parsed.
+    func holds(_ text: String) -> Bool { self.text == text }
+
+    /// Takes blocks parsed off the main actor for `next`, unless this cache already holds them.
+    func install(_ next: String, blocks: [MarkdownBlock]) {
+        guard text != next else { return }
+        text = next
+        value = blocks
+        stablePrefix = ""
+        stableBlocks = []
+        openCode = nil
+        inlines.removeAll()
     }
 
     func inline(_ text: String, query: String, _ make: () -> AttributedString) -> AttributedString {

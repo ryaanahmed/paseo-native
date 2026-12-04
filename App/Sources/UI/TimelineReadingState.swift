@@ -54,22 +54,47 @@ struct TimelineReadingAnchor: Equatable {
 /// Mounted rows report positions relative to the viewport. Reading offsets and
 /// SwiftUI's estimated content height can change as new rows are measured.
 @MainActor final class TimelineViewport {
-    var frames: [String: CGRect] = [:]
+    private(set) var frames: [String: CGRect] = [:]
     var offset: CGFloat = 0
     var height: CGFloat = 0
     var contentHeight: CGFloat = 0
+    /// The anchor as the mounted rows last stood, for saving a position after the rows have gone:
+    /// a closing session's rows may drop their frames before the session saves its position.
     private(set) var lastAnchor: TimelineReadingAnchor?
+    /// A frame was recorded since `lastAnchor` was computed.
+    private var anchorStale = false
+    #if DEBUG
+    private(set) var anchorComputations = 0
+    #endif
 
+    /// Called for each mounted row on each scroll step, so it stores the frame and nothing else.
     func record(_ frame: CGRect, for id: String) {
         frames[id] = frame
-        if let anchor { lastAnchor = anchor }
+        anchorStale = true
     }
 
-    var anchor: TimelineReadingAnchor? {
-        frames.filter { $0.value.maxY > 0 && $0.value.minY < height }
-            .min { $0.value.minY < $1.value.minY }
-            .map { TimelineReadingAnchor(id: $0.key, top: $0.value.minY) }
+    /// A row left the list. Before the first removal after a change, the anchor of the rows as they
+    /// stood is kept in `lastAnchor`; that is at most once per row that leaves, not per scroll step.
+    func forget(_ id: String) {
+        if anchorStale, let anchor { lastAnchor = anchor }
+        anchorStale = false
+        frames[id] = nil
     }
+
+    /// The mounted row nearest the top of the viewport, computed when asked.
+    var anchor: TimelineReadingAnchor? {
+        #if DEBUG
+        anchorComputations += 1
+        #endif
+        var best: (id: String, top: CGFloat)?
+        for (id, frame) in frames where frame.maxY > 0 && frame.minY < height {
+            if best == nil || frame.minY < best!.top { best = (id, frame.minY) }
+        }
+        return best.map { TimelineReadingAnchor(id: $0.id, top: $0.top) }
+    }
+
+    /// The position to save: the rows on screen, or as they last stood.
+    var savedAnchor: TimelineReadingAnchor? { anchor ?? lastAnchor }
 }
 
 /// What a session's timeline keeps between visits: its display derivations and its reading position. The eight

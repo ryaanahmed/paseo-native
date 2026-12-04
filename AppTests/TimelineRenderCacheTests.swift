@@ -1,0 +1,154 @@
+import AppKit
+import SwiftUI
+import Testing
+@testable import PaseoKit
+@testable import PaseoUI
+
+@Suite(.serialized) @MainActor struct TimelineRenderCacheTests {
+    private static let reply = """
+        ## Inspection
+
+        The **workspace** holds a *module* and its `tests`. See [the guide](https://example.com/guide).
+
+        1. Read the package.
+        2. Compare the `read` callers.
+
+        > Quoted note.
+
+        ```swift
+        let value = try reader.read("File.swift") // read it
+        ```
+        """
+
+    private var environment: EnvironmentValues {
+        var environment = EnvironmentValues()
+        environment.colorScheme = .light
+        return environment
+    }
+
+    private func counting(_ body: () -> Void) -> TimelineScrollMetrics {
+        let metrics = TimelineScrollMetrics()
+        TimelineScrollMetrics.active = metrics
+        defer { TimelineScrollMetrics.active = nil }
+        body()
+        return metrics
+    }
+
+    private func timeline(_ texts: [String]) -> AgentTimeline {
+        let entries: [JSONValue] = texts.enumerated().map { i, text in
+            ["seqStart": .number(Double(i)), "seqEnd": .number(Double(i)),
+             "item": ["type": "assistant_message", "messageId": .string("reply-\(i)"), "text": .string(text)]]
+        }
+        var timeline = AgentTimeline()
+        timeline.applyPage(["direction": "tail", "epoch": "fixture", "entries": .array(entries),
+                            "endCursor": ["seq": .number(Double(texts.count - 1))]])
+        return timeline
+    }
+
+    /// A row that mounts again at the same revision finds its blocks and its document.
+    @Test func sameRevisionHitsAndANewRevisionRebuilds() {
+        let cache = TimelineRenderCache()
+        let key = TimelineRenderCache.Key(rowID: "reply", slot: 0)
+        let first = counting {
+            let entry = cache.entry(key, revision: 1)
+            _ = entry.documents(section: 0).document(entry.markdown.blocks(Self.reply), query: "", environment: environment)
+        }
+        #expect(first.count(of: "markdown") == 1)
+        #expect(first.count(of: "document") == 1)
+
+        let again = counting {
+            let entry = cache.entry(key, revision: 1)
+            _ = entry.documents(section: 0).document(entry.markdown.blocks(Self.reply), query: "", environment: environment)
+        }
+        #expect(again.count(of: "markdown") == 0)
+        #expect(again.count(of: "document") == 0)
+        #expect(cache.holds(key, revision: 1))
+
+        let edited = Self.reply + "\n\nOne more paragraph."
+        let changed = counting {
+            let entry = cache.entry(key, revision: 2)
+            _ = entry.documents(section: 0).document(entry.markdown.blocks(edited), query: "", environment: environment)
+        }
+        #expect(changed.count(of: "markdown") == 1)
+        #expect(changed.count(of: "document") == 1)
+        #expect(!cache.holds(key, revision: 1))
+        #expect(cache.holds(key, revision: 2))
+    }
+
+    /// Sizes belong to one document and are kept per width.
+    @Test func sizesMissOnAnotherWidthOrDocument() {
+        let sizes = ReplyTextSizes()
+        let text = NSAttributedString(string: "A reply.")
+        sizes.store(CGSize(width: 600, height: 40), of: text, width: 600)
+        #expect(sizes.size(of: text, width: 600) == CGSize(width: 600, height: 40))
+        #expect(sizes.size(of: text, width: 520) == nil)
+        sizes.store(CGSize(width: 520, height: 60), of: text, width: 520)
+        #expect(sizes.size(of: text, width: 600) == CGSize(width: 600, height: 40))
+        #expect(sizes.size(of: text, width: 520) == CGSize(width: 520, height: 60))
+        let rebuilt = NSAttributedString(string: "A reply.")
+        #expect(sizes.size(of: rebuilt, width: 600) == nil)
+    }
+
+    /// Past the limit, the least recently used quarter goes; an entry read since stays.
+    @Test func evictsTheLeastRecentlyUsedAtTheLimit() {
+        let cache = TimelineRenderCache(limit: 8)
+        let keys = (0..<9).map { TimelineRenderCache.Key(rowID: "row-\($0)", slot: 0) }
+        for key in keys.prefix(8) { _ = cache.entry(key, revision: 1) }
+        #expect(cache.count == 8)
+        _ = cache.entry(keys[0], revision: 1)
+        _ = cache.entry(keys[8], revision: 1)
+        #expect(cache.count == 6)
+        #expect(cache.holds(keys[0], revision: 1))
+        #expect(cache.holds(keys[8], revision: 1))
+        #expect(!cache.holds(keys[1], revision: 1))
+        #expect(!cache.holds(keys[2], revision: 1))
+        #expect(!cache.holds(keys[3], revision: 1))
+    }
+
+    /// A document built off the main actor from a palette is the one a row builds when drawn.
+    @Test func preparedDocumentMatchesTheOneARowBuilds() async throws {
+        let blocks = MarkdownBlock.parse(Self.reply)
+        let palette = ReplyPalette.current(for: environment)
+        let prepared = try #require(await Task.detached { ReplyDocumentBuilder.prepared(blocks, palette: palette) }.value)
+        let drawn = ReplyDocumentCache().document(blocks, query: "", environment: environment)
+        #expect(prepared.text.isEqual(to: drawn.text))
+        #expect(prepared.codes == drawn.codes)
+
+        let layout = ReplyTextLayout()
+        layout.setText(prepared.text)
+        let size = layout.size(width: 600)
+        #expect(size.height > 100)
+    }
+
+    /// The replies to prepare are found from the end: all of them the first time (up to the limit),
+    /// then only what arrived, after a few lookups of replies already held.
+    @Test func pendingRepliesAreTheNewOnesFromTheEnd() async throws {
+        let cache = TimelineRenderCache(preparedLimit: 50)
+        cache.palette = ReplyPalette.current(for: environment)
+        cache.replyWidth = 600
+        var rows = timeline((0..<80).map { "Reply \($0) with **bold** text." })
+        let first = cache.pending(rows.rows, skipLast: false)
+        #expect(first.count == 50)
+        #expect(first.first?.key.rowID == rows.rows.last?.id)
+
+        await cache.prepare(rows.rows, skipLast: false)
+        #expect(cache.pending(rows.rows, skipLast: false).isEmpty)
+        let last = try #require(rows.rows.last)
+        guard case .assistantMessage(let text, _) = last.item else { Issue.record("Expected a reply"); return }
+        let entry = cache.entry(.init(rowID: last.id, slot: 0), revision: last.revision)
+        let hit = counting {
+            let blocks = entry.markdown.blocks(text)
+            let document = entry.documents(section: 0).document(blocks, query: "", environment: environment)
+            #expect(entry.sizes(section: 0).size(of: document.text, width: 600) != nil)
+        }
+        #expect(hit.count(of: "markdown") == 0)
+        #expect(hit.count(of: "document") == 0)
+
+        _ = rows.applyStream(["epoch": "fixture", "seq": 80, "event": ["type": "timeline", "item":
+            ["type": "assistant_message", "messageId": "reply-80", "text": "An arrived reply."]]])
+        let arrived = cache.pending(rows.rows, skipLast: false)
+        #expect(arrived.map(\.key.rowID) == [rows.rows.last?.id])
+        // A reply still streaming at the end is left to its view.
+        #expect(cache.pending(rows.rows, skipLast: true).isEmpty)
+    }
+}
