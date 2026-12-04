@@ -297,6 +297,7 @@ struct ComposerView: View {
         let sentUploads = uploads
         do { _ = try ComposerMediaPayload(images: attached, files: files, uploads: sentUploads) }
         catch { self.error = error.localizedDescription; return }
+        StallRecorder.shared.action(.send)
         text = ""
         images = []
         uploads = []

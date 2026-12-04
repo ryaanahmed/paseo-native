@@ -213,6 +213,7 @@ final class AppModel {
     var destination: Destination? {
         didSet {
             // A poll loop reads faster while its page is in front: wake it to take the new period.
+            if oldValue != destination { StallRecorder.shared.noteDestination(destination) }
             if (oldValue == .inbox) != (destination == .inbox) { inbox.wake.wake() }
             if (oldValue == .seats) != (destination == .seats) { seats.wake.wake() }
             scheduleNavigationSave()

@@ -14,6 +14,12 @@ public struct PaseoApp: App {
     public init() {
         AppFont.registerRenderingDefaults()
         AppBuild.prepareDevelopmentPreferences()
+        #if os(macOS)
+        if !AppDefaults.isTesting {
+            StallRecorder.shared.start()
+            StallRecorder.shared.observeUserEvents()
+        }
+        #endif
         #if DEBUG
         let model = AppDefaults.isTesting ? AppModel(testHosts: []) : AppModel()
         #else
