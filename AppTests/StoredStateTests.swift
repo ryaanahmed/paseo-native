@@ -36,3 +36,39 @@ import Testing
         #expect(model.sessionDisplayCaches.readingState(for: ref(0)) === first)
     }
 }
+
+@MainActor @Suite struct NavigationDefaultsTests {
+    private func storedDestination() -> Destination? {
+        AppDefaults.store.data(forKey: "destination").flatMap { try? JSONDecoder().decode(Destination.self, from: $0) }
+    }
+
+    /// Several page and tab changes in a row encode and write once, after they stop; quitting or going to the
+    /// background writes what is still waiting at once, and the cancelled debounce writes nothing more.
+    @Test func navigationIsWrittenOnceAfterChangesStopAndAtOnceOnQuit() async throws {
+        let model = AppModel(testHosts: [])
+        try await Task.sleep(for: .milliseconds(500))
+        let before = model.navigationWrites
+
+        model.destination = .newChat
+        model.destination = .projects
+        model.tabState["host:workspace"] = WorkspaceTabState()
+        #expect(model.navigationWrites == before)
+        try await Task.sleep(for: .milliseconds(600))
+        #expect(model.navigationWrites == before + 1)
+        #expect(storedDestination() == .projects)
+
+        // The app delegate's quit and the scene leaving the screen flush through the same call.
+        model.destination = .history
+        model.flushPendingWrites()
+        #expect(model.navigationWrites == before + 2)
+        #expect(storedDestination() == .history)
+        try await Task.sleep(for: .milliseconds(600))
+        #expect(model.navigationWrites == before + 2)
+
+        model.destination = .projects
+        model.setAppVisible(false)
+        #expect(model.navigationWrites == before + 3)
+        #expect(storedDestination() == .projects)
+        model.setAppVisible(true)
+    }
+}

@@ -172,7 +172,7 @@ final class AppModel {
             // A poll loop reads faster while its page is in front: wake it to take the new period.
             if (oldValue == .inbox) != (destination == .inbox) { inbox.wake.wake() }
             if (oldValue == .seats) != (destination == .seats) { seats.wake.wake() }
-            AppDefaults.store.set(try? JSONEncoder().encode(destination), forKey: "destination")
+            scheduleNavigationSave()
             if let last = messageReturnPath.last, destination != .agent(last.target) { messageReturnPath.removeAll() }
         }
     }
@@ -271,6 +271,38 @@ final class AppModel {
         guard draftsDirty else { return }
         AppDefaults.store.set(composerDrafts, forKey: "composerDrafts")
         draftsDirty = false
+    }
+
+    @ObservationIgnored private var navigationSaveTask: Task<Void, Never>?
+    @ObservationIgnored private var navigationDirty = false
+    /// How many times the page and the tabs have been written to defaults.
+    @ObservationIgnored private(set) var navigationWrites = 0
+
+    /// The page in front and every workspace's tabs are encoded and written once changes stop for 350 ms, as
+    /// composer drafts are, instead of on every change.
+    private func scheduleNavigationSave() {
+        navigationDirty = true
+        navigationSaveTask?.cancel()
+        navigationSaveTask = Task { [weak self] in
+            do { try await Task.sleep(for: .milliseconds(350)) } catch { return }
+            self?.flushNavigation()
+        }
+    }
+
+    func flushNavigation() {
+        navigationSaveTask?.cancel()
+        navigationSaveTask = nil
+        guard navigationDirty else { return }
+        AppDefaults.store.set(try? JSONEncoder().encode(destination), forKey: "destination")
+        AppDefaults.store.set(try? JSONEncoder().encode(tabState), forKey: "workspaceTabs")
+        navigationDirty = false
+        navigationWrites += 1
+    }
+
+    /// Writes everything still waiting on a debounce: before the app quits or goes to the background.
+    func flushPendingWrites() {
+        flushDrafts()
+        flushNavigation()
     }
     /// Which settings page opens next (0 通用, 1 机器).
     var settingsTab = 0
@@ -924,7 +956,7 @@ final class AppModel {
 
     /// Per workspace ("serverId:workspaceId"), remembered across launches.
     var tabState: [String: WorkspaceTabState] = [:] {
-        didSet { AppDefaults.store.set(try? JSONEncoder().encode(tabState), forKey: "workspaceTabs") }
+        didSet { scheduleNavigationSave() }
     }
 
     private func key(_ ws: WorkspaceRef) -> String { ws.serverId + ":" + ws.workspaceId }
@@ -1287,7 +1319,7 @@ final class AppModel {
     }
 
     func setAppVisible(_ visible: Bool) {
-        if !visible { flushDrafts() }
+        if !visible { flushPendingWrites() }
         appActive = visible
         hosts.forEach { $0.setAppVisible(visible) }
     }
