@@ -68,6 +68,12 @@ enum WorkspaceTab: Hashable, Codable, Sendable {
     }
 }
 
+/// A workspace's tabs in the order they are drawn, sessions before documents, and the one in front.
+struct WorkspaceTabStrip: Equatable {
+    var tabs: [WorkspaceTab]
+    var selected: WorkspaceTab?
+}
+
 /// One remembered order per workspace; the session and document groups are derived from it, so the stored shape
 /// is unchanged.
 struct WorkspaceTabState: Codable, Sendable {
@@ -1055,6 +1061,10 @@ final class AppModel {
     var tabState: [String: WorkspaceTabState] = [:] {
         didSet { scheduleNavigationSave() }
     }
+    /// The tab strip of each workspace a view shows, derived by `followTabStrip`.
+    private(set) var tabStrips: [WorkspaceRef: WorkspaceTabStrip] = [:]
+    /// How many views follow each workspace's strip.
+    @ObservationIgnored private var tabStripFollowers: [WorkspaceRef: Int] = [:]
 
     private func key(_ ws: WorkspaceRef) -> String { ws.serverId + ":" + ws.workspaceId }
 
@@ -1095,11 +1105,40 @@ final class AppModel {
         return unique.filter { !$0.isDocument } + unique.filter { $0.isDocument }
     }
 
-    func selectedTab(_ ws: WorkspaceRef) -> WorkspaceTab? {
-        let all = tabs(ws)
+    func selectedTab(_ ws: WorkspaceRef) -> WorkspaceTab? { selectedTab(ws, in: tabs(ws)) }
+
+    /// The tab in front among `all`, the workspace's tabs as `tabs(_:)` gives them.
+    func selectedTab(_ ws: WorkspaceRef, in all: [WorkspaceTab]) -> WorkspaceTab? {
         if case .agent(let r) = destination, r.serverId == ws.serverId, all.contains(.agent(r.agentId)) { return .agent(r.agentId) }
         if let s = tabState[key(ws)]?.selected, all.contains(s) { return s }
         return all.first
+    }
+
+    /// The tab strip a workspace view draws.
+    func makeTabStrip(_ ws: WorkspaceRef) -> WorkspaceTabStrip {
+        let tabs = tabs(ws)
+        return WorkspaceTabStrip(tabs: tabs, selected: selectedTab(ws, in: tabs))
+    }
+
+    /// What a workspace view draws its tabs from: the strip derived for it, or, before its task first derives
+    /// one, the strip as it is now.
+    func tabStrip(_ ws: WorkspaceRef) -> WorkspaceTabStrip { tabStrips[ws] ?? makeTabStrip(ws) }
+
+    /// Keeps `tabStrips[ws]` current while a workspace view shows `ws`, deriving it once per change of the host's
+    /// sessions, its terminals, the remembered tabs or the page in front. A session update that leaves the strip
+    /// as it was redraws nothing. The last view to stop showing the workspace drops its strip.
+    func followTabStrip(_ ws: WorkspaceRef) async {
+        tabStripFollowers[ws, default: 0] += 1
+        await followDerivation({ self.makeTabStrip(ws) }) { strip in
+            if self.tabStrips[ws] != strip { self.tabStrips[ws] = strip }
+        }
+        let remaining = (tabStripFollowers[ws] ?? 1) - 1
+        if remaining > 0 {
+            tabStripFollowers[ws] = remaining
+        } else {
+            tabStripFollowers[ws] = nil
+            tabStrips[ws] = nil
+        }
     }
 
     func select(_ tab: WorkspaceTab, in ws: WorkspaceRef) {

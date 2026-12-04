@@ -49,8 +49,9 @@ struct WorkspaceTabsView: View {
 
     private var workspace: Workspace? { host.workspaces[ref.workspaceId] }
     private var selectedIsAgent: Bool { if case .agent = selected { true } else { false } }
-    private var tabs: [WorkspaceTab] { model.tabs(ref) }
-    private var selected: WorkspaceTab? { model.selectedTab(ref) }
+    /// Derived in the store once per change; reading it here is a lookup.
+    private var tabs: [WorkspaceTab] { model.tabStrip(ref).tabs }
+    private var selected: WorkspaceTab? { model.tabStrip(ref).selected }
     private var hasClosableDocuments: Bool { tabs.contains { $0.closesWithDocuments } }
 
     var body: some View {
@@ -173,6 +174,7 @@ struct WorkspaceTabsView: View {
             perform(command)
         }
         .task { try? await Task.sleep(for: .seconds(3)); if !Task.isCancelled { applyDebugTab() } }
+        .task(id: ref) { await model.followTabStrip(ref) }
     }
 
     // MARK: Content
@@ -376,7 +378,10 @@ struct WorkspaceTabsView: View {
     }
 
     private func tabBar(includeNew: Bool) -> some View {
-        HStack(spacing: 6) {
+        let strip = model.tabStrip(ref)
+        let tabs = strip.tabs
+        let selected = strip.selected
+        return HStack(spacing: 6) {
             ScrollViewReader { proxy in
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 4) {
