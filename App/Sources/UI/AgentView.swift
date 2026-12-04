@@ -39,6 +39,10 @@ struct AgentView: View {
     @State private var bottomJumps = 0
     @State private var bottomRequests = ScrollToBottomRequests()
     @State private var displayCache: DisplayItemCache
+    /// The history window's display items. Apart from the live cache, so opening the history window
+    /// and returning from it rebuild neither: the live cache stays valid for the live timeline and
+    /// takes in what arrived meanwhile from its last revision. The window holds at most 81 rows.
+    @State private var historyDisplay = DisplayItemCache()
     /// One older page at a time.
     @State private var loadingOlder = false
 
@@ -60,10 +64,16 @@ struct AgentView: View {
         }
     }
 
+    /// The display items of the timeline on screen: the history window's, or the live timeline's.
     private var allDisplayItems: [DisplayItem] {
-        displayCache.items(displayedTimeline, lastTurnActive: agent?.status == .running,
-                           collapse: collapseTurns && reading.historyWindow == nil, separateReasoning: autoExpandReasoning)
+        guard let window = reading.historyWindow else { return liveItems() }
+        return historyDisplay.items(window, lastTurnActive: agent?.status == .running,
+                                    collapse: false, separateReasoning: autoExpandReasoning)
     }
+
+    /// The cache that built `allDisplayItems`, for what it derives beside the items. Rows read
+    /// `displayCache.renders` on both routes: the ids are the same rows.
+    private var shownDisplay: DisplayItemCache { reading.historyWindow == nil ? displayCache : historyDisplay }
 
     /// The live timeline's display items, as the live route draws them. Up to date after this call,
     /// so `displayCache.list()` and `index(of:)` resolve against them.
@@ -579,8 +589,8 @@ struct AgentView: View {
                     .environment(\.findQuery, finding ? findQuery : "")
                     .environment(\.agentTitle, env?.agentTitle)
                     .environment(\.messageSender, env?.messageSender)
-                    .environment(\.foldedCompletions, displayCache.foldedCompletions)
-                    .environment(\.peerServers, displayCache.peerServers)
+                    .environment(\.foldedCompletions, shownDisplay.foldedCompletions)
+                    .environment(\.peerServers, shownDisplay.peerServers)
                     .environment(\.timelineRenderCache, displayCache.renders)
                     if hasNewerHistoryRows, let id = reading.historyWindow?.rows.last?.id {
                         Button("加载更多") { showMessage(id, preferLatest: true) }.frame(maxWidth: .infinity)

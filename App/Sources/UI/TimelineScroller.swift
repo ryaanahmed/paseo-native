@@ -113,6 +113,9 @@ extension TimelineScroller {
                 position.scrollTo(y: y)
             }
         }
+        #if DEBUG
+        TimelineFollowCounters.note("landed \(anchor.id) minY=\(viewport.frames[anchor.id].map { Int($0.minY.rounded()) } ?? -1)")
+        #endif
         return true
     }
 

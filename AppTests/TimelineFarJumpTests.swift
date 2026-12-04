@@ -110,10 +110,12 @@ import Testing
             var rowBodies: Int
             var scrolls: Int
             var mounted: Int
+            /// Timeline rows walked to build display items.
+            var displayRows: Int
 
             var description: String {
                 let ms = Double(hold.components.seconds) * 1_000 + Double(hold.components.attoseconds) / 1e15
-                return "done=\(done) passes=\(passes) hold=\(String(format: "%.0f", ms))ms rowBodies=\(rowBodies) scrolls=\(scrolls) mounted=\(mounted)"
+                return "done=\(done) passes=\(passes) hold=\(String(format: "%.0f", ms))ms rowBodies=\(rowBodies) scrolls=\(scrolls) mounted=\(mounted) displayRows=\(displayRows)"
             }
         }
 
@@ -133,7 +135,8 @@ import Testing
             await fixture.pump(.milliseconds(300))
             held = held && done()
             return Cost(done: held, passes: passes, hold: max(actionTime, fixture.longestHold), rowBodies: metrics.rows,
-                        scrolls: TimelineFollowCounters.scrolls, mounted: max(fixture.display.mostMounted, mounted))
+                        scrolls: TimelineFollowCounters.scrolls, mounted: max(fixture.display.mostMounted, mounted),
+                        displayRows: metrics.count(of: "displayRows"))
         }
 
         /// One wheel step and the 400 ms after it, in which the rest check may extend the window.
@@ -277,6 +280,31 @@ import Testing
             let s = try await Session(turns: 6_000)
             defer { s.close() }
             await jumpsFromEveryState(s, wheelRounds: 5)
+
+            // Case 10: a reply in a past turn is drawn in the folded list, so the jump stays on the
+            // live route. A tool row inside a turn summary is not: the jump opens the history window
+            // and lands that row at the inset. Returning walks the live list's change, not its rows.
+            let reply = s.target(back: 3_000)
+            let live = await s.measure("jump to a reply in a folded turn", { s.fixture.jump(to: reply.id) },
+                                       until: { s.landed(reply.marker) })
+            print("FARJUMP folded reply \(live)")
+            #expect(live.done && s.fixture.reading.historyWindow == nil)
+
+            let turn = s.turns - 1 - 3_100
+            let tool = "seq-\(turn * 5 + 2)"
+            let history = await s.measure("jump into a turn summary", { s.fixture.jump(to: tool) }, until: {
+                TimelineFollowCounters.log.contains { $0.hasPrefix("landed \(tool) ") }
+            })
+            let landing = TimelineFollowCounters.log.last { $0.hasPrefix("landed \(tool) ") } ?? "none"
+            print("FARJUMP folded history \(history) \(landing)")
+            #expect(history.done && s.fixture.reading.historyWindow != nil)
+            let minY = landing.split(separator: "=").last.flatMap { Int($0) }
+            #expect(minY.map { abs($0 - Int(TimelineLanding.inset)) <= 2 } ?? false, "\(TimelineFollowCounters.log)")
+
+            let back = await s.measure("return from the history window", { s.send() }, until: { s.gap < 32 })
+            print("FARJUMP folded return \(back)")
+            #expect(back.done && s.fixture.reading.historyWindow == nil)
+            #expect(back.displayRows <= 10, "display rows walked on the way back: \(back.displayRows)")
         }
     }
 
