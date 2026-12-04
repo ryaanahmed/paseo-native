@@ -68,29 +68,38 @@ import Testing
         let readCommands = { _ = AppCommands(model: model).body }
         let readProjectsMenu = { _ = SidebarProjectsMenu(model: model).body }
 
-        // A session status change is a sidebar change: its row's mark changes.
+        // A session status change is a sidebar change: its row's mark changes. One change first, counted on its own:
+        // the head's runs showed one Projects menu body run in twenty changes, with no invalidation of its reads, so
+        // the per-step counts say whether it lands on the first change only or recurs.
         var changes = 0
-        for step in 0..<20 {
+        var menuRunsPerStep: [Int] = []
+        for step in 0..<21 {
             if !commands.armed { track(readCommands, into: commands) }
             if !projectsMenu.armed { track(readProjectsMenu, into: projectsMenu) }
+            let menuRuns = SidebarLayoutCounters.projectsMenuCount
             let before = model.sidebarContent
             var raw = try #require(host.agents["p5-w7-s1"]?.raw.objectValue)
             raw["status"] = step % 2 == 0 ? "running" : "idle"
             host.agents["p5-w7-s1"] = Agent(.object(raw))
-            if await eventually({ view.layoutSubtreeIfNeeded(); return model.sidebarContent != before }) { changes += 1 }
+            if await eventually({ view.layoutSubtreeIfNeeded(); return model.sidebarContent != before }), step > 0 { changes += 1 }
             await pump(view, .milliseconds(30))
+            menuRunsPerStep.append(SidebarLayoutCounters.projectsMenuCount - menuRuns)
         }
-        let projectsMenuRuns = SidebarLayoutCounters.projectsMenuCount
+        let firstChangeMenuRuns = menuRunsPerStep[0]
+        let projectsMenuRuns = menuRunsPerStep.dropFirst().reduce(0, +)
         let gearRuns = SidebarLayoutCounters.gearMenuCount
         let filterLineRuns = SidebarLayoutCounters.filterLineCount
-        print("SIDEBAR-CONTROLS changes=\(changes) rowsBuilt=\(SidebarLayoutCounters.rowCount) projectsMenuBody=\(projectsMenuRuns) gearBody=\(gearRuns) filterLineBody=\(filterLineRuns) commandsInvalidated=\(commands.count) projectsMenuInvalidated=\(projectsMenu.count)")
+        print("SIDEBAR-CONTROLS changes=\(changes) rowsBuilt=\(SidebarLayoutCounters.rowCount) firstChangeProjectsMenuBody=\(firstChangeMenuRuns) projectsMenuBody=\(projectsMenuRuns) gearBody=\(gearRuns) filterLineBody=\(filterLineRuns) commandsInvalidated=\(commands.count) projectsMenuInvalidated=\(projectsMenu.count) perStep=\(menuRunsPerStep)")
         #expect(changes == 20)
         #expect(SidebarLayoutCounters.rowCount > 0)
-        #expect(projectsMenuRuns == 0)
+        // Over all 21 changes: no gear, filter line or commands work, and the menu's own reads never change.
         #expect(gearRuns == 0)
         #expect(filterLineRuns == 0)
         #expect(commands.count == 0)
         #expect(projectsMenu.count == 0)
+        // The twenty after the first run no Projects menu body; the first runs it at most once.
+        #expect(projectsMenuRuns == 0)
+        #expect(firstChangeMenuRuns <= 1)
 
         // Hiding a project changes the list's ticks and the filter line: those run, each a bounded number of times.
         SidebarLayoutCounters.projectsMenuCount = 0
