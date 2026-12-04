@@ -7,21 +7,38 @@ import Testing
     @Test func contentGrowthDoesNotCancelFollowButUserReadingDoes() {
         let bottom = TimelineFollowGeometry(offset: 600, height: 1000, viewport: 400)
         let grown = TimelineFollowGeometry(offset: 600, height: 1600, viewport: 400)
-        // 旧算法会在这一帧误判离底；新策略保持跟随。
+        // Growth during a scroll that reached the bottom and did not move up keeps following.
         #expect(!grown.nearBottom)
-        #expect(grown.following(after: bottom, wasFollowing: true, userDriven: false))
-        #expect(grown.following(after: bottom, wasFollowing: true, userDriven: true))
+        #expect(grown.followingAfterUserScroll(bottomOffset: 600))
+        #expect(!grown.followingAfterUserScroll(bottomOffset: nil))
+        // Moving up after reaching the bottom ends it.
         let up = TimelineFollowGeometry(offset: 400, height: 1600, viewport: 400)
-        #expect(!up.following(after: grown, wasFollowing: true, userDriven: true))
-        #expect(!grown.following(after: up, wasFollowing: false, userDriven: false))
+        #expect(!up.followingAfterUserScroll(bottomOffset: 600))
         let returned = TimelineFollowGeometry(offset: 1200, height: 1600, viewport: 400)
-        #expect(returned.following(after: up, wasFollowing: false, userDriven: true))
-        let again = TimelineFollowGeometry(offset: 1200, height: 2400, viewport: 400)
-        #expect(again.following(after: returned, wasFollowing: true, userDriven: false))
-        // 历史定位、窗口缩放不应自行改变跟随意图。
-        #expect(!returned.following(after: up, wasFollowing: false, userDriven: false))
-        let resized = TimelineFollowGeometry(offset: 1200, height: 1600, viewport: 250)
-        #expect(resized.following(after: returned, wasFollowing: true, userDriven: false))
+        #expect(returned.followingAfterUserScroll(bottomOffset: nil))
+        let partWay = TimelineFollowGeometry(offset: 800, height: 1600, viewport: 400)
+        #expect(!partWay.followingAfterUserScroll(bottomOffset: nil))
+        // Wheeled down to the bottom while output arrived: the rest is short, the scroll reached it.
+        let shortOfGrowth = TimelineFollowGeometry(offset: 1200, height: 1760, viewport: 400)
+        #expect(shortOfGrowth.followingAfterUserScroll(bottomOffset: 1200))
+        // Measured in the session view with its composer: at the bottom the offset plus the container
+        // reaches the content height; the composer's 144-point inset is not part of the distance.
+        let session = TimelineFollowGeometry(offset: 2_663_742.5, height: 2_664_299, viewport: 556)
+        #expect(abs(session.distanceFromBottom - 0.5) < 0.01 && session.nearBottom)
+    }
+
+    @Test func onlyScrollsThePersonMakesChangeFollow() {
+        #expect(TimelineUserScroll(from: .idle, to: .interacting) == .began)
+        #expect(TimelineUserScroll(from: .idle, to: .tracking) == .began)
+        #expect(TimelineUserScroll(from: .animating, to: .interacting) == .began)
+        #expect(TimelineUserScroll(from: .tracking, to: .interacting) == .neither)
+        #expect(TimelineUserScroll(from: .interacting, to: .decelerating) == .neither)
+        #expect(TimelineUserScroll(from: .decelerating, to: .idle) == .ended)
+        #expect(TimelineUserScroll(from: .interacting, to: .idle) == .ended)
+        #expect(TimelineUserScroll(from: .decelerating, to: .animating) == .ended)
+        // A programmatic scroll is not the person's.
+        #expect(TimelineUserScroll(from: .idle, to: .animating) == .neither)
+        #expect(TimelineUserScroll(from: .animating, to: .idle) == .neither)
     }
 
     @Test func nativeScrollViewFollowsRepeatedLargeGrowth() async throws {

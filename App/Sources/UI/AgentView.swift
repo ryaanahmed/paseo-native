@@ -36,6 +36,8 @@ struct AgentView: View {
     @State private var prependAnchor: TimelineReadingAnchor?
     @State private var pendingAnchor: TimelineReadingAnchor?
     @State private var scrollPosition = ScrollPosition(idType: String.self, edge: .bottom)
+    /// Counts jumps to the bottom (open, send, the chip, back to latest); each is one scroll.
+    @State private var bottomJumps = 0
     @State private var displayCache: DisplayItemCache
     /// One older page at a time.
     @State private var loadingOlder = false
@@ -229,12 +231,19 @@ struct AgentView: View {
         pendingJump = id
     }
 
+    /// Back to the newest message and following it: the follow modifier scrolls once, without
+    /// animation, and corrects a bounded number of times.
     private func returnToLatest() {
         reading.historyWindow = nil
         atBottom = true
         pendingAnchor = nil
         pendingJump = nil
-        scrollPosition.scrollTo(id: Self.bottomID, anchor: .bottom)
+        bottomJumps += 1
+    }
+
+    /// Follow holds only while nothing else positions the timeline.
+    private var followEnabled: Bool {
+        reading.historyWindow == nil && restoreOffset == nil && pendingJump == nil && pendingAnchor == nil && !loadingOlder
     }
 
     /// Built once per session view so the environment values below keep their identity.
@@ -530,18 +539,21 @@ struct AgentView: View {
             } message: { Text(actionError ?? "") }
             .defaultScrollAnchor(.bottom, for: .initialOffset)
             .defaultScrollAnchor(.bottom, for: .alignment)
-            .modifier(TimelineBottomFollow(following: $atBottom, position: $scrollPosition,
-                enabled: reading.historyWindow == nil && restoreOffset == nil &&
-                    pendingJump == nil && pendingAnchor == nil && !loadingOlder, bottomID: Self.bottomID))
-            // Sending a message always jumps to it.
+            .modifier(TimelineBottomFollow(following: $atBottom, position: $scrollPosition, enabled: followEnabled,
+                                           bottomID: Self.bottomID, jumps: bottomJumps, revision: displayedTimeline?.revision))
+            // Sending a message always jumps to it. Not animated: an animated scroll across a long lazy
+            // stack lays out rows it has never measured on every frame and lands on a stale estimate.
             .onChange(of: lastUserMessageId) { old, new in
                 guard old != nil, new != nil else { return }
-                withAnimation(.snappy(duration: 0.25)) { returnToLatest() }
+                returnToLatest()
             }
             // 可视高度：布局给滚动区的尺寸本身已不含工具栏和底部输入框，直接用，不再扣边距。
             // 不能用 onScrollGeometryChange 的 containerSize − contentInsets：内容不满一屏时 SwiftUI 为贴底把上方空白算进
             // 顶部内边距，和这里的 minHeight 互相影响会来回跳。
-            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { viewportHeight = $0 }
+            // Written only when it moved by more than a point, so sub-point layout noise does not re-run this body.
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
+                if abs(height - viewportHeight) > 1 { viewportHeight = height }
+            }
             .onScrollPhaseChange { _, phase in
                 if phase == .interacting {
                     userScrolled = true
@@ -555,9 +567,8 @@ struct AgentView: View {
                 guard nearTop, userScrolled else { return }
                 loadEarlier()
             }
-            .onScrollGeometryChange(for: TimelineGeometry.self) { g in
-                TimelineGeometry(offset: g.contentOffset.y, height: g.contentSize.height, viewport: g.containerSize.height)
-            } action: { _, geometry in
+            // Records where the list is for the tasks below; writes no view state and issues no scroll.
+            .onScrollGeometryChange(for: TimelineFollowGeometry.self) { TimelineFollowGeometry($0) } action: { _, geometry in
                 if SessionSwitchTrace.enabled, displayedTimeline?.isLoaded == true, geometry.viewport > 0 {
                     SessionSwitchTrace.mark(agentId, "contentGeometry", detail: "rows=\(displayedTimeline?.rows.count ?? 0) available=\(items.count)")
                     let generation = SessionSwitchTrace.generation(for: agentId)
@@ -565,10 +576,21 @@ struct AgentView: View {
                 }
                 viewport.offset = geometry.offset
                 viewport.height = geometry.viewport
-                if let offset = restoreOffset, geometry.viewport > 0, displayedTimeline?.isLoaded == true {
-                    restoreOffset = nil
-                    scrollPosition.scrollTo(y: min(offset, max(0, geometry.height - geometry.viewport)))
+                viewport.contentHeight = geometry.height
+            }
+            // A saved reading offset is restored once, when the session opens with its timeline loaded:
+            // from this task, after the scroll view has a size, never from a geometry callback.
+            .task(id: TimelineRestoreRequest(offset: restoreOffset, loaded: displayedTimeline?.isLoaded == true)) {
+                guard let offset = restoreOffset, displayedTimeline?.isLoaded == true else { return }
+                for _ in 0..<30 where viewport.height <= 0 {
+                    do { try await Task.sleep(for: .milliseconds(16)) } catch { return }
                 }
+                restoreOffset = nil
+                guard viewport.height > 0 else { return }
+                #if DEBUG
+                TimelineFollowCounters.scrolls += 1
+                #endif
+                scrollPosition.scrollTo(y: min(offset, max(0, viewport.contentHeight - viewport.height)))
             }
             .task(id: pendingAnchor) {
                 guard let anchor = pendingAnchor else { return }
@@ -579,12 +601,20 @@ struct AgentView: View {
                     do { try await Task.sleep(for: .milliseconds(16)) } catch { return }
                     guard viewport.height > 0, let frame = viewport.frames[anchor.id] else { continue }
                     let corrected = max(0, viewport.offset + frame.minY - anchor.top)
-                    if abs(corrected - viewport.offset) > 1 { scrollPosition.scrollTo(y: corrected) }
+                    if abs(corrected - viewport.offset) > 1 {
+                        #if DEBUG
+                        TimelineFollowCounters.scrolls += 1
+                        #endif
+                        scrollPosition.scrollTo(y: corrected)
+                    }
                 }
                 pendingAnchor = nil
             }
             .task(id: pendingJump) {
                 guard let id = pendingJump else { return }
+                #if DEBUG
+                TimelineFollowCounters.scrolls += 1
+                #endif
                 scrollPosition.scrollTo(id: id, anchor: .center)
                 pendingJump = nil
             }
@@ -610,7 +640,7 @@ struct AgentView: View {
                 // 「Scroll to bottom」 is a chip at the right end of the composer's chips row (was a round button at
                 // the window's far right edge).
                 .environment(\.scrollToBottom, atBottom && reading.historyWindow == nil ? nil : {
-                    withAnimation { returnToLatest() }
+                    returnToLatest()
                 })
             }
         }
@@ -990,10 +1020,9 @@ private struct GalleryInputs: Equatable {
     let scope: String?
 }
 
-private struct TimelineGeometry: Equatable {
-    let offset: CGFloat
-    let height: CGFloat
-    let viewport: CGFloat
+private struct TimelineRestoreRequest: Equatable {
+    let offset: CGFloat?
+    let loaded: Bool
 }
 
 struct TimelineNavigationTarget {

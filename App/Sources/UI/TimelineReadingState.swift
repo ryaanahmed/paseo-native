@@ -57,6 +57,7 @@ struct TimelineReadingAnchor: Equatable {
     var frames: [String: CGRect] = [:]
     var offset: CGFloat = 0
     var height: CGFloat = 0
+    var contentHeight: CGFloat = 0
     private(set) var lastAnchor: TimelineReadingAnchor?
 
     func record(_ frame: CGRect, for id: String) {
