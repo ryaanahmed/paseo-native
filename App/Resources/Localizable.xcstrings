@@ -592,16 +592,6 @@
         }
       }
     },
-    "%lld 个失败": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%lld failed"
-          }
-        }
-      }
-    },
     "%lld 个子代理": {
       "localizations": {
         "en": {

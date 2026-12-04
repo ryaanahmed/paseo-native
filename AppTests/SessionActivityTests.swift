@@ -86,13 +86,14 @@ import Testing
         #expect(SessionActivity.sum([Self.activity(Self.session("x"), workers)]).isEmpty)
     }
 
-    /// The labels in the sidebar's status order, and the total when no state has a count. The row's counts carry
-    /// only needs input and working; the Seats page and the composer pill still name failed workers.
+    /// The labels in the sidebar's status order, and the total when no state has a count. No label anywhere counts
+    /// failed workers.
     @Test func workerLabelNamesEachStateOrTheTotal() {
         let counts = SessionChildren.Counts(working: 8, failed: 1, needsInput: 2, total: 12)
-        #expect(WorkerCountsLabel.segments(counts).map(\.bucket) == [.needsInput, .failed, .running])
+        #expect(WorkerCountsLabel.segments(counts).map(\.bucket) == [.needsInput, .running])
         #expect(WorkerCountsLabel.segments(counts.runningAndWaiting).map(\.bucket) == [.needsInput, .running])
-        #expect(WorkerCountsLabel.segments(SessionChildren.Counts(total: 4)).isEmpty)
+        #expect(WorkerCountsLabel.segments(SessionChildren.Counts(failed: 3, total: 4)).isEmpty)
+        #expect(!WorkerCountsLabel.text(SessionChildren.Counts(failed: 3, total: 4)).contains("3"))
     }
 
     /// The host's sessions and child summaries feed the index the sidebar reads.
