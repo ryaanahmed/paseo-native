@@ -1,4 +1,5 @@
 import Foundation
+import Observation
 import Testing
 #if os(macOS)
 import AppKit
@@ -366,7 +367,8 @@ import SwiftUI
     static func page(state: SeatState?, sessions: [String: Agent] = [:], running: [String: Int] = [:],
                      conversations: [InboxConversation] = [], checks: [String: SeatCheck] = [:],
                      confirming: String? = nil) -> SeatsPageContent {
-        SeatsPage.content(state: state, stateError: nil, readAt: nil, inboxSeats: [], conversations: conversations,
+        SeatsPage.content(state: state, progress: SeatsPage.progress(state), stateError: nil, readAt: nil, inboxSeats: [],
+                          conversations: conversations,
                           checks: checks, confirming: confirming,
                           session: { id in id.flatMap { sessions[$0] }.map { (serverId: "winbox", agent: $0) } },
                           runningWorkers: { running[$0.agentId] ?? 0 }, now: now)
@@ -419,6 +421,8 @@ import SwiftUI
         #expect(tooling.conversations.map(\.id) == ["w-2"])
         #expect(tooling.plans.map(\.stale) == [[]])
         #expect(tooling.plans[0].staleHeading == String(localized: "Results not yet written into the plan", bundle: AppBuild.resources))
+        // This readout predates `progress`: no plan shows any.
+        #expect(page.cards.flatMap(\.plans).allSatisfy { $0.progress == nil })
     }
 
     @Test func theCheckAndItsFailureShowOnTheirSeat() throws {
@@ -472,6 +476,223 @@ import SwiftUI
         host.childSummaries["w"] = nil
         try? await Task.sleep(for: .milliseconds(200))
         #expect(model.seatsPage.cards[0].runningWorkers == 1)
+    }
+}
+
+/// Each bound plan's progress: decoded from the readout, derived once per readout into the page's lines.
+@MainActor @Suite struct SeatProgressTests {
+    /// Engine's readout of 4 December 14:20, trimmed to its progress: the command-calls folder of eight files (no
+    /// `progressTotal` yet), one of them with 14 parents, and a file plan with rows landed but not marked.
+    static let engineReadout = """
+    { "schema": "seat.state.v1", "seats": [
+      { "seat": "Engine", "agentId": "engine", "plans": [
+        { "root": "StrengthArchitect-/docs/plans/engine-command-calls", "kind": "directory", "staleRows": [],
+          "progress": [
+            {"file":"docs/plans/engine-command-calls/STATUS.md","onMain":0,"atGate":0,"running":36,"notStarted":33,"rows":[],"onMainUnmarked":[]},
+            {"file":"docs/plans/engine-command-calls/designs/build-result-whole.md","onMain":0,"atGate":0,"running":0,"notStarted":3,"rows":[],"onMainUnmarked":[]},
+            {"file":"docs/plans/engine-command-calls/designs/catalogue-admission.md","onMain":0,"atGate":0,"running":0,"notStarted":7,"rows":[],"onMainUnmarked":[]},
+            {"file":"docs/plans/engine-command-calls/lifetimes-runbook.md","onMain":46,"atGate":0,"running":2,"notStarted":1,"rows":[],"onMainUnmarked":[]},
+            {"file":"docs/plans/engine-command-calls/step2-plans-runbook.md","onMain":90,"atGate":1,"running":10,"notStarted":4,
+             "rows":[{"row":"D2","pieces":{"onMain":0,"atGate":1,"running":6,"notStarted":1}},{"row":"D2.F","pieces":{"onMain":0,"atGate":0,"running":3,"notStarted":0}}],
+             "onMainUnmarked":["D2-readers-selected-positions","D2-readers-accepted-rows","D2-readers-accessory-operands","D2-readers-session-regulation","D2-readers-finish-source","D2-readers-full-finish","D2-readers-scheme-source","D2-readers-identity-interning","D2-readers-revision-source"]},
+            {"file":"docs/plans/engine-command-calls/step3-staging-runbook.md","onMain":16,"atGate":0,"running":0,"notStarted":0,"rows":[],"onMainUnmarked":[]},
+            {"file":"docs/plans/engine-command-calls/step4-build-interior-runbook.md","onMain":72,"atGate":0,"running":4,"notStarted":0,"rows":[],"onMainUnmarked":["I9"]},
+            {"file":"docs/plans/engine-command-calls/step5-reply-runbook.md","onMain":108,"atGate":3,"running":8,"notStarted":50,
+             "rows":[{"row":"E10-sink","pieces":{"onMain":21,"atGate":2,"running":0,"notStarted":7}},{"row":"E10-build-admission","pieces":{"onMain":2,"atGate":0,"running":0,"notStarted":1}},
+                     {"row":"E10-accessory-choice","pieces":{"onMain":2,"atGate":0,"running":0,"notStarted":1}},{"row":"E10-athlete-facts","pieces":{"onMain":8,"atGate":0,"running":0,"notStarted":1}},
+                     {"row":"E10-build-output","pieces":{"onMain":10,"atGate":1,"running":3,"notStarted":5}},{"row":"E10-calendar","pieces":{"onMain":6,"atGate":0,"running":0,"notStarted":3}},
+                     {"row":"E10-member-writer","pieces":{"onMain":3,"atGate":0,"running":0,"notStarted":1}},{"row":"E10-catalogue","pieces":{"onMain":4,"atGate":0,"running":0,"notStarted":0}},
+                     {"row":"E10-off-plan","pieces":{"onMain":1,"atGate":0,"running":0,"notStarted":1}},{"row":"E10-revision-assembly","pieces":{"onMain":1,"atGate":0,"running":0,"notStarted":1}},
+                     {"row":"E10-review-restores","pieces":{"onMain":5,"atGate":0,"running":0,"notStarted":0}},{"row":"E10-revision-edits","pieces":{"onMain":3,"atGate":0,"running":0,"notStarted":2}},
+                     {"row":"E10-safety","pieces":{"onMain":0,"atGate":0,"running":0,"notStarted":2}},{"row":"E10-work-safety","pieces":{"onMain":1,"atGate":0,"running":0,"notStarted":1}}],
+             "onMainUnmarked":["E10","E10-membership"]} ] },
+        { "root": "StrengthArchitect-/docs/plans/engine-small-work.md", "kind": "file", "staleRows": [],
+          "progress": [ {"file":"docs/plans/engine-small-work.md","onMain":185,"atGate":2,"running":11,"notStarted":13,"rows":[],"onMainUnmarked":["R53","T6","V6","T6"]} ] },
+        { "root": "StrengthArchitect-/docs/plans/database-shape.md", "kind": "file", "staleRows": [],
+          "progress": [ {"file":"docs/plans/database-shape.md","onMain":23,"atGate":0,"running":0,"notStarted":3,"rows":[],"onMainUnmarked":[]} ] } ] } ] }
+    """
+
+    static func engine() throws -> SeatRecord {
+        try #require(SeatState(try JSONValue.parse(Self.engineReadout))?.seats.first)
+    }
+
+    static func text(_ onMain: Int, of total: Int, atGate: Int = 0, running: Int = 0) -> String {
+        var parts = [String(localized: "\(onMain) of \(total) on main", bundle: AppBuild.resources)]
+        if atGate > 0 { parts.append(String(localized: "\(atGate) at the gate", bundle: AppBuild.resources)) }
+        if running > 0 { parts.append(String(localized: "\(running) running", bundle: AppBuild.resources)) }
+        return parts.joined(separator: " · ")
+    }
+
+    // MARK: Decoding
+
+    @Test func decodesEachFileItsParentsAndTheUnmarkedRows() throws {
+        let plans = try Self.engine().plans
+        let files = try #require(plans[0].progress)
+        #expect(files.count == 8)
+        #expect(plans[0].progressTotal == nil)
+        let step5 = files[7]
+        #expect(step5.file == "docs/plans/engine-command-calls/step5-reply-runbook.md")
+        #expect(step5.counts == SeatProgressCounts(onMain: 108, atGate: 3, running: 8, notStarted: 50))
+        #expect(step5.rows.count == 14)
+        #expect(step5.rows[0] == SeatRowProgress(row: "E10-sink", pieces: SeatProgressCounts(onMain: 21, atGate: 2, running: 0, notStarted: 7)))
+        #expect(step5.onMainUnmarked == ["E10", "E10-membership"])
+        #expect(files[4].onMainUnmarked.count == 9)
+    }
+
+    @Test func everyProgressFieldMayBeMissing() throws {
+        let plans = try #require(SeatRecord(try JSONValue.parse("""
+        { "seat": "Engine", "plans": [
+            { "root": "a", "kind": "directory" },
+            { "root": "b.md", "kind": "file", "progressTotal": { "onMain": 3, "notStarted": 1 },
+              "progress": [ { "file": "docs/plans/b.md", "running": 2 },
+                            { "onMain": 1 },
+                            { "file": "docs/plans/c.md", "onMain": 1, "rows": [ { "row": "C1", "onMain": 1, "atGate": 1 }, { "pieces": {} } ] } ] } ] }
+        """))).plans
+        // An older readout: neither field.
+        #expect(plans[0].progress == nil)
+        #expect(plans[0].progressTotal == nil)
+        // A total lacking counts reads them as 0; a file lacking its lists reads them as empty; a file without a
+        // name and a row without an ID are dropped; a row's counts beside its ID are read when `pieces` is missing.
+        #expect(plans[1].progressTotal == SeatProgressCounts(onMain: 3, notStarted: 1))
+        #expect(plans[1].progress == [
+            SeatFileProgress(file: "docs/plans/b.md", counts: SeatProgressCounts(running: 2)),
+            SeatFileProgress(file: "docs/plans/c.md", counts: SeatProgressCounts(onMain: 1),
+                             rows: [SeatRowProgress(row: "C1", pieces: SeatProgressCounts(onMain: 1, atGate: 1))]),
+        ])
+    }
+
+    // MARK: The whole plan's counts
+
+    @Test func theTotalIsTheReadoutsElseTheOneFileElseTheFilesButStatus() throws {
+        let plans = try Self.engine().plans
+        // Several files, no total: the seven files but STATUS.md.
+        #expect(SeatsPage.totalCounts(plans[0]) == SeatProgressCounts(onMain: 332, atGate: 4, running: 24, notStarted: 65))
+        // One file, no total: that file.
+        #expect(SeatsPage.totalCounts(plans[1]) == SeatProgressCounts(onMain: 185, atGate: 2, running: 11, notStarted: 13))
+        // The readout's total wins over the files.
+        let given = SeatProgressCounts(onMain: 300, atGate: 4, running: 24, notStarted: 60)
+        let withTotal = SeatPlan(root: plans[0].root, kind: .directory, progress: plans[0].progress, progressTotal: given)
+        #expect(SeatsPage.totalCounts(withTotal) == given)
+        // No progress at all: nothing; an empty list: nothing.
+        #expect(SeatsPage.totalCounts(SeatPlan(root: "a", kind: .directory)) == nil)
+        #expect(SeatsPage.totalCounts(SeatPlan(root: "a", kind: .directory, progress: [])) == nil)
+    }
+
+    // MARK: The derived lines
+
+    @Test func theCountsNameOnlyTheStatesThatHaveRows() {
+        #expect(SeatsPage.progressText(SeatProgressCounts(onMain: 108, atGate: 2, running: 8, notStarted: 51))
+                == Self.text(108, of: 169, atGate: 2, running: 8))
+        #expect(SeatsPage.progressText(SeatProgressCounts(onMain: 23, notStarted: 3)) == Self.text(23, of: 26))
+        #expect(SeatsPage.progressText(SeatProgressCounts(onMain: 4, running: 1)) == Self.text(4, of: 5, running: 1))
+        #expect(SeatsPage.progressText(SeatProgressCounts(notStarted: 2)) == Self.text(0, of: 2))
+    }
+
+    @Test func theBarFillsItsWidthAndEveryStateWithRowsShows() {
+        func sum(_ bar: SeatProgressBar) -> CGFloat { bar.onMain + bar.atGate + bar.running + bar.notStarted }
+        let even = SeatsPage.progressBar(SeatProgressCounts(onMain: 1, atGate: 1, running: 1, notStarted: 1))
+        #expect(even == SeatProgressBar(onMain: 30, atGate: 30, running: 30, notStarted: 30))
+        // 2 at the gate of 425 would be half a point; it gets the minimum, taken off the widest.
+        let engine = SeatsPage.progressBar(SeatProgressCounts(onMain: 332, atGate: 2, running: 24, notStarted: 67))
+        #expect(engine.atGate == SeatsPage.barMinimum)
+        #expect(abs(sum(engine) - SeatsPage.barWidth) < 0.001)
+        #expect(engine.onMain < SeatsPage.barWidth * 332 / 425)
+        let done = SeatsPage.progressBar(SeatProgressCounts(onMain: 16))
+        #expect(done == SeatProgressBar(onMain: SeatsPage.barWidth))
+        #expect(SeatsPage.progressBar(SeatProgressCounts()) == SeatProgressBar())
+    }
+
+    @Test func aFolderPlanHasItsTotalTheUnmarkedRowsAndEachFile() throws {
+        let progress = try #require(SeatsPage.planProgress(try Self.engine().plans[0]))
+        #expect(progress.total.text == Self.text(332, of: 425, atGate: 4, running: 24))
+        #expect(progress.total.bar == SeatsPage.progressBar(SeatProgressCounts(onMain: 332, atGate: 4, running: 24, notStarted: 65)))
+        // Nine in step 2, one in step 4, two in step 5, named on hover file by file.
+        #expect(progress.unmarked == String(localized: "\(12) rows landed, plan not updated", bundle: AppBuild.resources))
+        #expect(progress.unmarkedRows == """
+        step2-plans-runbook.md: D2-readers-selected-positions, D2-readers-accepted-rows, D2-readers-accessory-operands, \
+        D2-readers-session-regulation, D2-readers-finish-source, D2-readers-full-finish, D2-readers-scheme-source, \
+        D2-readers-identity-interning, D2-readers-revision-source
+        step4-build-interior-runbook.md: I9
+        step5-reply-runbook.md: E10, E10-membership
+        """)
+        #expect(progress.filesLabel == String(localized: "\(8) files", bundle: AppBuild.resources))
+
+        // Every file in the readout's order, named under the folder and opened from the workspace root.
+        #expect(progress.files.map(\.name) == ["STATUS.md", "designs/build-result-whole.md", "designs/catalogue-admission.md",
+                                               "lifetimes-runbook.md", "step2-plans-runbook.md", "step3-staging-runbook.md",
+                                               "step4-build-interior-runbook.md", "step5-reply-runbook.md"])
+        #expect(progress.files[7].path == "StrengthArchitect-/docs/plans/engine-command-calls/step5-reply-runbook.md")
+        #expect(progress.files[7].line.text == Self.text(108, of: 169, atGate: 3, running: 8))
+        #expect(progress.files[5].line.text == Self.text(16, of: 16))
+
+        // Parents neither all on main nor all not started: both of step 2's, 11 of step 5's 14.
+        #expect(progress.files[4].parents.map(\.row) == ["D2", "D2.F"])
+        #expect(progress.files[7].parents.map(\.row) == ["E10-sink", "E10-build-admission", "E10-accessory-choice",
+                                                         "E10-athlete-facts", "E10-build-output", "E10-calendar",
+                                                         "E10-member-writer", "E10-off-plan", "E10-revision-assembly",
+                                                         "E10-revision-edits", "E10-work-safety"])
+        #expect(progress.files[7].parents[0].line.text == Self.text(21, of: 30, atGate: 2))
+        #expect(progress.files.filter { $0.parents.isEmpty }.count == 6)
+    }
+
+    @Test func aFilePlanHasOneLineAndNoDisclosure() throws {
+        let plans = try Self.engine().plans
+        let small = try #require(SeatsPage.planProgress(plans[1]))
+        #expect(small.total.text == Self.text(185, of: 211, atGate: 2, running: 11))
+        // T6 is listed twice and counted once.
+        #expect(small.unmarked == String(localized: "\(3) rows landed, plan not updated", bundle: AppBuild.resources))
+        #expect(small.unmarkedRows == "R53, T6, V6")
+        #expect(small.filesLabel == nil)
+        #expect(small.files.isEmpty)
+        // Nothing unmarked: no warning.
+        let database = try #require(SeatsPage.planProgress(plans[2]))
+        #expect(database.total.text == Self.text(23, of: 26))
+        #expect(database.unmarked == nil)
+        #expect(SeatsPage.unmarkedText(1) == String(localized: "1 row landed, plan not updated", bundle: AppBuild.resources))
+    }
+
+    @Test func aPlanWithoutProgressOrRowsShowsNothing() {
+        #expect(SeatsPage.planProgress(SeatPlan(root: "a", kind: .directory)) == nil)
+        #expect(SeatsPage.planProgress(SeatPlan(root: "a.md", kind: .file,
+                                                progress: [SeatFileProgress(file: "docs/plans/a.md", counts: SeatProgressCounts())])) == nil)
+        // A file outside the folder keeps its whole path and opens nothing.
+        let outside = SeatsPage.fileLine(SeatFileProgress(file: "docs/elsewhere/x.md", counts: SeatProgressCounts(onMain: 1)),
+                                         plan: SeatPlan(root: "docs/plans/streams", kind: .directory))
+        #expect(outside.name == "docs/elsewhere/x.md")
+        #expect(outside.path == nil)
+        // A workspace folder whose files are named from the same root.
+        let inside = SeatsPage.fileLine(SeatFileProgress(file: "docs/plans/streams/engine-status.md", counts: SeatProgressCounts(onMain: 1)),
+                                        plan: SeatPlan(root: "docs/plans/streams/", kind: .directory))
+        #expect(inside.path == "docs/plans/streams/engine-status.md")
+    }
+
+    /// The store derives the lines when a readout differs and clears them with the readout; the page's blocks carry
+    /// them on their plans.
+    @Test func theStoreDerivesTheLinesOncePerReadout() async throws {
+        let seats = SeatsModel()
+        let plugin = FakeInboxPlugin(["seat_state": try JSONValue.parse(Self.engineReadout)])
+        await seats.refresh(client: InboxClient(transport: plugin))
+        let expected = SeatsPage.progress(seats.state)
+        #expect(expected.count == 3)
+        #expect(seats.planProgress == expected)
+
+        // The same readout again notifies no reader of the lines.
+        nonisolated(unsafe) var notified = false
+        withObservationTracking { _ = seats.planProgress } onChange: { notified = true }
+        await seats.refresh(client: InboxClient(transport: plugin))
+        #expect(!notified)
+
+        let page = SeatsPage.content(state: seats.state, progress: seats.planProgress, stateError: nil, readAt: nil,
+                                     inboxSeats: [], conversations: [], checks: [:], confirming: nil,
+                                     session: { _ in nil }, runningWorkers: { _ in 0 }, now: SeatCardTests.now)
+        #expect(page.cards[0].plans.map(\.progress) == [
+            expected[SeatsPage.progressKey(seat: "Engine", root: "StrengthArchitect-/docs/plans/engine-command-calls")],
+            expected[SeatsPage.progressKey(seat: "Engine", root: "StrengthArchitect-/docs/plans/engine-small-work.md")],
+            expected[SeatsPage.progressKey(seat: "Engine", root: "StrengthArchitect-/docs/plans/database-shape.md")],
+        ])
+
+        await seats.refresh(client: nil)
+        #expect(seats.planProgress.isEmpty)
     }
 }
 
@@ -668,6 +889,105 @@ import SwiftUI
         if let out = ProcessInfo.processInfo.environment["PASEO_SEATS_PNG"] {
             scroll.contentView.scroll(to: .zero)
             view.layoutSubtreeIfNeeded()
+            let bitmap = try #require(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+            view.cacheDisplay(in: view.bounds, to: bitmap)
+            try #require(bitmap.representation(using: .png, properties: [:])).write(to: URL(fileURLWithPath: out))
+        }
+    }
+}
+
+/// The Seats page with Engine's progress, in the real views, in a window that never shows.
+@MainActor @Suite(.serialized) struct SeatsProgressLayoutTests {
+    func pump(_ view: NSView, _ duration: Duration) async {
+        let deadline = ContinuousClock.now.advanced(by: duration)
+        repeat {
+            view.layoutSubtreeIfNeeded()
+            try? await Task.sleep(for: .milliseconds(10))
+        } while ContinuousClock.now < deadline
+    }
+
+    /// Once the blocks are drawn, an update to a session that is no seat runs no body of the page; an update to the
+    /// seat's own session runs its block and not its plans' progress.
+    @Test func anUnrelatedUpdateRunsNoBodyOfThePage() async throws {
+        let host = InboxConversationTests.host()
+        host.agents["engine"] = InboxModelTests.session("engine", ["status": "running"])
+        host.agents["other"] = InboxModelTests.session("other", ["status": "idle", "title": "Other"])
+        let model = AppModel(testHosts: [host])
+        let plugin = FakeInboxPlugin(["list": InboxModelTests.listJSON([("w-1", "waiting_on_you")]),
+                                      "seat_state": try JSONValue.parse(SeatProgressTests.engineReadout)])
+        await model.inbox.refresh(target: host.id, client: InboxClient(transport: plugin))
+        await model.seats.refresh(client: InboxClient(transport: plugin))
+
+        let window = offscreenWindow(contentRect: NSRect(x: 0, y: 0, width: 1000, height: 700), styleMask: [.borderless])
+        window.isReleasedWhenClosed = false
+        let view = NSHostingView(rootView: SeatsView().environment(model).frame(width: 1000, height: 700))
+        view.sizingOptions = []
+        window.contentView = view
+        view.frame = NSRect(x: 0, y: 0, width: 1000, height: 700)
+        defer { window.contentView = nil; window.close(); DailyUseBodyCounters.counts = nil }
+
+        DailyUseBodyCounters.counts = .init()
+        #expect(await InboxConversationTests.until {
+            view.layoutSubtreeIfNeeded()
+            return model.seatsPage.cards.first?.plans.compactMap(\.progress).count == 3
+        })
+        await pump(view, .milliseconds(300))
+        // Engine's three plans drew their progress.
+        #expect((DailyUseBodyCounters.counts?.seatPlanProgress ?? 0) >= 3)
+        let page = model.seatsPage
+
+        DailyUseBodyCounters.counts = .init()
+        host.agents["other"] = InboxModelTests.session("other", ["status": "running", "title": "Other"])
+        host.agents["newcomer"] = InboxModelTests.session("newcomer", ["status": "running"])
+        await pump(view, .milliseconds(400))
+        let unrelated = DailyUseBodyCounters.counts ?? .init()
+        #expect(unrelated.seatCards == 0)
+        #expect(unrelated.seatCard == 0)
+        #expect(unrelated.seatPlanProgress == 0)
+        #expect(model.seatsPage == page)
+
+        // The seat's own turn ending redraws its block, and its progress, whose inputs are the same, not again.
+        DailyUseBodyCounters.counts = .init()
+        host.agents["engine"] = InboxModelTests.session("engine")
+        await pump(view, .milliseconds(400))
+        let own = DailyUseBodyCounters.counts ?? .init()
+        #expect(own.seatCard > 0)
+        #expect(own.seatPlanProgress == 0)
+
+        if let out = ProcessInfo.processInfo.environment["PASEO_SEATPROGRESS_PAGE_PNG"] {
+            let bitmap = try #require(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+            view.cacheDisplay(in: view.bounds, to: bitmap)
+            try #require(bitmap.representation(using: .png, properties: [:])).write(to: URL(fileURLWithPath: out))
+        }
+    }
+
+    /// The disclosure opened: every file and its parents still being built lay out, and the layout settles.
+    @Test func theOpenDisclosureDrawsEachFileAndItsParents() async throws {
+        let progress = try #require(SeatsPage.planProgress(try SeatProgressTests.engine().plans[0]))
+        let model = AppModel(testHosts: [])
+        // Counted from before the view is mounted: the hosting view draws as it is attached.
+        DailyUseBodyCounters.counts = .init()
+        let window = offscreenWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 600), styleMask: [.borderless])
+        window.isReleasedWhenClosed = false
+        let root = SeatPlanProgressView(progress: progress, seatAgentId: "engine", showsFiles: true)
+            .padding(20).frame(width: 900, height: 600, alignment: .topLeading).background(Theme.surface0)
+        let view = NSHostingView(rootView: root.environment(model))
+        view.sizingOptions = []
+        window.contentView = view
+        view.frame = NSRect(x: 0, y: 0, width: 900, height: 600)
+        defer { window.contentView = nil; window.close(); DailyUseBodyCounters.counts = nil }
+
+        let started = Date()
+        await pump(view, .milliseconds(300))
+        #expect(Date().timeIntervalSince(started) < 5)
+        // Eight files and their 13 parents.
+        #expect((DailyUseBodyCounters.counts?.seatProgressRows ?? 0) >= 21)
+        // Laid out, it holds still.
+        DailyUseBodyCounters.counts = .init()
+        await pump(view, .milliseconds(200))
+        #expect(DailyUseBodyCounters.counts?.seatPlanProgress == 0)
+
+        if let out = ProcessInfo.processInfo.environment["PASEO_SEATPROGRESS_PNG"] {
             let bitmap = try #require(view.bitmapImageRepForCachingDisplay(in: view.bounds))
             view.cacheDisplay(in: view.bounds, to: bitmap)
             try #require(bitmap.representation(using: .png, properties: [:])).write(to: URL(fileURLWithPath: out))

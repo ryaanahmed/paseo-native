@@ -15,8 +15,8 @@ extension AppModel {
         })
         let preferred = inbox.hostId
         return SeatsPage.content(
-            state: seats.state, stateError: seats.stateError, readAt: seats.readAt, inboxSeats: inbox.list.seats,
-            conversations: inbox.list.conversations, checks: seats.checks, confirming: seats.confirmingCheck,
+            state: seats.state, progress: seats.planProgress, stateError: seats.stateError, readAt: seats.readAt,
+            inboxSeats: inbox.list.seats, conversations: inbox.list.conversations, checks: seats.checks, confirming: seats.confirmingCheck,
             session: { SeatsPage.session(agentId: $0, hosts: hostAgents, preferred: preferred) },
             runningWorkers: { ref in
                 var counts = workers[ref.serverId + "|" + ref.agentId] ?? SessionChildren.Counts()
@@ -105,11 +105,11 @@ extension AppModel {
     }
 
     /// Opens a file on the inbox's host as a file tab: a relative path, as the readout gives plans, is taken from
-    /// the seat session's directory. The tab opens in the seat's workspace, else in the host workspace whose
-    /// directory holds it.
-    func openSeatFile(_ raw: String, of card: SeatCard) {
+    /// the directory of the seat session `seatAgentId`. The tab opens in the seat's workspace, else in the host
+    /// workspace whose directory holds it.
+    func openSeatFile(_ raw: String, seatAgentId: String?) {
         guard let host = inboxHost else { return }
-        let seat = card.agentId.flatMap { host.agents[$0] }
+        let seat = seatAgentId.flatMap { host.agents[$0] }
         let (path, line) = inboxFilePath(raw, base: seat?.cwd)
         guard path.hasPrefix("/") else { return }
         let workspaceId = seat?.workspaceId ?? host.workspaces.values

@@ -5,7 +5,8 @@ import PaseoKit
 // The Seats page's state: the `seat_state` readout from the `sa-inbox` plugin, read every minute while the page
 // is in front and every two minutes otherwise, the worker lookup built from it, and each seat's plan check. The
 // page itself is one finished value per seat, derived by `SeatsPage.content` from the readout and what the client
-// already holds (the seat's session, its workers, its inbox conversations), so its views only draw.
+// already holds (the seat's session, its workers, its inbox conversations), so its views only draw. Each plan's
+// progress lines depend on the readout alone and are derived once per readout, in `SeatsModel.refresh`.
 
 /// A seat's live state, from its session.
 enum SeatActivity: Equatable {
@@ -72,6 +73,60 @@ struct SeatPlanLine: Identifiable, Equatable {
     let staleHeading: String
     /// Empty when the plan has none or the readout has no `staleRows`; the view then shows nothing extra.
     let stale: [SeatStaleLine]
+    /// Nil when the readout has no progress for the plan or the plan has no rows; the view then shows nothing.
+    let progress: SeatPlanProgress?
+}
+
+/// A bound plan's progress as the page draws it: the whole plan's bar and counts, the rows whose work landed while
+/// the plan does not say so, and for a plan of several files each file's line behind a disclosure.
+struct SeatPlanProgress: Equatable {
+    let total: SeatProgressLine
+    /// "3 rows landed, plan not updated"; nil when every row the records put on main is marked so.
+    let unmarked: String?
+    /// The warning's hover text: the unmarked row IDs, one line per file for a plan of several files.
+    let unmarkedRows: String
+    /// "8 files", the disclosure's label; nil for a plan of one file, which has no per-file lines.
+    let filesLabel: String?
+    /// Empty for a plan of one file.
+    let files: [SeatFileProgressLine]
+}
+
+/// One count line: the bar's widths and the counts in words.
+struct SeatProgressLine: Equatable {
+    let bar: SeatProgressBar
+    /// "108 of 169 on main · 2 at the gate · 8 running"; a state with no rows is left out, and not started is
+    /// what remains.
+    let text: String
+}
+
+/// The bar's four segments in points, left to right. A state with rows is at least `SeatsPage.barMinimum` wide so
+/// two rows at the gate show; the four add up to `SeatsPage.barWidth`.
+struct SeatProgressBar: Equatable {
+    var onMain: CGFloat = 0
+    var atGate: CGFloat = 0
+    var running: CGFloat = 0
+    var notStarted: CGFloat = 0
+}
+
+/// One plan file under the disclosure, with its parents still being built.
+struct SeatFileProgressLine: Identifiable, Equatable {
+    var id: String { file }
+    /// As the readout names it.
+    let file: String
+    /// The file's path under the plan folder: "step5-reply-runbook.md", "designs/c5-design.md".
+    let name: String
+    /// The file a click opens, relative to the workspace root as plan roots are; nil when the file does not sit
+    /// under the plan's folder.
+    let path: String?
+    let line: SeatProgressLine
+    /// Its rows built in pieces that are neither all on main nor all not started, in the readout's order.
+    let parents: [SeatParentProgressLine]
+}
+
+struct SeatParentProgressLine: Identifiable, Equatable {
+    var id: String { row }
+    let row: String
+    let line: SeatProgressLine
 }
 
 struct SeatPlanLink: Identifiable, Equatable {
@@ -133,8 +188,10 @@ enum SeatsPage {
 
     /// The page from its inputs. `session` finds a seat's session by agent id; `runningWorkers` counts a session's
     /// running workers. Runs once per change of what it reads, never in a view's `body`.
-    static func content(state: SeatState?, stateError: String?, readAt: Date?, inboxSeats: [InboxSeat],
-                        conversations: [InboxConversation], checks: [String: SeatCheck], confirming: String?,
+    /// `progress` is `SeatsPage.progress(state)`, derived once per readout.
+    static func content(state: SeatState?, progress: [String: SeatPlanProgress], stateError: String?, readAt: Date?,
+                        inboxSeats: [InboxSeat], conversations: [InboxConversation], checks: [String: SeatCheck],
+                        confirming: String?,
                         session: (String?) -> (serverId: String, agent: Agent)?, runningWorkers: (AgentRef) -> Int,
                         now: Date) -> SeatsPageContent {
         let cards = seats(state: state, inboxSeats: inboxSeats).map { seat in
@@ -147,7 +204,9 @@ enum SeatsPage {
                     ?? String(localized: "no session", bundle: AppBuild.resources),
                 runningWorkers: running, workers: workersText(running),
                 conversations: conversationLines(seat: seat.name, conversations: conversations),
-                plans: (seat.record?.plans ?? []).map { planLine($0, now: now) },
+                plans: (seat.record?.plans ?? []).map {
+                    planLine($0, progress: progress[progressKey(seat: seat.name, root: $0.root)], now: now)
+                },
                 check: checkButton(checks[seat.name], confirming: confirming == seat.name, now: now),
                 checkError: checkError(checks[seat.name]))
         }
@@ -223,7 +282,7 @@ enum SeatsPage {
     }
 
     /// A plan's line: a file opens itself; a folder offers its STATUS.md and README.md.
-    static func planLine(_ plan: SeatPlan, now: Date) -> SeatPlanLine {
+    static func planLine(_ plan: SeatPlan, progress: SeatPlanProgress?, now: Date) -> SeatPlanLine {
         let folder = plan.root.hasSuffix("/") ? String(plan.root.dropLast()) : plan.root
         let links = plan.kind == .directory
             ? ["STATUS.md", "README.md"].map { SeatPlanLink(title: $0, path: folder + "/" + $0) }
@@ -237,7 +296,120 @@ enum SeatsPage {
                           runDirectory: row.runDirectory)
         }
         return SeatPlanLine(root: plan.root, name: rootName(plan), namePath: plan.kind == .file ? plan.root : nil,
-                            links: links, staleHeading: heading, stale: stale)
+                            links: links, staleHeading: heading, stale: stale, progress: progress)
+    }
+
+    // MARK: Progress
+
+    /// The bar's width in points.
+    static let barWidth: CGFloat = 120
+    /// The least width of a state that has rows.
+    static let barMinimum: CGFloat = 2
+
+    static func progressKey(seat: String, root: String) -> String { seat + "|" + root }
+
+    /// Every bound plan's progress by `progressKey`. Runs once per readout that differs from the last; a plan the
+    /// readout gives no progress for, or no rows, has no entry.
+    static func progress(_ state: SeatState?) -> [String: SeatPlanProgress] {
+        var result: [String: SeatPlanProgress] = [:]
+        for seat in state?.seats ?? [] {
+            for plan in seat.plans {
+                if let progress = planProgress(plan) { result[progressKey(seat: seat.seat, root: plan.root)] = progress }
+            }
+        }
+        return result
+    }
+
+    /// The whole plan's counts: `progressTotal` when the readout has it; else the one file's counts; else the sum of
+    /// the files but STATUS.md, whose rows summarise the runbooks' and would count them twice. Nil without either.
+    static func totalCounts(_ plan: SeatPlan) -> SeatProgressCounts? {
+        if let total = plan.progressTotal { return total }
+        guard let files = plan.progress, !files.isEmpty else { return nil }
+        if files.count == 1 { return files[0].counts }
+        return files.filter { ($0.file as NSString).lastPathComponent != "STATUS.md" }
+            .reduce(SeatProgressCounts()) { $0 + $1.counts }
+    }
+
+    /// The plan's progress lines, or nil when the readout has no progress for it or it has no rows.
+    static func planProgress(_ plan: SeatPlan) -> SeatPlanProgress? {
+        guard let total = totalCounts(plan), total.total > 0 else { return nil }
+        let files = plan.progress ?? []
+
+        // The rows the records put on main that the plan does not mark, counted per file. A file's list is
+        // deduplicated; the same ID in two files is two rows.
+        let unmarkedByFile = files.map { file in
+            var seen = Set<String>()
+            return (name: fileName(file.file, plan: plan), rows: file.onMainUnmarked.filter { seen.insert($0).inserted })
+        }.filter { !$0.rows.isEmpty }
+        let unmarkedCount = unmarkedByFile.reduce(0) { $0 + $1.rows.count }
+        let unmarkedRows = files.count > 1
+            ? unmarkedByFile.map { $0.name + ": " + $0.rows.joined(separator: ", ") }.joined(separator: "\n")
+            : unmarkedByFile.flatMap(\.rows).joined(separator: ", ")
+
+        let several = files.count > 1
+        return SeatPlanProgress(
+            total: progressLine(total),
+            unmarked: unmarkedText(unmarkedCount),
+            unmarkedRows: unmarkedRows,
+            filesLabel: several ? String(localized: "\(files.count) files", bundle: AppBuild.resources) : nil,
+            files: several ? files.map { fileLine($0, plan: plan) } : [])
+    }
+
+    static func fileLine(_ file: SeatFileProgress, plan: SeatPlan) -> SeatFileProgressLine {
+        let parents = file.rows.filter { row in
+            let pieces = row.pieces
+            return pieces.total > 0 && pieces.onMain != pieces.total && pieces.notStarted != pieces.total
+        }
+        let name = fileName(file.file, plan: plan)
+        let folder = plan.root.hasSuffix("/") ? String(plan.root.dropLast()) : plan.root
+        return SeatFileProgressLine(
+            file: file.file, name: name, path: name == file.file ? nil : folder + "/" + name,
+            line: progressLine(file.counts),
+            parents: parents.map { SeatParentProgressLine(row: $0.row, line: progressLine($0.pieces)) })
+    }
+
+    /// A file's path under the plan's folder. The readout names files from their repository's root
+    /// ("docs/plans/engine-command-calls/x.md") and roots from the workspace's ("StrengthArchitect-/docs/plans/
+    /// engine-command-calls"), so the folder's own name is what they share. A file plan's file is its name; a
+    /// file outside the folder keeps its whole path.
+    static func fileName(_ file: String, plan: SeatPlan) -> String {
+        if plan.kind == .file { return (file as NSString).lastPathComponent }
+        let folder = ((plan.root.hasSuffix("/") ? String(plan.root.dropLast()) : plan.root) as NSString).lastPathComponent
+        guard let range = ("/" + file).range(of: "/" + folder + "/") else { return file }
+        return String(("/" + file)[range.upperBound...])
+    }
+
+    static func progressLine(_ counts: SeatProgressCounts) -> SeatProgressLine {
+        SeatProgressLine(bar: progressBar(counts), text: progressText(counts))
+    }
+
+    /// "108 of 169 on main · 2 at the gate · 8 running". At the gate and running appear only when they have rows.
+    static func progressText(_ counts: SeatProgressCounts) -> String {
+        var parts = [String(localized: "\(counts.onMain) of \(counts.total) on main", bundle: AppBuild.resources)]
+        if counts.atGate > 0 { parts.append(String(localized: "\(counts.atGate) at the gate", bundle: AppBuild.resources)) }
+        if counts.running > 0 { parts.append(String(localized: "\(counts.running) running", bundle: AppBuild.resources)) }
+        return parts.joined(separator: " · ")
+    }
+
+    /// Each state's share of `barWidth`, a state with rows at least `barMinimum`. What the minimum adds comes off
+    /// the widest segment, so the four always fill the bar exactly.
+    static func progressBar(_ counts: SeatProgressCounts) -> SeatProgressBar {
+        let total = counts.total
+        guard total > 0 else { return SeatProgressBar() }
+        func share(_ n: Int) -> CGFloat { n == 0 ? 0 : max(barMinimum, barWidth * CGFloat(n) / CGFloat(total)) }
+        var widths = [share(counts.onMain), share(counts.atGate), share(counts.running), share(counts.notStarted)]
+        let excess = widths.reduce(0, +) - barWidth
+        if let widest = widths.indices.max(by: { widths[$0] < widths[$1] }) { widths[widest] -= excess }
+        return SeatProgressBar(onMain: widths[0], atGate: widths[1], running: widths[2], notStarted: widths[3])
+    }
+
+    /// "3 rows landed, plan not updated"; nil for none.
+    static func unmarkedText(_ count: Int) -> String? {
+        switch count {
+        case 0: nil
+        case 1: String(localized: "1 row landed, plan not updated", bundle: AppBuild.resources)
+        default: String(localized: "\(count) rows landed, plan not updated", bundle: AppBuild.resources)
+        }
     }
 
     /// A root as the page names it: the directory's name with a slash, or the file's name.
@@ -275,6 +447,8 @@ func seatErrorText(_ error: Error) -> String {
 final class SeatsModel {
     /// The last readout that decoded. A later failure keeps it on the page with the error above the blocks.
     private(set) var state: SeatState?
+    /// Each bound plan's progress lines from `state`, by `SeatsPage.progressKey`, derived when `state` changes.
+    private(set) var planProgress: [String: SeatPlanProgress] = [:]
     /// The last call's error, or nil when it succeeded.
     private(set) var stateError: String?
     private(set) var reading = false
@@ -352,6 +526,7 @@ final class SeatsModel {
         guard let client else {
             // Assigned only when they change: this runs every second while no host has the plugin.
             if state != nil { state = nil }
+            if !planProgress.isEmpty { planProgress = [:] }
             if !workerRuns.isEmpty { workerRuns = [:] }
             if stateError != nil { stateError = nil }
             if readAt != nil { readAt = nil }
@@ -364,7 +539,10 @@ final class SeatsModel {
         defer { reading = false }
         do {
             let fresh = try await client.seatState()
-            if fresh != state { state = fresh }
+            if fresh != state {
+                state = fresh
+                planProgress = SeatsPage.progress(fresh)
+            }
             let runs = WorkerNaming.runs(fresh)
             if runs != workerRuns { workerRuns = runs }
             // A worker the readout now names needs no read of its own.
