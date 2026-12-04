@@ -13,10 +13,15 @@ performance and stability outrank everything else a change brings. Read this fil
   is for what belongs to the view alone, such as focus, hover or an open popover.
 - Derive in the store, once per change of the input, and store the result. A `body` that sorts, filters, groups,
   formats dates or measures text does that work on every pass.
-- A store publishes a change only when the value differs. A poll that returns the same list must not assign it
-  again: compare first. Assigning an equal array still invalidates every view that reads it.
+- A store publishes a change only when the value differs. An `@Observable` property of an `Equatable` type skips
+  an equal assignment by itself (Swift 6.3, checked 4 December 2026), so stored models are `Equatable` and a poll
+  assigns the whole value. Two writes still notify when nothing changed: assigning a type that is not `Equatable`,
+  and changing a collection in place (`agents[id] = agent`, `append`). Compare before those.
 - Keep what one view reads small. A row reads its own row's value, not the whole collection, so one row changing
-  redraws one row. Split a store when unrelated views share it.
+  redraws one row. Observation tracks a stored property as a whole: a `body` that reads `host.agents` to find one
+  agent or to count runs again when any agent on that host changes. Split a store when unrelated views share it.
+- A value put in the environment keeps its identity between passes: an object made once, or an `Equatable`
+  value. A closure built in `body` is a new value on every pass and re-runs every view that reads the key.
 - Identity is stable. A row's `id` comes from the data (a message id, a session id), never from an index or a new
   `UUID()` made during rendering.
 
@@ -25,19 +30,29 @@ performance and stability outrank everything else a change brings. Read this fil
 - Never write state from inside a render or layout pass. `body`, a `Layout`, a `GeometryReader` closure, a
   preference callback and `onGeometryChange` may not set state that the same subtree reads. Each of those can make
   an update pass that never finishes, and the app sits at full CPU with no crash report.
-- When a measured size must feed state, write it only when it changed by more than a point, and write it to state
-  that the measured view does not read.
+- When a measured size must feed state, write it only when it changed by more than a point, and only when the
+  size being measured cannot change because of that write. Measuring a container to size its content is safe;
+  measuring something whose own size the write changes is a loop.
 - An `onChange` handler must not set the value it observes, directly or through a store.
-- Issue a programmatic scroll once, from an event (a send, a session opening), outside the update pass. Do not
-  issue one from `body`, from a geometry callback, or on every change of the row count.
-- Do not animate a change that arrives from the network. Animate what the person did.
+- Issue a programmatic scroll once, from an event (a send, a session opening, a button), outside the update pass.
+  Do not issue one from `body`, from a geometry or scroll-geometry callback, or on every change of the row count
+  or the content height. A lazy list's content height is an estimate that moves as rows are measured, so a scroll
+  made in answer to a height change causes the next height change. When one scroll can land short, correct it
+  from a task, a bounded number of times.
+- Do not animate a change that arrives from the network. Animate what the person did. A programmatic scroll
+  across a long lazy list is the exception: do not animate it even when the person asked for it, because each
+  frame of the animation lays out rows the list has not measured.
 
 ## Long lists
 
-- A list that can be long lays out only what is on screen. Use the timeline's existing windowed layout; do not put
-  a growing collection in a plain `VStack` or an eager `ForEach` inside a `ScrollView`.
-- Row height is measured once and cached by row id and width. Nothing on the scroll path measures text, parses
-  Markdown, decodes an image or reads a file.
+- A list that can be long lays out only what is on screen: a `LazyVStack`, as the timeline uses, or a `List`,
+  never a growing collection in a plain `VStack` or an eager `ForEach` inside a `ScrollView`. SwiftUI owns a
+  lazy stack's row heights and estimates the ones it has not measured; do not write code that needs the content
+  height to be exact.
+- What a row computes to draw itself (parsed Markdown, attributed text, measured text size) is cached by row id,
+  content revision and width, in a cache with a size limit that outlives the row's view. A row scrolling back
+  into view parses and measures nothing. Markdown parsing, image decoding and file reads never run on the scroll
+  path: do them off the main actor when the content arrives.
 - Work scales with what changed, not with the conversation's length. Appending one row must not rebuild, re-sort
   or re-measure the others. If a function walks the whole timeline, say why in a comment, and keep it off the main
   thread.
@@ -49,7 +64,9 @@ performance and stability outrank everything else a change brings. Read this fil
 - Decoding, diffing, sorting, Markdown and syntax highlighting run off the main actor. The main actor receives a
   finished value and assigns it.
 - Every `Task` a store starts has an owner that cancels it. A poll loop is started and stopped by the screen that
-  needs it, runs only while that screen is in front, and never runs twice for one store.
+  draws its data, or by the main window when the data shows on every page (the sidebar's inbox count, worker
+  names). A window-owned loop reads at its slow period unless its page is in front, and deciding whether a read
+  is due scans and allocates nothing. A loop never runs twice for one store.
 - No unbounded growth: a cache has a size limit and an eviction rule; a subscription is removed when its screen
   goes away.
 - A network or plugin call can fail, time out or return nothing. The store holds that as a state the view can
@@ -62,7 +79,9 @@ performance and stability outrank everything else a change brings. Read this fil
 - A change to the timeline, the sidebar or a list that polls states its cost in the commit message: what work
   runs per appended row, per poll and per frame of scrolling.
 - A fix for a hang or a slowdown names the state that was written and the pass that read it, and adds a test that
-  fails without the fix when the cause is a function a test can call.
+  fails without the fix when the cause is a function a test can call. A layout or scroll fix is proved in the
+  offscreen window harness (`AppTests/OffscreenWindow.swift`, as `AppTests/ScrollPerformanceTests.swift` uses
+  it), which mounts real views in a window that never shows.
 - Views that were only read and never rendered are named as such in the handoff.
 
 ## Scope
