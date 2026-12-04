@@ -48,6 +48,17 @@ struct ZeroSubUsageTests {
         #expect(usage.accounts.first?.label == nil)
         #expect(usage.currentAccountId == nil)
     }
+
+    @Test func ignoresFieldsTheClientDoesNotKnow() throws {
+        // ZeroSub adds `resetBalanceHidden` when Claude hides an account's reset balance.
+        let projection = try JSONValue.parse("""
+        {"accounts":[{"id":"one","family":"claude","label":"Personal","status":"ready","resetBalanceHidden":true,
+                      "usage":{"readAt":"2026-12-04T11:00:00Z","later":1,
+                               "windows":[{"id":"seven_day","label":"Weekly","usedPercent":40,"resetsAt":null,"later":2}]}}]}
+        """)
+        let usage = try #require(ZeroSubUsage(projection))
+        #expect(usage.accounts.first?.windows.first?.usedPercent == 40)
+    }
 }
 
 extension ZeroSubUsageTests {

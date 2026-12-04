@@ -50,11 +50,10 @@ public struct ZeroSubUsage: Sendable {
 
         var accounts: [Account] = []
         for row in rows {
-            guard let account = row.objectValue,
-                  account.keys.allSatisfy({
-                      ["id", "family", "label", "status", "usage", "limitedUntil", "modelLimits",
-                       "liveAgentCount", "resetEligible", "resetExpiresAt"].contains($0)
-                  }),
+            // A row of the full state response carries the account's home; the usage projection never does.
+            // Any other field this client does not know is ignored, so the plugin can add one
+            // without the whole panel reading as unavailable.
+            guard let account = row.objectValue, account["home"] == nil,
                   let id = account["id"]?.stringValue,
                   let family = account["family"]?.stringValue.flatMap(Account.Provider.init(rawValue:)),
                   let status = account["status"]?.stringValue.flatMap(Account.Status.init(rawValue:))
@@ -63,12 +62,11 @@ public struct ZeroSubUsage: Sendable {
             var windows: [Window] = []
             var readAt: Date?
             if let usage = account["usage"], usage != .null {
-                guard let fields = usage.objectValue, fields.keys.allSatisfy({ ["windows", "readAt"].contains($0) }),
+                guard let fields = usage.objectValue,
                       let rows = fields["windows"]?.arrayValue else { return nil }
                 readAt = fields["readAt"]?.dateValue
                 for row in rows {
                     guard let window = row.objectValue,
-                          window.keys.allSatisfy({ ["id", "label", "usedPercent", "resetsAt"].contains($0) }),
                           let id = window["id"]?.stringValue,
                           let used = window["usedPercent"]?.doubleValue, (0...100).contains(used)
                     else { return nil }
