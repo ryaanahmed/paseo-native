@@ -400,7 +400,7 @@ final class MacComposerEditor: NSTextView {
             case 53:
                 if onKey?(.escape) == true { return }
                 // Nothing else in the composer wanted Esc: leave it, and the window's single-key navigation takes
-                // the keys. A running turn's interrupt takes Esc before it reaches here.
+                // the keys. Esc never interrupts a running turn on the Mac; the stop button does.
                 if mods.isDisjoint(with: [.command, .option, .control, .shift]), let window {
                     window.makeFirstResponder(nil)
                     return

@@ -13888,6 +13888,22 @@
         }
       }
     },
+    "Close the completion list, or leave the composer": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Close the completion list, or leave the composer"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "关闭补全列表，否则离开输入框"
+          }
+        }
+      }
+    },
     "This list": {
       "localizations": {
         "en": {

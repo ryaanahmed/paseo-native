@@ -121,5 +121,46 @@ import Testing
         // A nav key in nav mode is taken.
         #expect(monitor.handle(i) == nil)
     }
+
+    /// On the Mac Esc never interrupts a turn: with one running it leaves the composer and sends nothing. The session
+    /// is on the fixture daemon, which counts the requests it receives.
+    @Test func escWithATurnRunningLeavesTheComposerAndSendsNoInterrupt() async throws {
+        let daemon = try DailyUseDaemon(id: "navkeys-running", historySize: 1)
+        let host = HostStore(offer: .direct(serverId: daemon.id, endpoint: "localhost:1", useTls: false, password: nil),
+                             label: daemon.id, clientId: "navkeys-test", appVersion: "test")
+        host.openConnection = { _, hello in
+            let connection = DaemonConnection(channel: daemon)
+            try await connection.handshake(hello: hello, expectedServerId: daemon.id)
+            return connection
+        }
+        defer { host.stop() }
+        host.start()
+        #expect(await InboxKeyboardTests.until { host.agents["agent-1"]?.status == .running })
+        let model = AppModel(testHosts: [host])
+        model.saveDraft("", for: "agent-1")
+        model.destination = .agent(AgentRef(serverId: host.id, agentId: "agent-1"))
+        let (window, view) = await InboxKeyboardTests.show(AgentView(host: host, agentId: "agent-1", workspace: nil).environment(model))
+        defer { window.contentView = nil }
+        let monitor = NavKeyMonitor()
+        monitor.register(window, model: model)
+        let composer = try #require(InboxKeyboardTests.find(MacComposerEditor.self, in: view))
+        window.makeFirstResponder(composer)
+
+        // Esc leaves the composer for nav mode and sends nothing to the daemon.
+        await Self.escape(monitor, window)
+        #expect(await InboxKeyboardTests.until { window.firstResponder !== composer })
+        #expect(monitor.mode(of: window, controlHoldsKeys: false) == .nav)
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(await daemon.counts["cancel_agent_request"] == nil)
+
+        // A second Esc, now in nav mode, sends nothing either.
+        await Self.escape(monitor, window)
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(await daemon.counts["cancel_agent_request"] == nil)
+
+        // The interrupt the stop button sends reaches the daemon and is counted, so the counts above would show one.
+        try? await host.cancel("agent-1")
+        #expect(await daemon.counts["cancel_agent_request"] == 1)
+    }
 }
 #endif
