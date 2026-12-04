@@ -475,11 +475,11 @@ private struct InboxWriteView: View {
         let trimmedSubject = subject.trimmingCharacters(in: .whitespacesAndNewlines)
         VStack(alignment: .leading, spacing: 12) {
             Text("New message").font(.ui(size: 17, weight: .medium))
+            // The pop-up keeps its own width; a wider frame around it would centre it and leave space before "To".
             Picker("To", selection: $seat) {
                 Text("Choose a seat").tag("")
                 ForEach(model.inbox.list.seats) { s in Text(s.name).tag(s.name) }
             }
-            .frame(maxWidth: 320)
             TextField("Subject", text: $subject).textFieldStyle(.roundedBorder).font(.ui(size: Theme.base))
             InboxTextBox(text: $text, placeholder: String(localized: "Message", bundle: AppBuild.resources), minHeight: 160)
             HStack(spacing: 10) {
