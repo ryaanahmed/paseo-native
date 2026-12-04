@@ -216,7 +216,7 @@ public struct Agent: Sendable, Identifiable {
     }
 }
 
-public struct Workspace: Sendable, Identifiable {
+public struct Workspace: Sendable, Identifiable, Equatable {
     public let id: String
     public let title: String?
     public let isGit: Bool

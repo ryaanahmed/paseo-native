@@ -335,6 +335,16 @@ struct ComposerView: View {
     }
 }
 
+/// The composer is built from its host, session and workspace; everything else it shows it reads
+/// itself. The session view's body runs on each step of a scroll (its scroll position changes) and
+/// on each chunk of output, and SwiftUI cannot compare this view's fields by itself, so without this
+/// every such pass rebuilt the composer and measured its draft again inside the session's layout.
+extension ComposerView: Equatable {
+    nonisolated static func == (a: ComposerView, b: ComposerView) -> Bool {
+        a.host === b.host && a.agentId == b.agentId && a.workspace == b.workspace
+    }
+}
+
 // 任务区独立观察数据，输入文字变化不再重建它的派生列表。
 private struct ComposerTaskChips: View {
     let host: HostStore

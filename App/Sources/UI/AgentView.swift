@@ -635,7 +635,7 @@ struct AgentView: View {
                         }
                         .padding()
                     } else {
-                        ComposerView(host: host, agentId: agentId, workspace: workspace)
+                        ComposerView(host: host, agentId: agentId, workspace: workspace).equatable()
                     }
                 }
                 // 「Scroll to bottom」 is a chip at the right end of the composer's chips row (was a round button at
