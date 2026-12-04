@@ -134,6 +134,7 @@ private struct ZeroSubUsageSummary: View {
                     Text("状态")
                     Text("5 小时")
                     Text("每周")
+                    Text(verbatim: "Fable")
                     if showLiveAgents { Text("在线会话") }
                 }
                 .font(.ui(.caption).weight(.medium))
@@ -161,6 +162,12 @@ private struct ZeroSubUsageSummary: View {
                         }
                         usageWindow(account.fiveHourWindow)
                         usageWindow(account.weeklyWindow)
+                        // Only a Claude account has a Fable quota; another provider's cell says so.
+                        if account.provider == .claude {
+                            usageWindow(account.fableWindow)
+                        } else {
+                            Text(verbatim: "N/A").font(.ui(.caption)).foregroundStyle(.secondary)
+                        }
                         if showLiveAgents {
                             Text(account.liveAgentCount?.formatted() ?? "—").monospacedDigit()
                         }

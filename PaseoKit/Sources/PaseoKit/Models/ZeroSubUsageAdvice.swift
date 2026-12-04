@@ -101,6 +101,11 @@ extension ZeroSubUsage.Account {
         windows.first { $0.id == "seven_day" || (["primary", "secondary"].contains($0.id) && $0.label == "Weekly") }
     }
 
+    /// The weekly quota that only Fable draws on, when the provider reports one.
+    public var fableWindow: ZeroSubUsage.Window? {
+        windows.first { $0.id == "seven_day_overage_included" || isScopedWindow($0.id, model: "fable") }
+    }
+
     fileprivate var isAvailable: Bool { status == .ready || status == .limited }
 
     public func hasFableSpentWithSharedQuota(now: Date) -> Bool {
