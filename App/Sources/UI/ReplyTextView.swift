@@ -35,21 +35,37 @@ struct ReplySelectionPreference: PreferenceKey {
 
 struct ReplyTextView: View {
     let blocks: [MarkdownBlock]
+    /// The section's index in its reply, which names its document in the row's render cache entry.
+    var section = 0
     @Environment(\.findQuery) private var query
     @Environment(\.self) private var environment
     @Environment(\.openURL) private var openURL
     @Environment(\.openWebLinkInApp) private var openInApp
+    @Environment(\.timelineRenderRow) private var renderRow
     @State private var cache = ReplyDocumentCache()
     @State private var selecting = false
 
     var body: some View {
-        NativeReplyText(document: cache.document(blocks, query: query, environment: environment),
+        // A timeline reply keeps its document and measured sizes in the session's render cache, so
+        // they outlive this view when the lazy stack lets the row go.
+        let entry = renderRow?.entry
+        let documents = entry?.documents(section: section) ?? cache
+        let _ = notePalette()
+        NativeReplyText(document: documents.document(blocks, query: query, environment: environment),
+                        sizes: entry?.sizes(section: section),
                         openLink: { openURL($0) }, openInApp: openInApp, selectionChanged: { selecting = $0 })
             .preference(key: ReplySelectionPreference.self, value: selecting)
     }
+
+    /// Replies that arrive later are built ahead in the appearance the rows draw in.
+    private func notePalette() {
+        guard let renderCache = renderRow?.cache, query.isEmpty else { return }
+        renderCache.palette = ReplyPalette.current(for: environment)
+    }
 }
 
-struct ReplyDocument {
+/// Sendable: its text is an immutable copy, made when the document is built.
+struct ReplyDocument: @unchecked Sendable {
     struct Code: Equatable {
         var range: NSRange
         let text: String
@@ -58,39 +74,109 @@ struct ReplyDocument {
     var codes: [Code] = []
 }
 
-/// 复用已闭合块和代码着色；不因新 token 重新解析整条回复的行内 Markdown。
-@MainActor final class ReplyDocumentCache {
-    private var pieces: [String: NSAttributedString] = [:]
-    private var codeCaches: [Int: CodeHighlightCache] = [:]
-    private var appearance: String = ""
-    private var previousBlocks: [MarkdownBlock] = []
-    private var previousDocument: ReplyDocument?
+/// The fonts and colours reply text uses in one appearance, resolved on the main actor from a row's
+/// environment. A document built from a palette needs no environment, so it can be built on any
+/// thread; one built on the main actor and one built elsewhere are the same.
+struct ReplyPalette: @unchecked Sendable {
+    struct FontKey: Hashable {
+        let size: CGFloat
+        let semibold: Bool
+        let italic: Bool
+    }
 
-    func document(_ blocks: [MarkdownBlock], query: String, environment: EnvironmentValues) -> ReplyDocument {
-        let appearance = "\(environment.colorScheme)-\(environment.colorSchemeContrast)-\(Theme.content)-\(query)"
-        if appearance == self.appearance {
-            // Updating the timeline environment can revisit every reply while only the tail text changed.
-            if let previousDocument, previousBlocks == blocks { return previousDocument }
-        } else {
-            pieces.removeAll(keepingCapacity: true)
-            self.appearance = appearance
+    /// Colour scheme, contrast and text size: what the palette was resolved for.
+    let appearance: String
+    private let colors: [Color: PlatformColor]
+    private let fonts: [FontKey: PlatformFont]
+
+    /// The colours reply text draws with: the theme's text colours and the syntax colours.
+    private static let knownColors: [Color] = [
+        Theme.foreground, Theme.muted, Theme.surface2, Theme.accentBright,
+        SyntaxHighlight.keyword, SyntaxHighlight.string, SyntaxHighlight.comment, SyntaxHighlight.number, SyntaxHighlight.type,
+    ]
+
+    /// The sizes reply text sets: body text, the four heading steps, code, and the code-block label.
+    private static var knownSizes: [CGFloat] {
+        [Theme.content, Theme.content + 1.5, Theme.content + 3, Theme.content + 4.5, Theme.code, 11]
+    }
+
+    static func appearance(of environment: EnvironmentValues) -> String {
+        "\(environment.colorScheme)-\(environment.colorSchemeContrast)-\(Theme.content)"
+    }
+
+    @MainActor init(environment: EnvironmentValues) {
+        appearance = Self.appearance(of: environment)
+        var colors: [Color: PlatformColor] = [:]
+        for color in Self.knownColors { colors[color] = Self.resolve(color, in: environment) }
+        self.colors = colors
+        var fonts: [FontKey: PlatformFont] = [:]
+        for size in Self.knownSizes {
+            for semibold in [false, true] {
+                let upright = AppFont.platform(size: size, weight: semibold ? .semibold : .regular)
+                fonts[FontKey(size: size, semibold: semibold, italic: false)] = upright
+                fonts[FontKey(size: size, semibold: semibold, italic: true)] = Self.italic(upright)
+            }
         }
+        self.fonts = fonts
+    }
 
-        #if DEBUG
-        let metrics = TimelineScrollMetrics.active
-        let start = metrics?.start()
-        defer { if let start { metrics?.record("document", since: start) } }
+    func color(_ color: Color) -> PlatformColor? { colors[color] }
+
+    func font(_ key: FontKey) -> PlatformFont? { fonts[key] }
+
+    /// A font the palette does not hold, looked up as the palette looks up its own.
+    @MainActor static func lookUp(_ key: FontKey) -> PlatformFont {
+        let upright = AppFont.platform(size: key.size, weight: key.semibold ? .semibold : .regular)
+        return key.italic ? italic(upright) : upright
+    }
+
+    @MainActor static func resolve(_ value: Color, in environment: EnvironmentValues) -> PlatformColor {
+        #if os(macOS)
+        NSColor(cgColor: value.resolve(in: environment).cgColor) ?? .labelColor
+        #else
+        UIColor(cgColor: value.resolve(in: environment).cgColor)
         #endif
+    }
+
+    @MainActor private static func italic(_ font: PlatformFont) -> PlatformFont {
+        #if os(macOS)
+        NSFontManager.shared.convert(font, toHaveTrait: .italicFontMask)
+        #else
+        font.fontDescriptor.withSymbolicTraits(.traitItalic).map { UIFont(descriptor: $0, size: font.pointSize) } ?? font
+        #endif
+    }
+
+    /// One palette per appearance, kept for the life of the app (an appearance changes rarely).
+    @MainActor private static var palettes: [String: ReplyPalette] = [:]
+
+    @MainActor static func current(for environment: EnvironmentValues) -> ReplyPalette {
+        let key = appearance(of: environment)
+        if let palette = palettes[key] { return palette }
+        let palette = ReplyPalette(environment: environment)
+        if palettes.count >= 8 { palettes.removeAll() }
+        palettes[key] = palette
+        return palette
+    }
+}
+
+/// Builds a reply's attributed text from its blocks. It touches no view or main-actor state, so a
+/// reply that arrives can be built off the main actor before its row is drawn.
+enum ReplyDocumentBuilder {
+    /// `color` and `font` resolve what the palette lacks (the find highlight); a nil answer fails the
+    /// build. `pieces` keeps the attributed text of each paragraph between builds, so a streamed
+    /// reply converts only what changed. `highlightCode` colours a code block by its index.
+    static func build(_ blocks: [MarkdownBlock], query: String,
+                      color resolveColor: (Color) -> PlatformColor?,
+                      font resolveFont: (ReplyPalette.FontKey) -> PlatformFont?,
+                      pieces: inout [String: NSAttributedString], used: inout Set<String>,
+                      highlightCode: (_ index: Int, _ code: String, _ language: String) -> AttributedString) -> ReplyDocument? {
         let result = NSMutableAttributedString(string: "")
         var codes: [ReplyDocument.Code] = []
-        var used = Set<String>()
-        var usedCodes = Set<Int>()
+        var failed = false
         func color(_ value: Color) -> PlatformColor {
-            #if os(macOS)
-            NSColor(cgColor: value.resolve(in: environment).cgColor) ?? .labelColor
-            #else
-            UIColor(cgColor: value.resolve(in: environment).cgColor)
-            #endif
+            if let resolved = resolveColor(value) { return resolved }
+            failed = true
+            return PlatformColor.black
         }
         func append(_ source: String, size: CGFloat = Theme.content, bold: Bool = false,
                     indent: CGFloat = 0, first: CGFloat? = nil, muted: Bool = false, literal: Bool = false,
@@ -112,15 +198,10 @@ struct ReplyDocument {
                 let intent = run.inlinePresentationIntent ?? []
                 let mono = literal || intent.contains(.code)
                 // One face for prose and code, as in Zed; inline code keeps its background.
-                var font = AppFont.platform(size: literal ? Theme.code : size,
-                                            weight: !mono && (bold || intent.contains(.stronglyEmphasized)) ? .semibold : .regular)
-                if intent.contains(.emphasized) {
-                    #if os(macOS)
-                    font = NSFontManager.shared.convert(font, toHaveTrait: .italicFontMask)
-                    #else
-                    if let descriptor = font.fontDescriptor.withSymbolicTraits(.traitItalic) { font = UIFont(descriptor: descriptor, size: font.pointSize) }
-                    #endif
-                }
+                let key = ReplyPalette.FontKey(size: literal ? Theme.code : size,
+                                               semibold: !mono && (bold || intent.contains(.stronglyEmphasized)),
+                                               italic: intent.contains(.emphasized))
+                guard let font = resolveFont(key) else { failed = true; return }
                 var attributes: [NSAttributedString.Key: Any] = [
                     .font: font, .foregroundColor: color(run.foregroundColor ?? (muted ? Theme.muted : Theme.foreground)),
                     .paragraphStyle: paragraph
@@ -156,21 +237,130 @@ struct ReplyDocument {
                 let start = result.length
                 // 标题行给复制按钮留出位置；代码在阅读列内换行，不引入嵌套滚动。
                 append((language ?? "") + "\n", size: 11, indent: 10, muted: true)
-                usedCodes.insert(index)
-                var cache = codeCaches[index] ?? CodeHighlightCache()
-                let highlighted = cache.highlight(code, language: language ?? "")
-                codeCaches[index] = cache
-                append(code, indent: 10, literal: true, code: highlighted)
+                append(code, indent: 10, literal: true, code: highlightCode(index, code, language ?? ""))
                 codes.append(.init(range: NSRange(location: start, length: result.length - start), text: code))
             default: break
             }
+            if failed { return nil }
         }
+        if failed { return nil }
+        return ReplyDocument(text: NSAttributedString(attributedString: result), codes: codes)
+    }
+
+    /// A document for a reply that has just arrived, with no find query. nil when it uses a colour
+    /// or a size the palette does not hold; its row then builds it on the main actor when drawn.
+    static func prepared(_ blocks: [MarkdownBlock], palette: ReplyPalette) -> ReplyDocument? {
+        var pieces: [String: NSAttributedString] = [:]
+        var used = Set<String>()
+        return build(blocks, query: "", color: palette.color, font: palette.font, pieces: &pieces, used: &used) { _, code, language in
+            var cache = CodeHighlightCache()
+            return cache.highlight(code, language: language)
+        }
+    }
+}
+
+/// 复用已闭合块和代码着色；不因新 token 重新解析整条回复的行内 Markdown。
+@MainActor final class ReplyDocumentCache {
+    private var pieces: [String: NSAttributedString] = [:]
+    private var codeCaches: [Int: CodeHighlightCache] = [:]
+    private var appearance: String = ""
+    private var previousBlocks: [MarkdownBlock] = []
+    private var previousDocument: ReplyDocument?
+
+    /// What a document is built for: the palette's appearance and the find query.
+    private static func key(_ palette: ReplyPalette, _ query: String) -> String { palette.appearance + "-" + query }
+
+    func document(_ blocks: [MarkdownBlock], query: String, environment: EnvironmentValues) -> ReplyDocument {
+        let palette = ReplyPalette.current(for: environment)
+        let appearance = Self.key(palette, query)
+        if appearance == self.appearance {
+            // Updating the timeline environment can revisit every reply while only the tail text changed.
+            if let previousDocument, previousBlocks == blocks { return previousDocument }
+        } else {
+            pieces.removeAll(keepingCapacity: true)
+            self.appearance = appearance
+        }
+
+        #if DEBUG
+        let metrics = TimelineScrollMetrics.active
+        let start = metrics?.start()
+        defer { if let start { metrics?.record("document", since: start) } }
+        #endif
+        var used = Set<String>()
+        var usedCodes = Set<Int>()
+        let resolve = { (value: Color) -> PlatformColor? in palette.color(value) ?? ReplyPalette.resolve(value, in: environment) }
+        let font = { (key: ReplyPalette.FontKey) -> PlatformFont? in palette.font(key) ?? ReplyPalette.lookUp(key) }
+        let document = ReplyDocumentBuilder.build(blocks, query: query, color: resolve, font: font,
+                                                  pieces: &pieces, used: &used) { index, code, language in
+            usedCodes.insert(index)
+            var cache = codeCaches[index] ?? CodeHighlightCache()
+            let highlighted = cache.highlight(code, language: language)
+            codeCaches[index] = cache
+            return highlighted
+        } ?? ReplyDocument(text: NSAttributedString(string: ""))
         pieces = pieces.filter { used.contains($0.key) }
         codeCaches = codeCaches.filter { usedCodes.contains($0.key) }
-        let document = ReplyDocument(text: NSAttributedString(attributedString: result), codes: codes)
         previousBlocks = blocks
         previousDocument = document
         return document
+    }
+
+    /// Takes a document built off the main actor for these blocks, with no find query, unless this
+    /// cache already holds one for them.
+    func install(_ document: ReplyDocument, blocks: [MarkdownBlock], palette: ReplyPalette) {
+        let appearance = Self.key(palette, "")
+        if appearance == self.appearance, previousDocument != nil, previousBlocks == blocks { return }
+        pieces.removeAll(keepingCapacity: true)
+        codeCaches.removeAll(keepingCapacity: true)
+        self.appearance = appearance
+        previousBlocks = blocks
+        previousDocument = document
+    }
+}
+
+/// The measured sizes of one reply section's document, at up to four widths. A different document
+/// (new text, appearance or query) starts over.
+@MainActor final class ReplyTextSizes {
+    private var text: NSAttributedString?
+    private var sizes: [CGFloat: CGSize] = [:]
+    /// The session's render cache, told the width replies are laid out at so arriving replies can be
+    /// measured at it ahead of time.
+    weak var cache: TimelineRenderCache?
+
+    func size(of text: NSAttributedString, width: CGFloat) -> CGSize? {
+        text === self.text ? sizes[width] : nil
+    }
+
+    func store(_ size: CGSize, of text: NSAttributedString, width: CGFloat) {
+        if text !== self.text {
+            self.text = text
+            sizes.removeAll(keepingCapacity: true)
+        }
+        if sizes.count >= 4 { sizes.removeAll(keepingCapacity: true) }
+        sizes[width] = size
+        cache?.replyWidth = width
+    }
+}
+
+/// TextKit 1 lays out attributed text the way a reply's text view does: no line fragment padding,
+/// unlimited height. A text storage and layout manager that no view uses can run on any thread.
+final class ReplyTextLayout {
+    private let storage = NSTextStorage()
+    private let layout = NSLayoutManager()
+    private let container = NSTextContainer(size: .zero)
+
+    init() {
+        container.lineFragmentPadding = 0
+        storage.addLayoutManager(layout)
+        layout.addTextContainer(container)
+    }
+
+    func setText(_ text: NSAttributedString) { storage.setAttributedString(text) }
+
+    func size(width: CGFloat) -> CGSize {
+        container.containerSize = CGSize(width: width, height: .greatestFiniteMagnitude)
+        layout.ensureLayout(for: container)
+        return CGSize(width: width, height: ceil(layout.usedRect(for: container).height))
     }
 }
 
@@ -216,6 +406,8 @@ struct ReplyDocument {
 #if os(macOS)
 struct NativeReplyText: NSViewRepresentable {
     let document: ReplyDocument
+    /// Sizes measured for this document, kept by the session's render cache; nil outside a timeline.
+    var sizes: ReplyTextSizes? = nil
     let openLink: (URL) -> Void
     let openInApp: ((URL) -> Void)?
     let selectionChanged: (Bool) -> Void
@@ -231,7 +423,12 @@ struct NativeReplyText: NSViewRepresentable {
     }
     func sizeThatFits(_ proposal: ProposedViewSize, nsView host: ReplyTextHostView, context: Context) -> CGSize? {
         guard let width = proposal.width, width > 0, width.isFinite else { return nil }
-        return host.replySize(for: width)
+        // While a selection holds back a new document, the view shows the old one: measure that.
+        guard let sizes, context.coordinator.pending == nil else { return host.replySize(for: width) }
+        if let size = sizes.size(of: document.text, width: width) { return size }
+        let size = host.replySize(for: width)
+        sizes.store(size, of: document.text, width: width)
+        return size
     }
 }
 
@@ -285,14 +482,8 @@ final class ReplyTextHostView: NSView {
 @MainActor private final class ReplyTextMeasurement {
     private var sourceText: NSAttributedString?
     private var measuredSizes: [CGFloat: CGSize] = [:]
-    private let storage = NSTextStorage()
-    private let layout = NSLayoutManager()
-    private let container = NSTextContainer(size: .zero)
-    init() {
-        container.lineFragmentPadding = 0
-        storage.addLayoutManager(layout)
-        layout.addTextContainer(container)
-    }
+    private let layout = ReplyTextLayout()
+
     func size(_ text: NSAttributedString, width: CGFloat) -> CGSize {
         #if DEBUG
         let metrics = TimelineScrollMetrics.active
@@ -303,15 +494,13 @@ final class ReplyTextHostView: NSView {
         if sourceText?.isEqual(to: text) != true {
             sourceText = text.copy() as? NSAttributedString
             measuredSizes.removeAll(keepingCapacity: true)
-            storage.setAttributedString(text)
+            layout.setText(text)
         }
         if let size = measuredSizes[width] { return size }
         #if DEBUG
         metrics?.count("textLayout")
         #endif
-        container.containerSize = CGSize(width: width, height: .greatestFiniteMagnitude)
-        layout.ensureLayout(for: container)
-        let size = CGSize(width: width, height: ceil(layout.usedRect(for: container).height))
+        let size = layout.size(width: width)
         // 保留少量候选宽度，兼顾 SwiftUI 的交替测量和连续调整窗口大小。
         if measuredSizes.count >= 4 { measuredSizes.removeAll(keepingCapacity: true) }
         measuredSizes[width] = size
@@ -401,6 +590,8 @@ final class ReplyNativeTextView: NSTextView {
 #else
 struct NativeReplyText: UIViewRepresentable {
     let document: ReplyDocument
+    /// Kept for the macOS interface; the phone measures with its text view.
+    var sizes: ReplyTextSizes? = nil
     let openLink: (URL) -> Void
     let openInApp: ((URL) -> Void)?
     let selectionChanged: (Bool) -> Void

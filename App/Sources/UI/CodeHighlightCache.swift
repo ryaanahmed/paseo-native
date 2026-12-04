@@ -2,7 +2,8 @@ import SwiftUI
 
 /// 流式追加时只重新着色未完成的一行；完整行保留块注释状态。
 /// 不保留历史文本版本，服务端重写或语言变化时重新计算。
-@MainActor struct CodeHighlightCache {
+/// A value with no main-actor state: a reply prepared off the main actor colours its code with one.
+struct CodeHighlightCache {
     private var language = ""
     private var previous = ""
     private var committed = ""
@@ -14,9 +15,8 @@ import SwiftUI
     mutating func highlight(_ code: String, language: String) -> AttributedString {
         if language == self.language, code == previous { return value }
         #if DEBUG
-        let metrics = TimelineScrollMetrics.active
-        let highlightStart = metrics?.start()
-        defer { if let highlightStart { metrics?.record("highlight", since: highlightStart) } }
+        let highlightStart = TimelineScrollMetrics.mainThreadStart()
+        defer { TimelineScrollMetrics.mainThreadRecord("highlight", since: highlightStart) }
         #endif
         if language != self.language || !code.hasPrefix(committed) {
             self = CodeHighlightCache()

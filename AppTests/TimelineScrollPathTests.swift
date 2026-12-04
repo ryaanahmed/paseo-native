@@ -122,6 +122,13 @@ import Testing
             // The first step up turns follow off, which the session view draws (the chip).
             #expect(up.dropFirst().allSatisfy { $0.sessionBody == 0 }, "session bodies per step up \(up.map(\.sessionBody))")
             #expect(down.allSatisfy { $0.sessionBody == 0 }, "session bodies per step down \(down.map(\.sessionBody))")
+            // Replies are parsed, built and measured off the main actor when they arrive, and kept by
+            // the session's render cache: a row coming into view, for the first time or again, parses
+            // and measures nothing on the main thread.
+            #expect(up.allSatisfy { $0.textWork == 0 }, "text work per step up \(up.map(\.textWork))")
+            #expect(down.allSatisfy { $0.textWork == 0 }, "text work per step down \(down.map(\.textWork))")
+            // An appended reply is the one row that parses, builds and lays out its text.
+            #expect(appends.allSatisfy { $0.textWork <= 3 }, "text work per append \(appends.map(\.textWork))")
         }
     }
 }

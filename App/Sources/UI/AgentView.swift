@@ -502,6 +502,7 @@ struct AgentView: View {
                     .environment(\.messageSender, env?.messageSender)
                     .environment(\.foldedCompletions, displayCache.foldedCompletions)
                     .environment(\.peerServers, displayCache.peerServers)
+                    .environment(\.timelineRenderCache, displayCache.renders)
                     if hasNewerHistoryRows, let id = reading.historyWindow?.rows.last?.id {
                         Button("加载更多") { showMessage(id, preferLatest: true) }.frame(maxWidth: .infinity)
                     }
@@ -608,6 +609,11 @@ struct AgentView: View {
                 // the window's far right edge).
                 .environment(\.scrollToBottom, atBottom && reading.historyWindow == nil ? nil : bottomRequests)
             }
+        }
+        // Replies that arrive are parsed, built and measured off the main actor before they are drawn.
+        .task(id: displayedTimeline?.revision) {
+            guard let rows = displayedTimeline?.rows else { return }
+            await displayCache.renders.prepare(rows, skipLast: agent?.status == .running)
         }
         .onChange(of: bottomRequests.count) { returnToLatest() }
         .modifier(ToolDetailsPresenter(rows: displayedTimeline?.rows ?? [], selectedID: $toolDetailID))

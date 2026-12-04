@@ -203,6 +203,8 @@ extension DisplayItem {
     private(set) var foldedCompletions: Set<String> = []
     /// paseo-peer tell 输出里的「机器名 → serverId」，让同一会话里的 who / logs / wait 也能找到对应的主机。
     private(set) var peerServers: [String: String] = [:]
+    /// What the session's reply rows computed to draw themselves; lives as long as this cache.
+    let renders = TimelineRenderCache()
 
     func items(_ timeline: AgentTimeline?, lastTurnActive: Bool, collapse: Bool, separateReasoning: Bool) -> [DisplayItem] {
         let k = (revision: timeline?.revision ?? -1, lastTurnActive: lastTurnActive, collapse: collapse,
@@ -344,6 +346,17 @@ private func zip(_ a: Date?, _ b: Date?) -> (Date, Date)? {
     }
 
     func count(of name: String) -> Int { work[name]?.count ?? 0 }
+
+    /// For code that runs on any thread: starts timing only on the main thread, where the counts apply.
+    nonisolated static func mainThreadStart() -> ContinuousClock.Instant? {
+        guard Thread.isMainThread else { return nil }
+        return MainActor.assumeIsolated { active?.start() }
+    }
+
+    nonisolated static func mainThreadRecord(_ name: String, since start: ContinuousClock.Instant?) {
+        guard let start, Thread.isMainThread else { return }
+        MainActor.assumeIsolated { active?.record(name, since: start) }
+    }
 
     var summary: String {
         (["rows=\(rows)"] + work.keys.sorted().map { name in
@@ -836,7 +849,8 @@ struct UserBubble: View {
     var openSender: (() -> Void)? = nil
     var senderMetadata: JSONValue? = nil
     @State private var expanded = false
-    @State private var markdownCache = MarkdownRenderCache()
+    @State private var localMarkdownCache = MarkdownRenderCache()
+    @Environment(\.timelineRenderRow) private var renderRow
     @Environment(\.findQuery) private var findQuery
 
     private func senderLabel(_ name: String) -> some View {
@@ -847,6 +861,8 @@ struct UserBubble: View {
     }
 
     private static let foldLines = 14
+    /// A timeline row's message parses into the session's render cache, which outlives this view.
+    private var markdownCache: MarkdownRenderCache { renderRow?.entry.markdown ?? localMarkdownCache }
     private var hasTable: Bool { markdownCache.blocks(text).contains { if case .table = $0 { true } else { false } } }
     private var long: Bool { text.count > 900 || text.split(separator: "\n", omittingEmptySubsequences: false).count > Self.foldLines }
 
@@ -938,6 +954,7 @@ struct TurnInfo {
 
 private struct RowView: View {
     @Environment(\.messageSender) private var messageSender
+    @Environment(\.timelineRenderCache) private var renderCache
     @Environment(\.foldedCompletions) private var foldedCompletions
     /// paseo-peer tell 失败（退出码非 0）时的输出末尾，显示在「发给…失败」卡片里。
     static func shellFailure(_ detail: ToolCallDetail) -> String? {
@@ -973,6 +990,9 @@ private struct RowView: View {
                 // 只发图片时文字为空，不画空气泡。
                 if !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     UserBubble(text: text, pending: row.isPending)
+                        .environment(\.timelineRenderRow, renderCache.map {
+                            TimelineRenderRow(cache: $0, key: .init(rowID: row.id, slot: 0), revision: row.revision)
+                        })
                 }
                 HStack(spacing: 12) {
                     if !row.isPending { MessageMenu(text: text, messageId: row.id) }
@@ -985,6 +1005,9 @@ private struct RowView: View {
         case .assistantMessage(let text, let messageId):
             VStack(alignment: .leading, spacing: 8) {
                 MarkdownView(text: text, continuousSelection: true)
+                    .environment(\.timelineRenderRow, renderCache.map {
+                        TimelineRenderRow(cache: $0, key: .init(rowID: row.id, slot: 0), revision: row.revision)
+                    })
                 if footer {
                     HStack(spacing: 14) { footerActions(text: text, messageId: messageId) }
                     .font(.ui(size: 12))
