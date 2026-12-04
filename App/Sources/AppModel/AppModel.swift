@@ -237,12 +237,25 @@ final class AppModel {
         didSet { AppDefaults.store.set(hostFilter, forKey: "hostFilter") }
     }
     /// 手动排序：项目分组的顺序（SessionGroup.id），以及每个项目里工作区行的顺序（rowKey），只存在本机（同官方）。
-    var projectOrder: [String] = AppDefaults.store.stringArray(forKey: "sidebar.projectOrder") ?? [] {
-        didSet { AppDefaults.store.set(projectOrder, forKey: "sidebar.projectOrder") }
+    /// Setting either is a change he made (a drag, choosing manual order) and redraws the sidebar. Rows the sidebar
+    /// derivation sees for the first time are remembered at the end by `rememberManualOrder`, which notifies
+    /// nothing: they are already drawn in that place, so the derivation that remembered them does not run again.
+    var projectOrder: [String] {
+        get { _ = manualOrderChanges; return rememberedProjectOrder }
+        set { rememberedProjectOrder = newValue; manualOrderChanges += 1 }
     }
-    var workspaceOrder: [String: [String]] = (AppDefaults.store.dictionary(forKey: "sidebar.workspaceOrder") as? [String: [String]]) ?? [:] {
-        didSet { AppDefaults.store.set(workspaceOrder, forKey: "sidebar.workspaceOrder") }
+    var workspaceOrder: [String: [String]] {
+        get { _ = manualOrderChanges; return rememberedWorkspaceOrder }
+        set { rememberedWorkspaceOrder = newValue; manualOrderChanges += 1 }
     }
+    @ObservationIgnored private var rememberedProjectOrder: [String] = AppDefaults.store.stringArray(forKey: "sidebar.projectOrder") ?? [] {
+        didSet { AppDefaults.store.set(rememberedProjectOrder, forKey: "sidebar.projectOrder") }
+    }
+    @ObservationIgnored private var rememberedWorkspaceOrder: [String: [String]] = (AppDefaults.store.dictionary(forKey: "sidebar.workspaceOrder") as? [String: [String]]) ?? [:] {
+        didSet { AppDefaults.store.set(rememberedWorkspaceOrder, forKey: "sidebar.workspaceOrder") }
+    }
+    /// Counts his changes to the manual order; reading either order observes it.
+    private var manualOrderChanges = 0
     /// 侧栏一行（一个工作区，或没有工作区的会话）在手动排序里的标识。
     static func rowKey(serverId: String, agent: Agent) -> String { serverId + ":" + (agent.workspaceId ?? "agent:" + agent.id) }
 
@@ -493,7 +506,11 @@ final class AppModel {
     func runSidebar() async {
         await sidebarLoop.hold { [weak self] in
             guard let self else { return }
-            await followDerivation(self.makeSidebar) { self.sidebarContent = $0 }
+            await followDerivation(self.makeSidebar) { content in
+                self.sidebarContent = content
+                // Writes only the unobserved remembered order, so it starts no derivation.
+                self.rememberManualOrder(content.groups)
+            }
             self.sidebarContent = nil
         }
     }
@@ -619,21 +636,23 @@ final class AppModel {
     }
 
     /// 记住新出现的行，避免下一次新建会话又按创建时间重排这些行。
-    /// 由侧栏结构变化触发，不在 groups 的求值过程中写入可观察状态。
+    /// The sidebar derivation calls this with the groups it just made. A row not yet in the order is drawn after
+    /// every placed one, which is where this appends it, so the groups it was given stay exactly as they are; it
+    /// changes no observed state, and the derivation does not run again because of it.
     func rememberManualOrder(_ groups: [SessionGroup]) {
         guard sort == .manual, grouping == .project else { return }
         let projects = groups.filter { if case .project = $0.kind { true } else { false } }
-        let knownProjects = Set(projectOrder)
+        let knownProjects = Set(rememberedProjectOrder)
         let addedProjects = projects.map(\.id).filter { !knownProjects.contains($0) }
-        if !addedProjects.isEmpty { projectOrder += addedProjects }
-        var orders = workspaceOrder
+        if !addedProjects.isEmpty { rememberedProjectOrder += addedProjects }
+        var orders = rememberedWorkspaceOrder
         for group in projects {
             let knownRows = Set(orders[group.id] ?? [])
             let addedRows = group.rows.map { Self.rowKey(serverId: $0.serverId, agent: $0.agent) }
                 .filter { !knownRows.contains($0) }
             if !addedRows.isEmpty { orders[group.id, default: []] += addedRows }
         }
-        if orders != workspaceOrder { workspaceOrder = orders }
+        if orders != rememberedWorkspaceOrder { rememberedWorkspaceOrder = orders }
     }
 
     /// 把 id 移到 target 的位置（往下拖放在 target 后面，往上拖放在前面），返回新顺序。

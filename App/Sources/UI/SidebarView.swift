@@ -67,9 +67,6 @@ struct SidebarView: View {
         // Derived in the store once per change of the sessions; this body only looks things up in it.
         let content = model.sidebar
         let groups = content.groups
-        let manualOrder = model.sort == .manual && model.grouping == .project
-            ? groups.map { [$0.id] + $0.rows.map { AppModel.rowKey(serverId: $0.serverId, agent: $0.agent) } }
-            : nil
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
                 if !titleInToolbar {
@@ -131,10 +128,7 @@ struct SidebarView: View {
                 Color.clear.frame(height: 96)
             }
         }
-        .onChange(of: manualOrder, initial: true) { _, _ in
-            model.rememberManualOrder(groups)
-        }
-        .onChange(of: model.sort) { _, _ in model.rememberManualOrder(groups) }
+        // Keeps the content current, and remembers where new rows went in a manual order.
         .task { await model.runSidebar() }
         .scrollIndicators(.never)
         .overlay(alignment: .bottom) { bottomBar }
