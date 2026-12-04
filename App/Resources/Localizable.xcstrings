@@ -12928,22 +12928,6 @@
         }
       }
     },
-    "Seats: each seat's session, plans, workers and mail": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Seats: each seat's session, plans, workers and mail"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "席位：每个席位的会话、计划、工作者和邮件"
-          }
-        }
-      }
-    },
     "read %@": {
       "localizations": {
         "en": {
@@ -13772,6 +13756,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "%1$@ 上没有可以打开 %2$@ 的工作区"
+          }
+        }
+      }
+    },
+    "Seats: what each seat is doing, its open conversations and its plans": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Seats: what each seat is doing, its open conversations and its plans"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "席位：每个席位在做什么、未关闭的对话和它的计划"
           }
         }
       }

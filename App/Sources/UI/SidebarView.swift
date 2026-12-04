@@ -84,7 +84,8 @@ struct SidebarView: View {
                 filterBar.padding(.bottom, 2)
 
                 #if os(macOS)
-                if model.inbox.isShown {
+                // The Inbox and Seats lead the Strength Architect project; above the projects while no group holds the seats.
+                if model.inbox.isShown && !groups.contains(where: \.holdsSeats) {
                     inboxRow
                     seatsRow
                 }
@@ -107,6 +108,13 @@ struct SidebarView: View {
                     // Let the outer stack lay out individual workspace rows even when a project is large.
                     let isCollapsed = collapsed.contains(group.id) && model.search.isEmpty
                     Section {
+                        #if os(macOS)
+                        // Shown even while the project is collapsed: they are how he reaches the seats.
+                        if group.holdsSeats && model.inbox.isShown {
+                            inboxRow
+                            seatsRow
+                        }
+                        #endif
                         groupRows(group, auto: auto, kids: kids, activities: activities, shortcuts: shortcuts, isCollapsed: isCollapsed)
                     } header: {
                         groupHeader(group, all: groups, auto: auto, unread: AppModel.unread(in: group, index: unread),
@@ -275,7 +283,7 @@ struct SidebarView: View {
     }
 
     #if os(macOS)
-    /// The inbox, above the projects, with the count of conversations waiting on him.
+    /// The inbox, at the head of the Strength Architect project, with the count of conversations waiting on him.
     private var inboxRow: some View {
         let selected = model.destination == .inbox
         let count = model.inbox.waitingCount
@@ -316,7 +324,7 @@ struct SidebarView: View {
         }
         .buttonStyle(.plain)
         .padding(.horizontal, 8).padding(.bottom, 2)
-        .help("Seats: each seat's session, plans, workers and mail")
+        .help("Seats: what each seat is doing, its open conversations and its plans")
     }
     #endif
 
