@@ -17,8 +17,10 @@ final class MainThreadWatchdog: @unchecked Sendable {
     private var lastAnswer = ContinuousClock.now
     private var step = "start"
     private var stopped = false
-    /// The step a stall began in, while the main thread is held past the limit.
+    /// The step a stall began in and the last answer before it, while the main thread is held past
+    /// the limit.
     private var silentStep: String?
+    private var stallStart = ContinuousClock.now
     private var recorded: [String] = []
 
     init(limit: Duration) {
@@ -29,48 +31,53 @@ final class MainThreadWatchdog: @unchecked Sendable {
                 lock.lock()
                 let done = stopped, silent = lastAnswer.duration(to: .now), current = step
                 let newStall = silent > limit && silentStep == nil
-                if newStall { silentStep = current }
+                if newStall { silentStep = current; stallStart = lastAnswer }
                 lock.unlock()
                 if done { return }
                 if newStall {
                     print("STALL main thread silent for \(silent) during step \(current)")
-                    // Keep the main thread's stack while it is still in the pass.
+                    // Keep the main thread's stack while it is still in the pass. The sample runs on its
+                    // own; this thread keeps asking the main thread, so the stall's end is timed.
                     let sample = Process()
                     sample.executableURL = URL(fileURLWithPath: "/usr/bin/sample")
                     sample.arguments = [String(getpid()), "3", "-mayDie", "-file", NSTemporaryDirectory() + "paseo-timeline-hang.txt"]
                     try? sample.run()
-                    sample.waitUntilExit()
-                    print("STALL sample written to \(NSTemporaryDirectory())paseo-timeline-hang.txt")
+                    print("STALL sample going to \(NSTemporaryDirectory())paseo-timeline-hang.txt")
                 }
                 if silent > hang {
                     fatalError("Main thread stuck in one update pass for \(silent) during step \(current)")
                 }
                 DispatchQueue.main.async { [self] in
-                    lock.lock()
-                    if let stalled = silentStep {
-                        let length = lastAnswer.duration(to: .now)
-                        recorded.append("main thread held for \(length) during step \(stalled)")
-                        print("STALL ended after \(length) during step \(stalled)")
-                        silentStep = nil
-                    }
-                    lastAnswer = .now
-                    lock.unlock()
+                    lock.lock(); answered(); lock.unlock()
                 }
             }
         }
+    }
+
+    /// The main thread is running: ends a stall in progress, timed from the last answer before it.
+    /// Called with the lock held, on the main thread.
+    private func answered() {
+        if let stalled = silentStep {
+            let length = stallStart.duration(to: .now)
+            recorded.append("main thread held for \(length) during step \(stalled)")
+            print("STALL ended after \(length) during step \(stalled)")
+            silentStep = nil
+        }
+        lastAnswer = .now
     }
 
     /// Stalls past the limit that ended, with their steps.
     var stalls: [String] { lock.withLock { recorded } }
 
     @MainActor func expectNoStall(sourceLocation: SourceLocation = #_sourceLocation) {
+        lock.withLock { answered() }
         let stalls = self.stalls
         #expect(stalls.isEmpty, "\(stalls)", sourceLocation: sourceLocation)
         lock.withLock { recorded.removeAll() }
     }
 
     func enter(_ name: String) {
-        lock.lock(); step = name; lastAnswer = .now; lock.unlock()
+        lock.lock(); answered(); step = name; lock.unlock()
     }
 
     func stop() {
@@ -121,6 +128,22 @@ final class MainThreadWatchdog: @unchecked Sendable {
     return timeline
 }
 
+/// Runs `body` with the timeline in full detail, then restores the setting. The test preferences
+/// suite (`AppDefaults.testingSuite`) is one per app id, shared by every test process on the Mac,
+/// so another checkout's run can change the setting in the middle of a long-session test; the view
+/// then rebuilds every display item and starts the scroll view again, and counts and positions stop
+/// meaning anything. That is named as its own failure, so it is not read as a regression.
+@MainActor func withFullTimelineDetail(_ body: @MainActor () async throws -> Void) async rethrows {
+    let detailKey = "timelineDetail"
+    let oldDetail = AppDefaults.store.object(forKey: detailKey)
+    AppDefaults.store.set(TimelineDetail.full.rawValue, forKey: detailKey)
+    defer { AppDefaults.store.set(oldDetail, forKey: detailKey) }
+    try await body()
+    let after = AppDefaults.store.string(forKey: detailKey)
+    #expect(after == TimelineDetail.full.rawValue,
+            "another test process changed timelineDetail in the shared test preferences to \(after ?? "nil") during this test")
+}
+
 @Suite(.serialized) @MainActor struct TimelineFollowHangTests {
     /// The long-session fixture, with follow on and the assertions each step shares.
     @MainActor private final class Session {
@@ -168,20 +191,12 @@ final class MainThreadWatchdog: @unchecked Sendable {
         }
     }
 
-    private func withFullDetail(_ body: () async throws -> Void) async rethrows {
-        let detailKey = "timelineDetail"
-        let oldDetail = AppDefaults.store.object(forKey: detailKey)
-        AppDefaults.store.set(TimelineDetail.full.rawValue, forKey: detailKey)
-        defer { AppDefaults.store.set(oldDetail, forKey: detailKey) }
-        try await body()
-    }
-
     /// What the owner did in the session that hung, on 30,000 rows with expanded tool rows: follow on
     /// while output grows, a tool row at the tail, reading upward with a mouse wheel, back down to the
     /// bottom, a jump to a message and the jump back on send. Every step settles, follow issues a
     /// bounded number of scrolls for it, and returning to the bottom by hand resumes following.
     @Test func longSessionFollowsAndJumpsWithBoundedScrolls() async throws {
-        try await withFullDetail {
+        try await withFullTimelineDetail {
             let timeline = longMixedSession(turns: 6_000)
             #expect(timeline.rows.count == 30_000)
             let session = try await Session(timeline: timeline)
@@ -282,7 +297,7 @@ final class MainThreadWatchdog: @unchecked Sendable {
     /// one update pass (the watchdog stopped the run at 30 s, in the send step and in the short
     /// window step on separate runs).
     @Test func longSessionWithImagesSendsAndResizesWithoutAHang() async throws {
-        try await withFullDetail {
+        try await withFullTimelineDetail {
             let session = try await Session(timeline: longMixedSession(turns: 6_000, imageEvery: 8))
             defer { session.close() }
 

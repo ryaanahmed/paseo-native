@@ -48,21 +48,13 @@ import Testing
         return Step(metrics)
     }
 
-    private func withFullDetail(_ body: @MainActor () async throws -> Void) async rethrows {
-        let detailKey = "timelineDetail"
-        let oldDetail = AppDefaults.store.object(forKey: detailKey)
-        AppDefaults.store.set(TimelineDetail.full.rawValue, forKey: detailKey)
-        defer { AppDefaults.store.set(oldDetail, forKey: detailKey) }
-        try await body()
-    }
-
     /// Opens the session, appends while following, reads upward with the wheel, then scrolls back
     /// down over the same rows. Opening mounts and measures one window of rows. Appending a row walks
     /// that row's turn, not the session, and the bottom stays in view. A scroll step does not run the
     /// session view's body. A row that comes back into view parses and measures nothing. Every
     /// expectation is a count; the watchdog fails the run if one pass does not return in 30 s.
     @Test func longSessionScrollAndAppendWork() async throws {
-        try await withFullDetail {
+        try await withFullTimelineDetail {
             let timeline = longMixedSession(turns: 6_000)
             #expect(timeline.rows.count == 30_000)
             let watchdog = MainThreadWatchdog(limit: .seconds(30))
