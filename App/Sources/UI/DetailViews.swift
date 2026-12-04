@@ -665,6 +665,17 @@ struct PreferencesView: View {
                         Text("铺满").tag(0)
                     }
                 }
+                #if os(macOS)
+                // The sidebar's grouping and sort; the phone and iPad set them from the sidebar's filter menu.
+                Section("Sidebar") {
+                    Picker("分组", selection: SidebarOrderSettings.grouping(model)) {
+                        ForEach(SidebarGrouping.allCases, id: \.self) { Text($0.label).tag($0) }
+                    }
+                    Picker("排序", selection: SidebarOrderSettings.sort(model)) {
+                        ForEach(SidebarSort.allCases, id: \.self) { Text($0.label).tag($0) }
+                    }
+                }
+                #endif
                 // Official settings → 通用 → 发送 (screens/settings/general/sending-section.tsx, zh-CN wording).
                 Section {
                     // Only matters with a hardware keyboard: not on iPhone.
