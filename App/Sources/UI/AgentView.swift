@@ -40,6 +40,8 @@ struct AgentView: View {
     /// Counts jumps to the bottom (open, send, the chip, back to latest); each is one scroll.
     @State private var bottomJumps = 0
     @State private var bottomRequests = ScrollToBottomRequests()
+    /// Scrolls asked for from the keyboard; made once, so the scroller observes one object.
+    @State private var keyScrolls = TimelineKeyScrolls()
     @State private var displayCache: DisplayItemCache
     /// One older page at a time.
     @State private var loadingOlder = false
@@ -446,7 +448,8 @@ struct AgentView: View {
         let scrollRequests = TimelineScrollRequests(
             following: $atBottom, followEnabled: followEnabled, bottomJumps: bottomJumps,
             revision: displayedTimeline?.revision, restoreOffset: $restoreOffset,
-            loaded: displayedTimeline?.isLoaded == true, pendingAnchor: $pendingAnchor, pendingJump: $pendingJump)
+            loaded: displayedTimeline?.isLoaded == true, pendingAnchor: $pendingAnchor, pendingJump: $pendingJump,
+            keyScrolls: keyScrolls)
         return VStack(spacing: 0) {
             TimelineScroller(initialPosition: initialScrollPosition, requests: scrollRequests, viewport: viewport) {
                 LazyVStack(alignment: .leading, spacing: 14) {
