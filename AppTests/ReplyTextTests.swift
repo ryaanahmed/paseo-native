@@ -170,6 +170,96 @@ import UIKit
         #expect(coordinator.pending != nil)
     }
 
+    @Test func commonPrefixStopsAtTheFirstDifferentCharacterOrAttribute() throws {
+        func prefix(_ old: NSAttributedString, _ new: String) -> Int { ReplyTextEdit.commonPrefix(old, NSAttributedString(string: new)) }
+        let plain = NSAttributedString(string: "abcdef")
+        #expect(prefix(plain, "abcdef") == 6)
+        #expect(prefix(plain, "abcxyz") == 3)
+        #expect(prefix(plain, "abc") == 3)
+        #expect(prefix(plain, "abcdefgh") == 6)
+        #expect(prefix(NSAttributedString(string: ""), "abc") == 0)
+        // Link styling and a find highlight change attributes in text the append did not touch.
+        let linked = NSMutableAttributedString(string: "abcdef")
+        linked.addAttribute(.link, value: try #require(URL(string: "https://example.com")), range: NSRange(location: 2, length: 2))
+        #expect(ReplyTextEdit.commonPrefix(plain, linked) == 2)
+        let found = document("第二段 在这里")
+        let unfound = ReplyDocumentCache().document(MarkdownBlock.parse("第二段 在这里"), query: "", environment: EnvironmentValues())
+        #expect(ReplyTextEdit.commonPrefix(unfound.text, found.text) == 0)
+        // A grown emoji sequence is replaced whole, not from inside it.
+        #expect(prefix(NSAttributedString(string: "a👨‍👩"), "a👨‍👩‍👧") == 1)
+    }
+
+    /// Streamed documents applied by tail replace leave the storage, the size at the shown width and
+    /// at a probed width, and the code block copy buttons where a full replace and a fresh layout put
+    /// them. The view is made on TextKit 1, not switched to it when its layout manager is first read.
+    @Test func tailReplaceLeavesStorageSizeAndCopyButtonsAsAFullReplace() async throws {
+        let width: CGFloat = 812
+        let base = "Intro with [a link](https://example.com) and `code` 第一段 👨‍👩."
+        let closed = base + "\n\n```swift\nlet a = 1\nlet b = 2\n```\n\n中文段落 👨‍👩"
+        let steps: [(String, String)] = [
+            (base + "\n\n```swift\nlet a = 1", ""),
+            (base + "\n\n```swift\nlet a = 1\nlet b = 2", ""),
+            (closed, ""),
+            (closed + "\u{200D}👧", ""),
+            (closed + "\u{200D}👧", "Intro"),
+            (closed + "\u{200D}👧 and more text after the highlight.", ""),
+            ("## Rewritten\n\n" + base, ""),
+            (String(repeating: "A long paragraph that wraps over several lines at this width. ", count: 30), ""),
+            ("", ""),
+        ]
+        var documents = steps.map { source, query in
+            ReplyDocumentCache().document(MarkdownBlock.parse(source), query: query, environment: EnvironmentValues())
+        }
+        // Text that ends in a line break has an extra empty line.
+        let ending = NSMutableAttributedString(attributedString: documents[2].text)
+        ending.append(NSAttributedString(string: "\n", attributes: ending.attributes(at: ending.length - 1, effectiveRange: nil)))
+        documents.insert(ReplyDocument(text: ending, codes: documents[2].codes), at: 3)
+        /// A fresh TextKit 1 stack holding `text`, laid out at `width`. The caller keeps the storage:
+        /// a layout manager does not retain it.
+        func referenceLayout(_ text: NSAttributedString, width: CGFloat) -> (NSTextStorage, NSLayoutManager, NSTextContainer) {
+            let storage = NSTextStorage(attributedString: text)
+            let layout = NSLayoutManager()
+            let container = NSTextContainer(size: CGSize(width: width, height: .greatestFiniteMagnitude))
+            container.lineFragmentPadding = 0
+            storage.addLayoutManager(layout)
+            layout.addTextContainer(container)
+            layout.ensureLayout(for: container)
+            return (storage, layout, container)
+        }
+
+        let coordinator = ReplyTextCoordinator()
+        let host = ReplyTextHostView(coordinator: coordinator)
+        host.frame = CGRect(x: 0, y: 0, width: width, height: 300)
+        host.update(documents[0])
+        for _ in 0..<20 where coordinator.view == nil { await Task.yield() }
+        let view = try #require(coordinator.view)
+        #expect(view.textLayoutManager == nil)
+
+        for (index, doc) in documents.enumerated() {
+            host.update(doc)
+            let reference = NSTextStorage(attributedString: doc.text)
+            #expect(view.replyStorage.isEqual(to: reference), "step \(index): storage differs from a full replace")
+
+            let (shown, layout, container) = referenceLayout(doc.text, width: width)
+            let size = host.replySize(for: width)
+            #expect(size.height == ceil(layout.usedRect(for: container).height), "step \(index): height at the shown width")
+            let (probed, probeLayout, probeContainer) = referenceLayout(doc.text, width: 500)
+            #expect(view.replySize(for: 500).height == ceil(probeLayout.usedRect(for: probeContainer).height), "step \(index): height at a probed width")
+
+            host.frame.size.height = size.height
+            host.layoutSubtreeIfNeeded()
+            view.layoutSubtreeIfNeeded()
+            let buttons = view.subviews.compactMap { $0 as? NSButton }
+            #expect(buttons.count == doc.codes.count, "step \(index): one copy button per code block")
+            for (code, button) in zip(doc.codes, buttons) {
+                let glyphs = layout.glyphRange(forCharacterRange: code.range, actualCharacterRange: nil)
+                #expect(button.frame.minY == layout.boundingRect(forGlyphRange: glyphs, in: container).minY,
+                        "step \(index): the copy button follows its code block")
+            }
+            withExtendedLifetime((shown, probed)) {}
+        }
+    }
+
     @Test func macReplyMeasurementReusesWidthsAndTracksContentChanges() {
         let view = ReplyNativeTextView(frame: .zero)
         let coordinator = ReplyTextCoordinator(); coordinator.view = view
