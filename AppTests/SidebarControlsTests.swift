@@ -277,4 +277,16 @@ import Testing
         #expect(content.hidden.projects == 1)
         #expect(content.groups.count == 2)
     }
+
+    /// ⌘1…9 and ⌘[ ⌘] walk the sidebar's rows, so they skip a hidden project's sessions.
+    @Test func stepKeysSkipHiddenProjects() throws {
+        let model = try model()
+        defer { reset(model) }
+        #expect(model.orderedSessions.contains { $0.agentId.hasPrefix("p2-") })
+        model.hiddenProjects = [projectId(2)]
+        let ordered = model.orderedSessions
+        #expect(!ordered.isEmpty)
+        #expect(!ordered.contains { $0.agentId.hasPrefix("p2-") })
+        #expect(model.groups.flatMap(\.rows).contains { $0.agent.id.hasPrefix("p2-") })
+    }
 }

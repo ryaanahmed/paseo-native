@@ -1492,9 +1492,10 @@ final class AppModel {
     var debugSheet: String?
     var debugHostTab: String?
 
-    /// Every top-level session in sidebar order (for ⌘1…9 and ⌘[ / ⌘]).
+    /// Every top-level session in sidebar order (for ⌘1…9 and ⌘[ / ⌘]). The sidebar's own content, so a session in a
+    /// hidden project is skipped as the sidebar skips it.
     var orderedSessions: [AgentRef] {
-        groups.flatMap { g in g.rows.map { AgentRef(serverId: $0.serverId, agentId: $0.agent.id) } }
+        sidebar.groups.flatMap { g in g.rows.map { AgentRef(serverId: $0.serverId, agentId: $0.agent.id) } }
     }
 
     func step(_ delta: Int) {
