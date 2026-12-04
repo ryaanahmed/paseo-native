@@ -66,20 +66,7 @@ struct TimelineScroller<Content: View>: View {
             }
             .task(id: requests.pendingAnchor) {
                 guard let anchor = requests.pendingAnchor else { return }
-                position.scrollTo(id: anchor.id, anchor: .top)
-                // The mounted row gives the correction even when the lazy stack's
-                // estimated heights leave it away from the top of the viewport.
-                for _ in 0..<12 {
-                    do { try await Task.sleep(for: .milliseconds(16)) } catch { return }
-                    guard viewport.height > 0, let frame = viewport.frames[anchor.id] else { continue }
-                    let corrected = max(0, viewport.offset + frame.minY - anchor.top)
-                    if abs(corrected - viewport.offset) > 1 {
-                        #if DEBUG
-                        TimelineFollowCounters.scrolls += 1
-                        #endif
-                        position.scrollTo(y: corrected)
-                    }
-                }
+                guard await land(anchor) else { return }
                 requests.pendingAnchor = nil
             }
             .task(id: requests.pendingJump) {
@@ -90,6 +77,47 @@ struct TimelineScroller<Content: View>: View {
                 position.scrollTo(id: id, anchor: .center)
                 requests.pendingJump = nil
             }
+    }
+}
+
+extension TimelineScroller {
+    /// Brings `anchor`'s row to its distance from the top: one id scroll, then the corrections
+    /// `TimelineLanding` decides, one per 16 ms tick, at most `TimelineLanding.maxTicks` ticks.
+    /// false when the task was cancelled before the landing finished.
+    private func land(_ anchor: TimelineReadingAnchor) async -> Bool {
+        countScroll("land \(anchor.id)")
+        position.scrollTo(id: anchor.id, anchor: .top)
+        var landing = TimelineLanding(top: anchor.top)
+        while !landing.finished {
+            do { try await Task.sleep(for: .milliseconds(16)) } catch { return false }
+            let step = landing.step(TimelineLanding.Observation(
+                offset: viewport.offset, contentHeight: viewport.contentHeight, viewport: viewport.height,
+                minY: viewport.frames[anchor.id]?.minY))
+            if step.rejected {
+                viewport.forget(anchor.id)
+                #if DEBUG
+                TimelineFollowCounters.note("land rejected a frame")
+                #endif
+            }
+            switch step.action {
+            case .wait, .done:
+                break
+            case .reissue:
+                countScroll("land reissue")
+                position.scrollTo(id: anchor.id, anchor: .top)
+            case .scroll(let y):
+                countScroll("land correct")
+                position.scrollTo(y: y)
+            }
+        }
+        return true
+    }
+
+    private func countScroll(_ reason: String) {
+        #if DEBUG
+        TimelineFollowCounters.scrolls += 1
+        TimelineFollowCounters.note(reason)
+        #endif
     }
 }
 

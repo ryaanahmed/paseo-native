@@ -133,6 +133,14 @@ struct TimelineBottomFollow: ViewModifier {
                     break
                 }
             }
+            // While something else positions the list (a jump, a restore), a scroll that began before it
+            // must not decide follow afterwards by comparing an offset from before with one after.
+            .onChange(of: enabled) { _, now in
+                guard !now else { return }
+                tracker.userScrollStart = nil
+                tracker.userScrollBottomOffset = nil
+                if userScrolling { userScrolling = false }
+            }
             // Where a scroll the person made came to rest. A mouse wheel step reports its phases before
             // its movement is laid out, so wait for the geometry to move and then hold still for a
             // frame, at most eight frames.
