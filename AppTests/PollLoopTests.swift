@@ -66,3 +66,64 @@ import Testing
         await model.inbox.wake.sleep(until: nil)
     }
 }
+
+@MainActor @Suite(.timeLimit(.minutes(1))) struct WindowLoopTests {
+    /// Counts how often the loop started and whether it has ended.
+    @MainActor final class Runs {
+        var started = 0
+        var ended = false
+    }
+
+    private func waitUntil(_ predicate: () -> Bool) async {
+        while !predicate() { try? await Task.sleep(for: .milliseconds(5)) }
+    }
+
+    /// Two main windows hold the loop: it runs once, keeps running while either window is open, and is cancelled
+    /// when the last one closes.
+    @Test func aLoopHeldTwiceRunsOnceAndStopsWithTheLastHolder() async {
+        let loop = WindowLoop()
+        let runs = Runs()
+        let body: @MainActor () async -> Void = {
+            runs.started += 1
+            while !Task.isCancelled { try? await Task.sleep(for: .seconds(3600)) }
+            runs.ended = true
+        }
+        let first = Task { await loop.hold(running: body) }
+        let second = Task { await loop.hold(running: body) }
+        await waitUntil { runs.started > 0 }
+        try? await Task.sleep(for: .milliseconds(50))
+        #expect(runs.started == 1)
+
+        first.cancel()
+        await first.value
+        #expect(loop.isRunning)
+        #expect(!runs.ended)
+
+        second.cancel()
+        await second.value
+        #expect(!loop.isRunning)
+        await waitUntil { runs.ended }
+
+        // A window opened later starts it again.
+        let third = Task { await loop.hold(running: body) }
+        await waitUntil { runs.started == 2 }
+        third.cancel()
+        await third.value
+        #expect(!loop.isRunning)
+    }
+
+    /// The main window owns the running-agent refresh: holding it twice starts it once, and closing both stops it.
+    @Test func theRunningAgentRefreshIsHeldByTheMainWindow() async {
+        let model = AppModel(testHosts: [])
+        #expect(!model.runningAgentLoop.isRunning)
+        let first = Task { await model.runRunningAgentRefresh() }
+        let second = Task { await model.runRunningAgentRefresh() }
+        await waitUntil { model.runningAgentLoop.isRunning }
+        first.cancel()
+        await first.value
+        #expect(model.runningAgentLoop.isRunning)
+        second.cancel()
+        await second.value
+        #expect(!model.runningAgentLoop.isRunning)
+    }
+}

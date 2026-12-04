@@ -84,10 +84,14 @@ extension AppModel {
         WorkerNaming.title(of: agent, runs: seats.workerRuns)
     }
 
-    /// Runs for the life of the main window. Sleeps until the next read or check bound is due, or until the page
-    /// comes to the front or leaves it, a worker the lookup lacks arrives, a check starts, or the inbox finds or
-    /// loses its host.
+    /// The main window's `.task` holds this for the window's life. Every main window shares one loop.
     func runSeatsPolling() async {
+        await seatsLoop.hold { [weak self] in await self?.pollSeatsUntilCancelled() }
+    }
+
+    /// Sleeps until the next read or check bound is due, or until the page comes to the front or leaves it, a
+    /// worker the lookup lacks arrives, a check starts, or the inbox finds or loses its host.
+    private func pollSeatsUntilCancelled() async {
         while !Task.isCancelled {
             await pollSeats()
             await seats.wake.sleep(until: seats.nextDue(frontmost: destination == .seats, reachable: seatsHostReachable))

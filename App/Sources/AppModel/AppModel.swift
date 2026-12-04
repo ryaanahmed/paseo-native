@@ -187,6 +187,10 @@ final class AppModel {
     var seatsPage = SeatsPageContent()
     /// The inbox loop is waiting for a host to list the plugin.
     @ObservationIgnored var watchingInboxPlugins = false
+    /// The window-held loops: each runs once while any main window is open.
+    @ObservationIgnored let inboxLoop = WindowLoop()
+    @ObservationIgnored let seatsLoop = WindowLoop()
+    @ObservationIgnored let runningAgentLoop = WindowLoop()
 
     var zeroSubHosts: [HostStore] { hosts.filter(\.hasZeroSub) }
 
@@ -1062,6 +1066,25 @@ final class AppModel {
     }
     #endif
 
+    /// The main window's `.task` holds this for the window's life. Every main window shares one loop.
+    func runRunningAgentRefresh() async {
+        await runningAgentLoop.hold { [weak self] in await self?.refreshRunningAgentsUntilCancelled() }
+    }
+
+    /// The daemon pushes a running session only when its state changes, so its "last active" time is read again
+    /// once a minute: one `fetch_agent_request` per running session per connected host.
+    private func refreshRunningAgentsUntilCancelled() async {
+        while !Task.isCancelled {
+            try? await Task.sleep(for: .seconds(60))
+            guard !Task.isCancelled else { return }
+            // iOS 后台状态由推送接管，不为不可见的活动时间刷新发起逐会话请求。
+            #if os(iOS)
+            guard appActive else { continue }
+            #endif
+            hosts.forEach { $0.refreshRunningAgents() }
+        }
+    }
+
     /// 只跑一次：iOS 上实时活动的推送令牌可能在后台把 App 唤醒，那时窗口还没出来就要先连上机器。
     func start() {
         guard !started else { return }
@@ -1081,17 +1104,6 @@ final class AppModel {
             return event
         }
         #endif
-        Task { [weak self] in
-            while true {
-                try? await Task.sleep(for: .seconds(60))
-                guard let self else { return }
-                // iOS 后台状态由推送接管，不为不可见的活动时间刷新发起逐会话请求。
-                #if os(iOS)
-                guard self.appActive else { continue }
-                #endif
-                self.hosts.forEach { $0.refreshRunningAgents() }
-            }
-        }
         #if DEBUG
         // Development: PASEO_OPEN=<agent id prefix>[:subagents|:host[:files|changes|terminal|scripts]] opens a screen for screenshots.
         if let spec = ProcessInfo.processInfo.environment["PASEO_OPEN"], !spec.isEmpty {

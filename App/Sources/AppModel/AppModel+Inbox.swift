@@ -90,9 +90,14 @@ extension AppModel {
         if inbox.hostId != previousHost { seats.wake.wake() }
     }
 
-    /// Runs for the life of the main window. Sleeps until the next poll is due, or until the inbox comes to the
-    /// front or leaves it; while no host lists the plugin, until one does.
+    /// The main window's `.task` holds this for the window's life. Every main window shares one loop.
     func runInboxPolling() async {
+        await inboxLoop.hold { [weak self] in await self?.pollInboxUntilCancelled() }
+    }
+
+    /// Sleeps until the next poll is due, or until the inbox comes to the front or leaves it; while no host lists
+    /// the plugin, until one does.
+    private func pollInboxUntilCancelled() async {
         while !Task.isCancelled {
             await pollInbox()
             let next = inbox.nextPoll(frontmost: destination == .inbox)
