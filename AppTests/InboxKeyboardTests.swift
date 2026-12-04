@@ -122,7 +122,7 @@ import Testing
         let plugin = FakeInboxPlugin(["get": try JSONValue.parse(InboxRecordTests.card), "list": InboxModelTests.listJSON([])])
         await model.inbox.refresh(target: "winbox", client: InboxClient(transport: plugin))
         await model.inbox.select("w-7", client: InboxClient(transport: plugin))
-        let (window, view) = await Self.show(InboxView().environment(model))
+        let (window, view) = await Self.show(InboxView(model: model).environment(model))
         defer { window.contentView = nil }
         let editor = try #require(Self.find(NSTextView.self, in: view))
 

@@ -225,7 +225,7 @@ struct RootView: View {
         case .inbox:
             #if os(macOS)
             if model.inbox.isShown {
-                InboxView()
+                InboxView(model: model)
             } else {
                 missing
             }

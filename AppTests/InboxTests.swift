@@ -380,7 +380,7 @@ actor FakeInboxPlugin: InboxTransport {
         let now = try #require(inbox.open)
         #expect(openCardQuestion(now) == nil)
         #expect(cardOption(1, in: now) == nil)
-        #expect(answeredOption(now.messages[1], in: now)?.text == "Carry")
+        #expect(answeredOptions(now)[now.messages[1].id]?.text == "Carry")
         #expect(inbox.list.conversations.first?.id == "w-7")
     }
 
@@ -515,7 +515,7 @@ actor FakeInboxPlugin: InboxTransport {
         let answered = Self.card([Self.message("m-1", from: "Ustad", options: 3), Self.message("m-2", from: "ryaan", answer: 2),
                                   Self.message("m-3", from: "Ustad")])
         #expect(openCardQuestion(answered) == nil)
-        #expect(answeredOption(answered.messages[1], in: answered)?.text == "option 2")
+        #expect(answeredOptions(answered)[answered.messages[1].id]?.text == "option 2")
 
         // A health read or other non-seat sender after the card does not close it.
         let read = Self.card([Self.message("m-1", from: "Ustad", options: 2), Self.message("m-2", from: "Health read")])
@@ -527,7 +527,7 @@ actor FakeInboxPlugin: InboxTransport {
         #expect(openCardQuestion(again)?.id == "m-3")
         #expect(cardOption(2, in: again)?.text == "option 2")
         #expect(cardOption(3, in: again) == nil)
-        #expect(answeredOption(again.messages[1], in: again)?.text == "option 2")
+        #expect(answeredOptions(again)[again.messages[1].id]?.text == "option 2")
     }
 
     // MARK: Delivery marks

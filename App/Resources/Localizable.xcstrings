@@ -13769,6 +13769,22 @@
           }
         }
       }
+    },
+    "No workspace on %@ to open %@ in": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No workspace on %@ to open %@ in"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ 上没有可以打开 %2$@ 的工作区"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

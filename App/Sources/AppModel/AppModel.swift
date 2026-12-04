@@ -138,6 +138,8 @@ final class AppModel {
     private(set) var usageAgent: AgentRef?
     /// Mail with the seats, from the `sa-inbox` plugin on the host that has it.
     let inbox = InboxModel()
+    /// The inbox list's groups, derived by `followInboxGroups()` while the inbox is on screen.
+    var inboxGroups = InboxGroups()
     /// The seats' readout, from the same plugin as the inbox.
     let seats = SeatsModel()
 

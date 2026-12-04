@@ -13,10 +13,13 @@ func inboxFilePath(_ raw: String, base: String?) -> (path: String, line: Int?) {
         line = n
         path = String(path[..<colon])
     }
-    if !path.hasPrefix("/"), let base, !base.isEmpty {
-        path = (base.hasSuffix("/") ? base : base + "/") + (path.hasPrefix("./") ? String(path.dropFirst(2)) : path)
-    }
-    return (path, line)
+    return (inboxAbsolutePath(path, base: base), line)
+}
+
+/// A path with no line, made absolute: a relative one is taken from `base`, the seat session's directory.
+func inboxAbsolutePath(_ path: String, base: String?) -> String {
+    guard !path.hasPrefix("/"), let base, !base.isEmpty else { return path }
+    return (base.hasSuffix("/") ? base : base + "/") + (path.hasPrefix("./") ? String(path.dropFirst(2)) : path)
 }
 
 /// What ⌘N does: a new message while the inbox is in front, else a new chat as before.
@@ -39,15 +42,33 @@ extension AppModel {
 
     func inboxClient() -> InboxClient? { try? inboxHost?.inboxClient() }
 
-    /// The list's groups: the plugin's conversations, plus the prompts and discussions from every host's sessions.
-    var inboxGroups: InboxGroups {
+    /// The list's groups: the plugin's conversations, plus the prompts and discussions from every host's sessions,
+    /// and the seat status of each conversation waiting on a seat and of the open one. Walks every host's sessions.
+    func makeInboxGroups() -> InboxGroups {
         let prompts = InboxGroups.prompts(in: hosts.map { ($0.id, $0.label, Array($0.agents.values)) }, workerRuns: seats.workerRuns)
         let discussions = InboxGroups.discussions(in: hosts.map { ($0.id, Array($0.agents.values)) })
-        return InboxGroups.make(conversations: inbox.list.conversations, prompts: prompts, discussions: discussions)
+        var groups = InboxGroups.make(conversations: inbox.list.conversations, prompts: prompts, discussions: discussions)
+        let agents = inboxHost?.agents ?? [:]
+        for conversation in groups.waitingOnSeats + (inbox.open.map { [$0] } ?? []) {
+            groups.seatStatuses[conversation.id] = InboxGroups.seatStatus(of: conversation, seats: inbox.list.seats, agents: agents)
+        }
+        return groups
     }
 
-    func inboxSeatStatus(_ conversation: InboxConversation) -> InboxSeatStatus? {
-        InboxGroups.seatStatus(of: conversation, seats: inbox.list.seats, agents: inboxHost?.agents ?? [:])
+    /// Keeps `inboxGroups` current while the inbox is on screen; the inbox's `.task` runs it and cancels it when the
+    /// inbox goes. The groups read every host's sessions, so they are derived here once per change of what they
+    /// read, not in the list's `body` on every pass. An equal result assigns nothing a view sees.
+    func followInboxGroups() async {
+        while !Task.isCancelled {
+            let (changed, continuation) = AsyncStream<Void>.makeStream()
+            let groups = withObservationTracking { makeInboxGroups() } onChange: {
+                continuation.yield()
+                continuation.finish()
+            }
+            inboxGroups = groups
+            // Ends at the next change of anything the groups read, or when the task is cancelled.
+            for await _ in changed { break }
+        }
     }
 
     func openInbox() {
@@ -74,17 +95,40 @@ extension AppModel {
         }
     }
 
-    /// Opens a message's file as a file tab in the seat session's workspace.
-    func openInboxFile(_ raw: String, in conversation: InboxConversation) {
-        guard let host = inboxHost else { return }
+    /// Opens a file attached to the open conversation ("path" or "path:42") as a file tab.
+    func openInboxFile(_ raw: String) {
+        let (path, line) = inboxFilePath(raw, base: nil)
+        openInboxFile(path: path, line: line)
+    }
+
+    /// A link in a message of the open conversation: a `paseo-file:` link opens its file as a tab; any other link
+    /// goes to the system.
+    func openInboxLink(_ url: URL) -> Bool {
+        guard let (path, line) = FileLink.parse(url) else { return false }
+        openInboxFile(path: path, line: line)
+        return true
+    }
+
+    /// Opens a file named in the open conversation as a file tab on the inbox's host, as a session's file link does:
+    /// `~/` is the host's home and a relative path is taken from the seat session's directory. The tab opens in the
+    /// seat's workspace, else in the workspace whose directory holds the file, else in the first seat's workspace
+    /// on the host. A file that is not there opens the file tab's own failure. Only a host with no workspace to
+    /// open it in shows a failure here.
+    func openInboxFile(path raw: String, line: Int?) {
+        guard let host = inboxHost, let conversation = inbox.open else { return }
         let seatId = conversation.seatAgentId ?? inbox.list.seats.first { $0.name == conversation.seat }?.agentId
         let seat = seatId.flatMap { host.agents[$0] }
-        let (path, line) = inboxFilePath(raw, base: seat?.cwd)
-        // The seat's own workspace, else the workspace whose directory holds the file.
+        var path = raw
+        if path.hasPrefix("~/"), let home = host.homeDirectory { path = home + path.dropFirst(1) }
+        path = (inboxAbsolutePath(path, base: seat?.cwd) as NSString).standardizingPath
+        let anySeat = inbox.list.seats.lazy.compactMap { $0.agentId.flatMap { host.agents[$0]?.workspaceId } }.first
         let workspaceId = seat?.workspaceId ?? host.workspaces.values
             .filter { path.hasPrefix($0.directory.hasSuffix("/") ? $0.directory : $0.directory + "/") }
-            .max { $0.directory.count < $1.directory.count }?.id
-        guard let workspaceId else { return }
+            .max { $0.directory.count < $1.directory.count }?.id ?? anySeat
+        guard path.hasPrefix("/"), let workspaceId else {
+            inbox.report(String(localized: "No workspace on \(host.label) to open \(raw) in", bundle: AppBuild.resources))
+            return
+        }
         openFile(path, line: line, in: WorkspaceRef(serverId: host.id, workspaceId: workspaceId))
     }
 

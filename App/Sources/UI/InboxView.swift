@@ -7,11 +7,17 @@ import SwiftUI
 
 struct InboxView: View {
     @Environment(AppModel.self) private var model
+    /// Made once, so the environment's link action keeps its identity between passes.
+    @State private var links: InboxLinks
+
+    init(model: AppModel) {
+        _links = State(initialValue: InboxLinks(model: model))
+    }
 
     var body: some View {
         @Bindable var inbox = model.inbox
         HStack(spacing: 0) {
-            InboxListPane(groups: model.inboxGroups)
+            InboxListPane()
                 .frame(width: 330)
                 .background(Theme.surface1)
             Rectangle().fill(Theme.borderAccent).frame(width: 1)
@@ -19,7 +25,9 @@ struct InboxView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .background(Theme.surface0)
+        .environment(\.openURL, links.action)
         .sheet(item: $inbox.discussing) { source in DiscussSheet(source: source) }
+        .task { await model.followInboxGroups() }
     }
 
     @ViewBuilder private var detail: some View {
@@ -40,14 +48,25 @@ struct InboxView: View {
     }
 }
 
+/// A link in a message: a file path opens as a file tab on the inbox's host; anything else goes to the system.
+@MainActor private final class InboxLinks {
+    let action: OpenURLAction
+
+    init(model: AppModel) {
+        action = OpenURLAction { [weak model] url in
+            model?.openInboxLink(url) == true ? .handled : .systemAction
+        }
+    }
+}
+
 // MARK: List
 
 private struct InboxListPane: View {
-    let groups: InboxGroups
     @Environment(AppModel.self) private var model
 
     var body: some View {
         @Bindable var inbox = model.inbox
+        let groups = model.inboxGroups
         VStack(spacing: 0) {
             HStack {
                 Text("Inbox").font(.ui(size: 16, weight: .medium))
@@ -69,7 +88,7 @@ private struct InboxListPane: View {
                     ForEach(groups.prompts) { p in promptRow(p) }
 
                     header(String(localized: "Waiting on seats · \(groups.waitingOnSeats.count)", bundle: AppBuild.resources))
-                    ForEach(groups.waitingOnSeats) { c in conversationRow(c, status: model.inboxSeatStatus(c)) }
+                    ForEach(groups.waitingOnSeats) { c in conversationRow(c, status: groups.seatStatuses[c.id]) }
 
                     header(String(localized: "Discussions · \(groups.discussions.count)", bundle: AppBuild.resources))
                     ForEach(groups.discussions) { d in discussionRow(d) }
@@ -219,13 +238,13 @@ private struct InboxConversationView: View {
     @Environment(AppModel.self) private var model
     @FocusState private var focus: InboxFocus?
     /// Opens at the newest message. While he is at the bottom, messages the poll brings keep it there; once he
-    /// scrolls up, they leave his place alone. `TimelineBottomFollow` keeps `following`.
+    /// scrolls up, they leave his place alone. `InboxFollow` keeps `following`.
     @State private var position = ScrollPosition(idType: String.self, edge: .bottom)
     @State private var following = true
     private static let bottomID = "inbox-bottom"
 
     var body: some View {
-        let question = openCardQuestion(conversation)
+        let question = model.inbox.openQuestion
         // Read here so the view redraws when focus moves and its key handlers see where it is now.
         let focused = focus
         VStack(spacing: 0) {
@@ -233,7 +252,7 @@ private struct InboxConversationView: View {
                 Text(conversation.subject).font(.ui(size: 17, weight: .medium)).lineLimit(2)
                 HStack(spacing: 6) {
                     Text(conversation.seat)
-                    if let status = model.inboxSeatStatus(conversation) { Text(verbatim: "·"); Text(seatStatusText(status)) }
+                    if let status = model.inboxGroups.seatStatuses[conversation.id] { Text(verbatim: "·"); Text(seatStatusText(status)) }
                     if conversation.state == .closed { Text(verbatim: "·"); Text("closed") }
                 }
                 .font(.ui(size: 12)).foregroundStyle(Theme.muted)
@@ -245,11 +264,7 @@ private struct InboxConversationView: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 14) {
                     Color.clear.frame(height: 6)
-                    ForEach(conversation.messages) { m in
-                        InboxMessageView(message: m, conversation: conversation, open: m.id == question?.id,
-                                         text: model.inbox.openText[m.id])
-                            .modifier(InboxColumn())
-                    }
+                    InboxMessageRows()
                     Color.clear.frame(height: 6).id(Self.bottomID)
                 }
                 .scrollTargetLayout()
@@ -257,7 +272,7 @@ private struct InboxConversationView: View {
             .scrollPosition($position)
             .defaultScrollAnchor(.bottom, for: .initialOffset)
             .defaultScrollAnchor(.bottom, for: .alignment)
-            .modifier(TimelineBottomFollow(following: $following, position: $position, enabled: true, bottomID: Self.bottomID))
+            .modifier(InboxFollow(following: $following, position: $position))
             // The message pane takes the keyboard when a card question is open, so its number keys answer it.
             .focusable()
             .focused($focus, equals: .messages)
@@ -273,7 +288,8 @@ private struct InboxConversationView: View {
         }
         // Number keys answer an open card while the reply box does not have the keyboard.
         .onKeyPress(characters: .decimalDigits) { press in
-            guard focused != .text, question != nil, let n = Int(press.characters), cardOption(n, in: conversation) != nil else { return .ignored }
+            guard focused != .text, let question, let n = Int(press.characters), question.options.contains(where: { $0.n == n })
+            else { return .ignored }
             answer(n)
             return .handled
         }
@@ -384,6 +400,70 @@ private struct InboxConversationView: View {
     }
 }
 
+/// The open conversation's messages. They read the store themselves and take no input, so a keystroke in the
+/// reply box, which runs the conversation's `body` again, does not run theirs.
+private struct InboxMessageRows: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        let inbox = model.inbox
+        ForEach(inbox.open?.messages ?? []) { m in
+            InboxMessageView(message: m, open: m.id == inbox.openQuestion?.id, text: inbox.openText[m.id],
+                             answered: inbox.openAnswers[m.id])
+                .modifier(InboxColumn())
+        }
+    }
+}
+
+/// Keeps the conversation at its newest message while he is there: content that grows keeps its bottom in view,
+/// and once he scrolls up, new messages leave his place alone. Only his own scrolling changes `following`; a
+/// message arriving moves the content under him and is not a choice to leave the bottom. This issues no scroll:
+/// over a lazy list, a scroll from a geometry callback measures rows, changes the height and calls back again.
+/// Writing `following` here is safe because the anchor it picks applies only to the next change of size.
+struct InboxFollow: ViewModifier {
+    @Binding var following: Bool
+    @Binding var position: ScrollPosition
+    @State private var phase: ScrollPhase = .idle
+
+    func body(content: Content) -> some View {
+        content
+            .defaultScrollAnchor(following ? .bottom : .top, for: .sizeChanges)
+            .onScrollGeometryChange(for: InboxScrollGeometry.self, of: InboxScrollGeometry.init) { old, new in
+                let next = InboxScrollGeometry.following(after: old, new, was: following, phase: phase,
+                                                         positionedByUser: position.isPositionedByUser)
+                if next != following { following = next }
+            }
+            .onScrollPhaseChange { _, next in phase = next }
+    }
+}
+
+/// What `InboxFollow` reads of the scroll view.
+struct InboxScrollGeometry: Equatable {
+    var offset: CGFloat
+    var height: CGFloat
+    var viewport: CGFloat
+
+    init(offset: CGFloat, height: CGFloat, viewport: CGFloat) {
+        self.offset = offset; self.height = height; self.viewport = viewport
+    }
+
+    init(_ geometry: ScrollGeometry) {
+        self.init(offset: geometry.contentOffset.y, height: geometry.contentSize.height, viewport: geometry.containerSize.height)
+    }
+
+    /// At the newest message, within a few points.
+    var nearBottom: Bool { height - offset - viewport < 32 }
+
+    /// Whether to keep following after the geometry moved from `old` to `new`. He scrolled when the scroll view is
+    /// in a gesture or its momentum, or when the position is his and the content and viewport kept their size (a
+    /// wheel or key move, which has no gesture phase); then following is whether he ended at the bottom.
+    static func following(after old: Self, _ new: Self, was: Bool, phase: ScrollPhase, positionedByUser: Bool) -> Bool {
+        let scrolled = phase == .interacting || phase == .decelerating
+            || (positionedByUser && old.height == new.height && old.viewport == new.viewport)
+        return scrolled ? new.nearBottom : was
+    }
+}
+
 /// The reading column, applied per row so the scroll targets span the full width, as `ReadingColumn` does for the
 /// session timeline.
 private struct InboxColumn: ViewModifier {
@@ -400,28 +480,27 @@ private struct InboxColumn: ViewModifier {
 /// layout.
 private struct InboxMessageView: View {
     let message: InboxMessage
-    let conversation: InboxConversation
     /// The card question still waiting for his answer.
     let open: Bool
-    /// The message's text with its Markdown parsed, from the store.
+    /// The message's text with its Markdown parsed and its file paths linked, from the store.
     let text: AttributedString?
+    /// The option this answer of his chose, from the store.
+    let answered: InboxOption?
     @Environment(AppModel.self) private var model
 
     var body: some View {
         if !message.options.isEmpty {
             content.frame(maxWidth: .infinity, alignment: .leading)
         } else {
+            // The bubble fits its text and leaves at least 80 points open on the far side.
             let mine = message.isFromOwner
             VStack(alignment: mine ? .trailing : .leading, spacing: 3) {
-                HStack(spacing: 0) {
-                    if mine { Spacer(minLength: 80) }
-                    content
-                        .padding(.horizontal, 12).padding(.vertical, 9)
-                        .background(mine ? Theme.surface2 : Theme.surface1, in: RoundedRectangle(cornerRadius: 12))
-                    if !mine { Spacer(minLength: 80) }
-                }
+                content
+                    .padding(.horizontal, 12).padding(.vertical, 9)
+                    .background(mine ? Theme.surface2 : Theme.surface1, in: RoundedRectangle(cornerRadius: 12))
                 if mine, let receipt = message.receipt { InboxReceiptMark(receipt: receipt) }
             }
+            .padding(mine ? .leading : .trailing, 80)
             .frame(maxWidth: .infinity, alignment: mine ? .trailing : .leading)
         }
     }
@@ -458,12 +537,12 @@ private struct InboxMessageView: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             if let a = message.answer {
-                Text(answeredOption(message, in: conversation).map { String(localized: "Answered \(a): \($0.text)", bundle: AppBuild.resources) }
+                Text(answered.map { String(localized: "Answered \(a): \($0.text)", bundle: AppBuild.resources) }
                      ?? String(localized: "Answered \(a)", bundle: AppBuild.resources))
                     .font(.ui(size: 12, weight: .medium)).foregroundStyle(Theme.accent)
             }
             ForEach(message.files, id: \.self) { f in
-                Button { model.openInboxFile(f, in: conversation) } label: {
+                Button { model.openInboxFile(f) } label: {
                     Label(f, systemImage: "arrow.turn.down.right").font(.ui(size: 12)).lineLimit(1).truncationMode(.middle)
                 }
                 .buttonStyle(.plain).foregroundStyle(Theme.accentBright)

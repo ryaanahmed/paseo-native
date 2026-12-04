@@ -43,6 +43,8 @@ struct InboxGroups: Equatable {
     var waitingOnSeats: [InboxConversation] = []
     var discussions: [InboxDiscussion] = []
     var closed: [InboxConversation] = []
+    /// The seat's live state for each conversation waiting on a seat, and for the open one, by conversation id.
+    var seatStatuses: [String: InboxSeatStatus] = [:]
 
     /// The conversations waiting on him: the sidebar row's count.
     var waitingCount: Int { waitingOnYou.count }
@@ -114,19 +116,30 @@ func openCardQuestion(_ conversation: InboxConversation) -> InboxMessage? {
     return replied ? nil : conversation.messages[index]
 }
 
-/// The option an answering message of his chose, from the newest question before it.
-func answeredOption(_ message: InboxMessage, in conversation: InboxConversation) -> InboxOption? {
-    guard let answer = message.answer, let index = conversation.messages.firstIndex(where: { $0.id == message.id }) else { return nil }
-    let question = conversation.messages[..<index].last { !$0.options.isEmpty }
-    return question?.options.first { $0.n == answer }
+/// The option each answering message of his chose, from the newest question before it, by message id. One walk
+/// over the conversation, made when it changes.
+func answeredOptions(_ conversation: InboxConversation) -> [String: InboxOption] {
+    var answered: [String: InboxOption] = [:]
+    var question: InboxMessage?
+    for message in conversation.messages {
+        if let answer = message.answer, let option = question?.options.first(where: { $0.n == answer }) {
+            answered[message.id] = option
+        }
+        if !message.options.isEmpty { question = message }
+    }
+    return answered
 }
 
-/// Each message's text with its inline Markdown (code, emphasis, links) parsed and its own line breaks kept.
+/// Each message's text with its inline Markdown (code, emphasis, links) parsed and its own line breaks kept. A
+/// file path becomes a `paseo-file:` link by the session timeline's rules (`FileLink`): a Markdown link to a path,
+/// a path in backticks, and an absolute path in plain text.
 nonisolated func inboxMessageText(_ messages: [InboxMessage]) -> [String: AttributedString] {
     var text: [String: AttributedString] = [:]
     for m in messages where !m.text.isEmpty {
-        text[m.id] = (try? AttributedString(markdown: m.text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)))
+        var parsed = (try? AttributedString(markdown: m.text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)))
             ?? AttributedString(m.text)
+        FileLink.annotate(&parsed, commands: false)
+        text[m.id] = parsed
     }
     return text
 }
@@ -273,6 +286,10 @@ final class InboxModel {
     private(set) var open: InboxConversation?
     /// The open conversation's message text with its inline Markdown parsed, by message id. Set with `open`.
     private(set) var openText: [String: AttributedString] = [:]
+    /// The open conversation's card question still waiting for his answer. Set with `open`.
+    private(set) var openQuestion: InboxMessage?
+    /// The option each of his answers in the open conversation chose, by message id. Set with `open`.
+    private(set) var openAnswers: [String: InboxOption] = [:]
     /// The delivery for the next send. Every successful send puts it back to the default.
     var delivery: InboxDelivery = InboxModel.defaultDelivery
     /// "Close after sending": the next send also closes its conversation. Every successful send turns it off.
@@ -359,6 +376,13 @@ final class InboxModel {
     private func hide() {
         open = nil
         openText = [:]
+        openQuestion = nil
+        openAnswers = [:]
+    }
+
+    /// A failure the inbox shows under its list, such as a file link with nowhere to open.
+    func report(_ failure: String) {
+        lastError = failure
     }
 
     /// Shows a conversation the plugin returned, if it is still the one selected and it changed. The Markdown of
@@ -372,6 +396,8 @@ final class InboxModel {
         guard selection == .conversation(conversation.id) else { return }
         open = conversation
         openText = known.merging(parsed) { _, new in new }
+        openQuestion = openCardQuestion(conversation)
+        openAnswers = answeredOptions(conversation)
     }
 
     /// ⌘N in the inbox: shows the new message form with the keyboard in its first field.
