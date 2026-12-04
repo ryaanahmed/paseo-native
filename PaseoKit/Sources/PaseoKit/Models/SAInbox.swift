@@ -304,6 +304,10 @@ extension HostStore {
         state == .connected && plugins.contains { $0.id == SAInbox.pluginId && $0.isRunning }
     }
 
+    /// Whether `inboxClient()` succeeds now: the store holds an open connection. Builds nothing. `state` alone
+    /// differs from it while a dropped connection is being torn down.
+    public var canMakeInboxClient: Bool { connection != nil }
+
     public func inboxClient() throws -> InboxClient {
         InboxClient(transport: DaemonInboxTransport(connection: try conn()))
     }

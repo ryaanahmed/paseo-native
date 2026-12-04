@@ -176,6 +176,36 @@ import SwiftUI
         #expect(seats.isDue(now: start.addingTimeInterval(120), frontmost: false))
     }
 
+    /// The loop sleeps until this time: the earliest of the next read, the next read for an unknown worker and a
+    /// check's bound. With no host only the bound is left.
+    @Test func theNextDueTimeIsTheEarliestWorkLeft() async throws {
+        let seats = SeatsModel()
+        let start = Date(timeIntervalSince1970: 1000)
+        #expect(seats.nextDue(frontmost: false, reachable: false) == nil)
+        #expect(seats.nextDue(frontmost: false, reachable: true) == .distantPast)
+        let plugin = FakeInboxPlugin(["seat_state": try JSONValue.parse(SeatStateRecordTests.readout), "seat_health": ["started": true]])
+        await seats.refresh(client: InboxClient(transport: plugin), now: start)
+        #expect(seats.nextDue(frontmost: true, reachable: true) == start.addingTimeInterval(60))
+        #expect(seats.nextDue(frontmost: false, reachable: true) == start.addingTimeInterval(120))
+
+        // A worker the lookup lacks: due at once the first time, then 15 seconds after the last such read.
+        seats.noteUnknownWorker("w8")
+        #expect(seats.nextDue(frontmost: false, reachable: true) == .distantPast)
+        #expect(seats.readsForUnknownWorkers(now: start.addingTimeInterval(5)))
+        seats.noteUnknownWorker("w9")
+        #expect(seats.nextDue(frontmost: false, reachable: true) == start.addingTimeInterval(20))
+        _ = seats.readsForUnknownWorkers(now: start.addingTimeInterval(20))
+
+        // A check due to end before the next read wakes the loop at its bound, with or without a host.
+        let checkStart = start.addingTimeInterval(30)
+        await seats.startCheck(seat: "Engine", client: InboxClient(transport: plugin), now: checkStart)
+        let bound = checkStart.addingTimeInterval(SeatsModel.checkBound)
+        #expect(seats.nextDue(frontmost: false, reachable: false) == bound)
+        #expect(seats.nextDue(frontmost: false, reachable: true) == start.addingTimeInterval(120))
+        seats.expireChecks(now: bound)
+        #expect(seats.nextDue(frontmost: false, reachable: false) == nil)
+    }
+
     @Test func readsOnceForEachUnknownWorkerAtMostEveryFifteenSeconds() {
         let seats = SeatsModel()
         let start = Date(timeIntervalSince1970: 1000)

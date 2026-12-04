@@ -169,6 +169,9 @@ final class AppModel {
     private(set) var hosts: [HostStore] = []
     var destination: Destination? {
         didSet {
+            // A poll loop reads faster while its page is in front: wake it to take the new period.
+            if (oldValue == .inbox) != (destination == .inbox) { inbox.wake.wake() }
+            if (oldValue == .seats) != (destination == .seats) { seats.wake.wake() }
             AppDefaults.store.set(try? JSONEncoder().encode(destination), forKey: "destination")
             if let last = messageReturnPath.last, destination != .agent(last.target) { messageReturnPath.removeAll() }
         }
@@ -182,6 +185,8 @@ final class AppModel {
     let seats = SeatsModel()
     /// The Seats page's blocks, derived by `followSeatsPage()` while the page is on screen.
     var seatsPage = SeatsPageContent()
+    /// The inbox loop is waiting for a host to list the plugin.
+    @ObservationIgnored var watchingInboxPlugins = false
 
     var zeroSubHosts: [HostStore] { hosts.filter(\.hasZeroSub) }
 

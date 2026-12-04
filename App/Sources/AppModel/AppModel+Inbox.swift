@@ -84,14 +84,36 @@ extension AppModel {
         guard force || inbox.isDue(now: Date(), frontmost: destination == .inbox) else { return }
         let target = InboxModel.pollTarget(hosts.map { ($0.id, $0.listsInboxPlugin) }, current: inbox.hostId)
         let client = target.flatMap { host($0) }.flatMap { try? $0.inboxClient() }
+        let previousHost = inbox.hostId
         await inbox.refresh(target: target, client: client)
+        // The seats read from the inbox's host: a host found or lost starts or clears them now.
+        if inbox.hostId != previousHost { seats.wake.wake() }
     }
 
-    /// Runs for the life of the main window.
+    /// Runs for the life of the main window. Sleeps until the next poll is due, or until the inbox comes to the
+    /// front or leaves it; while no host lists the plugin, until one does.
     func runInboxPolling() async {
         while !Task.isCancelled {
             await pollInbox()
-            try? await Task.sleep(for: .seconds(1))
+            let next = inbox.nextPoll(frontmost: destination == .inbox)
+            if next == nil { wakeInboxWhenAHostListsThePlugin() }
+            await inbox.wake.sleep(until: next)
+        }
+    }
+
+    /// Wakes the inbox loop once any host's connection or plugin list changes. Armed only while no host lists the
+    /// plugin, and once until it fires, so registrations do not pile up.
+    private func wakeInboxWhenAHostListsThePlugin() {
+        guard !watchingInboxPlugins else { return }
+        watchingInboxPlugins = true
+        withObservationTracking {
+            for host in hosts { _ = host.listsInboxPlugin }
+        } onChange: { [weak self] in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                self.watchingInboxPlugins = false
+                self.inbox.wake.wake()
+            }
         }
     }
 
