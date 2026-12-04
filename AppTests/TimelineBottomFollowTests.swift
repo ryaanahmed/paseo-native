@@ -113,7 +113,126 @@ import Testing
         #expect(!model.following)
         #expect(abs((model.geometry?.offset ?? -1000) - selectedOffset) < 2)
     }
+
+    /// The session timeline's shape: lazy rows of uneven height, a bottom marker, the follow modifier, a measured
+    /// minimum height and a composer inset that grows as he types. Before the follow modifier stopped scrolling
+    /// from its geometry callback, the first layout of this view never finished: the scroll to the marker made
+    /// rows measure, the content height changed, the callback scrolled again, and the test process sat at full
+    /// CPU in one update pass, as his client did on 4 December.
+    @Test func lazyTimelineSettlesWhileFollowing() async throws {
+        let model = LazyFollowFixture()
+        let (window, view) = lazyFollowWindow(model)
+        defer { window.close() }
+        await settleLazy(view)
+        #expect(model.geometry?.nearBottom == true, "\(String(describing: model.geometry))")
+        #expect(model.following)
+
+        // The composer grows and shrinks a line at a time, as typing does.
+        for step in 1...8 {
+            model.geometryCalls = 0
+            model.inset = 60 + CGFloat(step % 5) * 17.5
+            await settleLazy(view)
+            #expect(model.geometryCalls < 40, "inset \(model.inset): \(model.geometryCalls) geometry callbacks")
+            #expect(model.geometry?.nearBottom == true, "\(String(describing: model.geometry))")
+        }
+
+        // A seat's reply arrives while following.
+        for _ in 0..<4 {
+            model.geometryCalls = 0
+            model.rows.append(model.rows.count)
+            await settleLazy(view)
+            #expect(model.geometryCalls < 40, "rows \(model.rows.count): \(model.geometryCalls) geometry callbacks")
+            #expect(model.geometry?.nearBottom == true, "\(String(describing: model.geometry))")
+        }
+        #expect(model.following)
+    }
+
+    /// "Scroll to bottom" and a send stop reading, follow again and scroll to the bottom marker once, as
+    /// `AgentView.returnToLatest` does; over the lazy timeline that settles at the bottom.
+    @Test func scrollToTheBottomMarkerSettles() async throws {
+        let model = LazyFollowFixture()
+        let (window, view) = lazyFollowWindow(model)
+        defer { window.close() }
+        await settleLazy(view)
+        model.following = false
+        model.position.scrollTo(y: 0)
+        await settleLazy(view)
+        #expect(model.geometry?.nearBottom == false)
+
+        model.geometryCalls = 0
+        model.following = true
+        model.position.scrollTo(id: LazyFollowFixture.bottomID, anchor: .bottom)
+        await settleLazy(view)
+        #expect(model.geometryCalls < 40, "\(model.geometryCalls) geometry callbacks")
+        #expect(model.geometry?.nearBottom == true, "\(String(describing: model.geometry))")
+    }
 }
+
+@MainActor private func lazyFollowWindow(_ model: LazyFollowFixture) -> (NSWindow, NSHostingView<LazyFollowFixtureView>) {
+    let window = offscreenWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 700), styleMask: [.borderless])
+    window.isReleasedWhenClosed = false
+    let view = NSHostingView(rootView: LazyFollowFixtureView(model: model))
+    view.sizingOptions = []
+    window.contentView = view
+    view.frame = NSRect(x: 0, y: 0, width: 900, height: 700)
+    return (window, view)
+}
+
+/// Lays the view out for a fixed number of turns; a pass that never ends hangs here.
+@MainActor private func settleLazy(_ view: NSView) async {
+    for _ in 0..<30 {
+        view.layoutSubtreeIfNeeded()
+        await Task.yield()
+        try? await Task.sleep(for: .milliseconds(10))
+    }
+}
+
+@Observable @MainActor private final class LazyFollowFixture {
+    static let bottomID = "bottom"
+    var rows: [Int] = Array(0..<300)
+    var inset: CGFloat = 60
+    var following = true
+    var position = ScrollPosition(idType: String.self, edge: .bottom)
+    var viewportHeight: CGFloat = 0
+    var geometry: TimelineFollowGeometry?
+    @ObservationIgnored var geometryCalls = 0
+}
+
+/// The parts of `AgentView`'s timeline that take part in its scrolling.
+private struct LazyFollowFixtureView: View {
+    @Bindable var model: LazyFollowFixture
+    var body: some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 14) {
+                Color.clear.frame(height: 2)
+                ForEach(model.rows, id: \.self) { i in
+                    Text(String(repeating: "word \(i) ", count: (i * 37) % 120 + 1))
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: 700, alignment: .leading)
+                        .padding(.horizontal, 16)
+                        .frame(maxWidth: .infinity)
+                }
+                Color.clear.frame(height: 2).id(LazyFollowFixture.bottomID)
+            }
+            .frame(minHeight: model.viewportHeight, alignment: .bottom)
+            .scrollTargetLayout()
+        }
+        .scrollPosition($model.position)
+        .defaultScrollAnchor(.bottom, for: .initialOffset)
+        .defaultScrollAnchor(.bottom, for: .alignment)
+        .modifier(TimelineBottomFollow(following: $model.following, position: $model.position,
+                                       enabled: true, bottomID: LazyFollowFixture.bottomID))
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { model.viewportHeight = $0 }
+        .onScrollGeometryChange(for: TimelineFollowGeometry.self) { TimelineFollowGeometry($0) } action: { _, value in
+            model.geometryCalls += 1
+            model.geometry = value
+        }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            Color.gray.frame(height: model.inset)
+        }
+    }
+}
+
 
 @Observable @MainActor private final class FollowFixture {
     var height: CGFloat = 1000
