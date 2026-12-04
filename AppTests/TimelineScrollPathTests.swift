@@ -56,9 +56,11 @@ import Testing
         try await body()
     }
 
-    /// Appends while following, reads upward with the wheel, then scrolls back down over the same
-    /// rows. Appending a row walks that row's turn, not the session. A scroll step does not run the
-    /// session view's body. A row that comes back into view parses and measures nothing.
+    /// Opens the session, appends while following, reads upward with the wheel, then scrolls back
+    /// down over the same rows. Opening mounts and measures one window of rows. Appending a row walks
+    /// that row's turn, not the session, and the bottom stays in view. A scroll step does not run the
+    /// session view's body. A row that comes back into view parses and measures nothing. Every
+    /// expectation is a count; the watchdog fails the run if one pass does not return in 30 s.
     @Test func longSessionScrollAndAppendWork() async throws {
         try await withFullDetail {
             let timeline = longMixedSession(turns: 6_000)
@@ -70,6 +72,8 @@ import Testing
             defer { fixture.close() }
             let mount = await measure { _ = await fixture.settle { false } }
             print("SCROLLPATH mount \(mount) \(fixture.geometrySummary)")
+            // What the clip view reads at the bottom: it reaches under the composer.
+            let bottom = fixture.distanceFromBottom
             var seq = timeline.rows.count
 
             @MainActor func stream(_ item: JSONValue) {
@@ -93,6 +97,9 @@ import Testing
                 })
             }
             for (i, step) in appends.enumerated() { print("SCROLLPATH append \(i) \(step)") }
+            let followed = await fixture.settle { fixture.distanceFromBottom - bottom < 40 }
+            print("SCROLLPATH followed=\(followed) passes=\(fixture.settledPasses) \(fixture.geometrySummary)")
+            #expect(followed, "the appended rows are followed to the bottom")
 
             // Steps shorter than the viewport, so every row on the way is mounted once. The rows of
             // the first steps are far out of view, and let go by the lazy stack, by the time the
@@ -119,8 +126,19 @@ import Testing
             }
             print("SCROLLPATH totals up textWork=\(up.map(\.textWork).reduce(0, +)) down textWork=\(down.map(\.textWork).reduce(0, +)) appends display=\(appends.map(\.displayRows))")
 
-            // The first step up turns follow off, which the session view draws (the chip).
-            #expect(up.dropFirst().allSatisfy { $0.sessionBody == 0 }, "session bodies per step up \(up.map(\.sessionBody))")
+            // Opening walks every row once on the main thread, to build the display items and the
+            // events beside them (two walks of the rows); a second build would double it. What it
+            // mounts, parses and lays out is what fits the window, not the session.
+            #expect(mount.displayRows <= 2 * timeline.rows.count, "display rows walked at open \(mount.displayRows)")
+            #expect(mount.rows < 100, "row bodies at open \(mount.rows)")
+            #expect(mount.textWork < 60, "text work at open \(mount.textWork)")
+            // A 500-point step mounts the rows that come into view, a handful.
+            #expect((up + down).allSatisfy { $0.rows <= 30 }, "row bodies per step \((up + down).map(\.rows))")
+            // Follow turns off once, on the step where the wheel comes to rest away from the bottom,
+            // and the session view draws that (the chip). Which step that is depends on when the rest
+            // check runs, so the expectation is on the count: one step, no other.
+            #expect(up.filter { $0.sessionBody > 0 }.count <= 1 && up.allSatisfy { $0.sessionBody <= 2 },
+                    "session bodies per step up \(up.map(\.sessionBody))")
             #expect(down.allSatisfy { $0.sessionBody == 0 }, "session bodies per step down \(down.map(\.sessionBody))")
             // Replies are parsed, built and measured off the main actor when they arrive, and kept by
             // the session's render cache: a row coming into view, for the first time or again, parses
