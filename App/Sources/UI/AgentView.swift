@@ -490,7 +490,7 @@ struct AgentView: View {
                             .onGeometryChange(for: CGRect.self) { $0.frame(in: .scrollView(axis: .vertical)) } action: {
                                 viewport.record($0, for: item.id)
                             }
-                            .onDisappear { viewport.frames[item.id] = nil }
+                            .onDisappear { viewport.forget(item.id) }
                     }
                     .environment(\.timelineReadingState, reading)
                     .environment(\.sentImages, host.sentImages)
@@ -640,7 +640,7 @@ struct AgentView: View {
         .onDisappear {
             reading.atBottom = atBottom && reading.historyWindow == nil
             reading.hasPosition = true
-            reading.anchor = viewport.anchor ?? viewport.lastAnchor
+            reading.anchor = viewport.savedAnchor
             reading.offset = viewport.offset
             reading.firstRowID = timeline?.rows.first?.id
             historyTask?.cancel()
