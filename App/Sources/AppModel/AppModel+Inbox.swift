@@ -132,21 +132,18 @@ extension AppModel {
         openFile(path, line: line, in: WorkspaceRef(serverId: host.id, workspaceId: workspaceId))
     }
 
-    /// Asks the plugin for the discussion's opening, creates an ordinary top-level session with it on the chosen
-    /// model, and opens that session.
+    /// Asks the plugin for the discussion's opening, creates an ordinary top-level session with it and the text he
+    /// typed on the chosen model, and opens that session.
     func startDiscussion(_ source: DiscussSource, choice: DiscussChoice) async throws {
         guard let host = inboxHost else { throw HostStore.ActionError.notConnected }
         let client = try host.inboxClient()
-        let opening: InboxDiscussPrompt
-        switch source {
-        case .conversation(let id, _): opening = try await client.discussPrompt(conversation: id)
-        case .subject(let subject, let seat): opening = try await client.discussPrompt(subject: subject, seat: seat)
-        }
-        // No workspace is named, so the daemon places the session in its workspace for that directory.
         let mode = discussionMode(providers: host.providers, provider: choice.provider)
-        let id = try await host.createAgent(directory: opening.cwd, workspaceId: nil, provider: choice.provider,
-                                            model: choice.model, modeId: mode, thinkingOptionId: choice.thinking,
-                                            title: opening.title, labels: opening.labels, prompt: opening.prompt)
+        let id = try await inbox.startDiscussion(source, client: client) { opening, prompt in
+            // No workspace is named, so the daemon places the session in its workspace for that directory.
+            try await host.createAgent(directory: opening.cwd, workspaceId: nil, provider: choice.provider,
+                                       model: choice.model, modeId: mode, thinkingOptionId: choice.thinking,
+                                       title: opening.title, labels: opening.labels, prompt: prompt)
+        }
         open(AgentRef(serverId: host.id, agentId: id))
         revealDetail += 1
     }

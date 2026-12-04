@@ -319,7 +319,7 @@ private struct InboxConversationView: View {
         case .send: if canSend { reply() } else { return false }
         case .delivery: model.inbox.delivery = cycledChoice(InboxDelivery.allCases, from: model.inbox.delivery, by: 1)
         case .closeAfterSending: model.inbox.closeAfterSending.toggle()
-        case .discuss: model.inbox.discussing = .conversation(id: conversation.id, subject: conversation.subject)
+        case .discuss: discuss()
         case .done: close()
         case .to, .subject, .text, .messages: return false
         }
@@ -358,7 +358,7 @@ private struct InboxConversationView: View {
             HStack(spacing: 10) {
                 InboxSendControl(delivery: $inbox.delivery, closeAfterSending: $inbox.closeAfterSending,
                                  enabled: canSend, busy: model.inbox.busy, focus: $focus) { reply() }
-                Button("Discuss…") { model.inbox.discussing = .conversation(id: conversation.id, subject: conversation.subject) }
+                Button("Discuss…") { discuss() }
                     .help("Start a separate session about this; the seat is not interrupted")
                     .focusable()
                     .focused($focus, equals: .discuss)
@@ -382,6 +382,12 @@ private struct InboxConversationView: View {
     private func scrollToNewest() {
         following = true
         position.scrollTo(id: Self.bottomID, anchor: .bottom)
+    }
+
+    /// Opens the discussion sheet with the reply box's unsent text, which the discussion's first message carries.
+    private func discuss() {
+        model.inbox.discussing = .conversation(id: conversation.id, subject: conversation.subject,
+                                               unsentReply: model.inbox.drafts.reply(conversation.id))
     }
 
     private func reply() {
@@ -763,7 +769,7 @@ struct InboxWriteView: View {
     private var seatChoices: [String] { [""] + model.inbox.list.seats.map(\.name) }
 
     private func startDiscussion() {
-        model.inbox.discussing = .subject(trimmedSubject, seat: draft.seat.isEmpty ? nil : draft.seat)
+        model.inbox.discussing = .subject(trimmedSubject, seat: draft.seat.isEmpty ? nil : draft.seat, text: draft.text)
     }
 
     /// Space on a focused control: presses a button or the checkbox, or moves a pop-up to its next choice.

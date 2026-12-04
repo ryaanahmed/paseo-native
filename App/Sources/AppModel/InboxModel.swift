@@ -201,23 +201,41 @@ func runningDescendants(of root: AgentRef, in hosts: [SessionChildren.HostSummar
     return out
 }
 
-/// What a discussion is about.
+/// What a discussion is about, with the text he had typed for it and not sent: the new message form's text, or
+/// the open conversation's reply box.
 enum DiscussSource: Equatable, Identifiable {
-    case conversation(id: String, subject: String)
-    case subject(String, seat: String?)
+    case conversation(id: String, subject: String, unsentReply: String)
+    case subject(String, seat: String?, text: String)
 
     var id: String {
         switch self {
-        case .conversation(let id, _): "c:" + id
-        case .subject(let s, let seat): "s:" + s + "|" + (seat ?? "")
+        case .conversation(let id, _, _): "c:" + id
+        case .subject(let s, let seat, _): "s:" + s + "|" + (seat ?? "")
         }
     }
 
     var subject: String {
         switch self {
-        case .conversation(_, let s): s
-        case .subject(let s, _): s
+        case .conversation(_, let s, _): s
+        case .subject(let s, _, _): s
         }
+    }
+
+    /// The line the typed text goes under in the opening prompt, and the text exactly as typed; nil when he typed
+    /// nothing but blank space.
+    var carriedText: (heading: String, text: String)? {
+        let (heading, text) = switch self {
+        case .conversation(_, _, let reply): ("Ryaan's unsent reply:", reply)
+        case .subject(_, _, let text): ("Ryaan's message:", text)
+        }
+        return text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : (heading, text)
+    }
+
+    /// The session's first message: the plugin's opening, then a blank line, the heading and the text he typed.
+    /// The plugin's `discuss_prompt` takes no text, so the client adds it.
+    func prompt(opening: String) -> String {
+        guard let carried = carriedText else { return opening }
+        return opening + "\n\n" + carried.heading + "\n" + carried.text
     }
 }
 
@@ -441,6 +459,25 @@ final class InboxModel {
         drafts.setReply("", for: id)
         if closing { _ = await perform(resetsChoices: false) { try await client.close(id) } }
         return true
+    }
+
+    /// Asks the plugin for the discussion's opening, has `create` start the session with it and the text he typed,
+    /// and returns the session's id. Once the session exists, the draft that went with it is cleared: the new
+    /// message form, or the conversation's reply box. A failure anywhere keeps the draft.
+    func startDiscussion(_ source: DiscussSource, client: InboxClient,
+                         create: (InboxDiscussPrompt, String) async throws -> String) async throws -> String {
+        let opening = switch source {
+        case .conversation(let id, _, _): try await client.discussPrompt(conversation: id)
+        case .subject(let subject, let seat, _): try await client.discussPrompt(subject: subject, seat: seat)
+        }
+        let id = try await create(opening, source.prompt(opening: opening.prompt))
+        if source.carriedText != nil {
+            switch source {
+            case .conversation(let conversation, _, _): drafts.setReply("", for: conversation)
+            case .subject: drafts.setNewMessage(InboxNewMessageDraft())
+            }
+        }
+        return id
     }
 
     /// Starts a conversation from the new message form, closing it at once when "Close after sending" is on.
