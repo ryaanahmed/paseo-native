@@ -86,6 +86,7 @@ struct MarkdownView: View {
             highlight(&attributed, findQuery)
             return attributed
         })
+        .equatable()
     }
 }
 
@@ -112,7 +113,9 @@ private struct WebLinkRenderer: TextRenderer {
     }
 }
 
-private struct HoverableMarkdownText: View {
+/// Equal while its text is equal, so a table that gains a row or a reply whose body runs again does not
+/// re-run the text views whose text stayed the same.
+private struct HoverableMarkdownText: View, Equatable {
     let attributed: AttributedString
     @Environment(\.openWebLinkInApp) private var openInApp
     @State private var hitAreas = WebLinkHitAreas()
@@ -123,6 +126,8 @@ private struct HoverableMarkdownText: View {
     @State private var closing: Task<Void, Never>?
     @State private var pointerInPopover = false
     @State private var keyboardPresentation = false
+
+    nonisolated static func == (a: Self, b: Self) -> Bool { a.attributed == b.attributed }
 
     private var text: Text {
         attributed.runs.reduce(Text("")) { result, run in
