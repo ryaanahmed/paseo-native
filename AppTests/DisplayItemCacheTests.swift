@@ -46,6 +46,24 @@ import Testing
         }
     }
 
+    /// A jump's target is a row; the list scrolls to the item that draws it. A tool row merged into a
+    /// group resolves to the group, a row drawn on its own to itself, and a row inside a folded turn
+    /// to nothing, so the jump opens the history window instead.
+    @Test func aRowResolvesToTheItemThatDrawsIt() throws {
+        let timeline = history(turns: 4)
+        let cache = DisplayItemCache()
+        let expanded = cache.items(timeline, lastTurnActive: false, collapse: false, separateReasoning: false)
+        let group = try #require(expanded.first { if case .group = $0 { true } else { false } })
+        guard case .group(_, let rows) = group else { return }
+        for row in rows { #expect(cache.itemID(drawing: row.id) == group.id) }
+        #expect(cache.itemID(drawing: "u2") == "u2")
+        #expect(cache.itemID(drawing: "no-such-row") == nil)
+
+        let folded = DisplayItemCache()
+        _ = folded.items(timeline, lastTurnActive: false, collapse: true, separateReasoning: false)
+        #expect(folded.itemID(drawing: rows[0].id) == nil)
+    }
+
     @Test func incrementalUpdateMatchesTheFullBuild() {
         var timeline = history(turns: 20)
         var seq = 80

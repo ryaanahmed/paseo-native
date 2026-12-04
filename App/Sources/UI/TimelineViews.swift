@@ -326,6 +326,17 @@ extension DisplayItem {
         return found
     }
 
+    /// The id of the item that draws row `rowID`: the row's own item, or the tool group it was merged
+    /// into. nil when no drawn item holds it, as for a row inside a folded turn. A jump's target is a
+    /// row; the list scrolls to items. Walks the items from the end once per jump to a grouped row.
+    func itemID(drawing rowID: String) -> String? {
+        if index(of: rowID) != nil { return rowID }
+        for item in items.reversed() {
+            if case .group(let id, let rows) = item, rows.contains(where: { $0.id == rowID }) { return id }
+        }
+        return nil
+    }
+
     /// The remembered index when its item is still `id`.
     private func still(_ remembered: (id: String, index: Int)?, _ id: String) -> Int? {
         guard let remembered, remembered.id == id, remembered.index < items.count,

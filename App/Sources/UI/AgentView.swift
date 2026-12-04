@@ -292,8 +292,10 @@ struct AgentView: View {
         // a frozen history window with a permanently visible "load more" button.
         // Preserve the history view for targets hidden inside a collapsed live turn.
         liveItems()
-        let target = displayCache.index(of: id)
+        let liveItem = displayCache.itemID(drawing: id)
+        let target = liveItem.flatMap { displayCache.index(of: $0) }
         let useLiveTimeline = target != nil && (!preferLatest || window.rows.last?.id == source.rows.last?.id)
+        var item = liveItem ?? id
         if useLiveTimeline, let target {
             reading.historyWindow = nil
             // A target outside the mounted window replaces the window instead of scrolling to it: no
@@ -305,9 +307,12 @@ struct AgentView: View {
             }
         } else {
             reading.historyWindow = window
+            _ = historyDisplay.items(window, lastTurnActive: agent?.status == .running,
+                                 collapse: false, separateReasoning: autoExpandReasoning)
+            item = historyDisplay.itemID(drawing: id) ?? id
         }
         atBottom = false
-        pendingHold = TimelineHold(anchor: TimelineReadingAnchor(id: id, top: TimelineLanding.inset), reason: .jump)
+        pendingHold = TimelineHold(anchor: TimelineReadingAnchor(id: item, top: TimelineLanding.inset), reason: .jump)
     }
 
     /// Back to the newest message and following it: the last 120 items are mounted and the follow

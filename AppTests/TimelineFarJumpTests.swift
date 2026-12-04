@@ -291,11 +291,13 @@ import Testing
             #expect(live.done && s.fixture.reading.historyWindow == nil)
 
             let turn = s.turns - 1 - 3_100
-            let tool = "seq-\(turn * 5 + 2)"
+            // The turn's tool row, which the history window draws inside its tool group.
+            let tool = "tool-build-\(turn)"
+            let group = "g-" + tool
             let history = await s.measure("jump into a turn summary", { s.fixture.jump(to: tool) }, until: {
-                TimelineFollowCounters.log.contains { $0.hasPrefix("landed \(tool) ") }
+                TimelineFollowCounters.log.contains { $0.hasPrefix("landed \(group) ") }
             })
-            let landing = TimelineFollowCounters.log.last { $0.hasPrefix("landed \(tool) ") } ?? "none"
+            let landing = TimelineFollowCounters.log.last { $0.hasPrefix("landed \(group) ") } ?? "none"
             print("FARJUMP folded history \(history) \(landing)")
             #expect(history.done && s.fixture.reading.historyWindow != nil)
             let minY = landing.split(separator: "=").last.flatMap { Int($0) }
