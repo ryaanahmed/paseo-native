@@ -1,0 +1,107 @@
+import Darwin
+import Foundation
+import Testing
+@testable import PaseoKit
+@testable import PaseoUI
+
+/// What a long open session costs to hold and to extend, at 30,000 and 100,000 rows: the memory of
+/// its rows, the stream batch's copy of them, the reducer's tool lookups and the display-item update.
+/// Each size prints a `SCALE` line; the expectations hold the lookups that search from the tail.
+@Suite(.serialized) @MainActor struct TimelineScaleTests {
+    /// The process's physical footprint, after returning freed pages to the system.
+    private static func footprint() -> Int {
+        malloc_zone_pressure_relief(nil, 0)
+        var info = task_vm_info_data_t()
+        var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<integer_t>.size)
+        let result = withUnsafeMutablePointer(to: &info) {
+            $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) {
+                task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count)
+            }
+        }
+        return result == KERN_SUCCESS ? Int(info.phys_footprint) : 0
+    }
+
+    private static func milliseconds(_ duration: Duration) -> String {
+        String(format: "%.3f", Double(duration.components.attoseconds) / 1e15 + Double(duration.components.seconds) * 1e3)
+    }
+
+    private func entry(_ seq: Int, _ item: JSONValue) -> JSONValue {
+        ["epoch": "fixture", "seq": .number(Double(seq)), "event": ["type": "timeline", "item": item]]
+    }
+
+    @Test(arguments: [6_000, 20_000]) func longSessionCost(turns: Int) {
+        let clock = ContinuousClock()
+        let before = Self.footprint()
+        var built: AgentTimeline!
+        let buildTime = clock.measure { built = longMixedSession(turns: turns) }
+        var timeline = built!
+        let held = Self.footprint() - before
+        // What the rows hold, estimated from their structs and the text of their items.
+        let estimate = timeline.rows.reduce(0) { $0 + MemoryLayout<TimelineRow>.stride + String(describing: $1.item).utf8.count }
+        var seq = timeline.rows.count
+        let rows = timeline.rows.count
+
+        // The stream batch reduces a copy while the store keeps its own, so its first write copies the row array.
+        var batchCopy = Duration.zero
+        for i in 0..<20 {
+            let kept = timeline
+            batchCopy += clock.measure {
+                _ = timeline.applyStream(entry(seq, ["type": "assistant_message", "text": .string("chunk \(i)")]))
+            }
+            seq += 1
+            _ = kept.rows.count
+        }
+        // The same chunks reduced into a timeline nothing else holds.
+        var inPlace = Duration.zero
+        for i in 0..<20 {
+            inPlace += clock.measure {
+                _ = timeline.applyStream(entry(seq, ["type": "assistant_message", "text": .string("chunk \(i)")]))
+            }
+            seq += 1
+        }
+
+        // A recent tool call's update is found from the tail; a new call reads every row to learn it is new.
+        _ = timeline.applyStream(entry(seq, ["type": "tool_call", "callId": "recent", "name": "shell", "status": "running",
+                                             "detail": ["type": "shell", "command": "make"]]))
+        seq += 1
+        var update = Duration.zero, newCall = Duration.zero
+        for i in 0..<20 {
+            update += clock.measure {
+                _ = timeline.applyStream(entry(seq, ["type": "tool_call", "callId": "recent", "name": "shell", "status": "running",
+                                                     "detail": ["type": "shell", "command": "make", "output": .string("line \(i)")]]))
+            }
+            seq += 1
+            newCall += clock.measure {
+                _ = timeline.applyStream(entry(seq, ["type": "tool_call", "callId": .string("new-\(i)"), "name": "shell",
+                                                     "status": "running", "detail": ["type": "shell", "command": "ls"]]))
+            }
+            seq += 1
+        }
+
+        // Display items: a full build against the update for one appended row.
+        let cache = DisplayItemCache()
+        let fullBuild = clock.measure {
+            _ = cache.items(timeline, lastTurnActive: true, collapse: true, separateReasoning: false)
+        }
+        var appendUpdate = Duration.zero
+        let metrics = TimelineScrollMetrics()
+        TimelineScrollMetrics.active = metrics
+        for i in 0..<20 {
+            _ = timeline.applyStream(entry(seq, ["type": "assistant_message", "text": .string(" more \(i)")]))
+            seq += 1
+            appendUpdate += clock.measure {
+                _ = cache.items(timeline, lastTurnActive: true, collapse: true, separateReasoning: false)
+            }
+        }
+        TimelineScrollMetrics.active = nil
+
+        print("SCALE rows=\(rows) build=\(Self.milliseconds(buildTime))ms footprint=\(held / 1_048_576)MB estimate=\(estimate / 1_048_576)MB rowStride=\(MemoryLayout<TimelineRow>.stride)B "
+              + "batchCopy=\(Self.milliseconds(batchCopy / 20))ms inPlace=\(Self.milliseconds(inPlace / 20))ms "
+              + "toolUpdate=\(Self.milliseconds(update / 20))ms newTool=\(Self.milliseconds(newCall / 20))ms "
+              + "displayFull=\(Self.milliseconds(fullBuild))ms displayAppend=\(Self.milliseconds(appendUpdate / 20))ms "
+              + "displayRowsPerAppend=\(metrics.count(of: "displayRows") / 20)")
+
+        #expect(update * 4 < newCall, "a recent tool call's update searches from the tail")
+        #expect(metrics.count(of: "displayRows") / 20 <= 12)
+    }
+}

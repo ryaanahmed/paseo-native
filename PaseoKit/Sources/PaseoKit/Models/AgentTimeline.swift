@@ -49,6 +49,7 @@ public struct AgentTimeline: Sendable {
     /// The lowest row index the change being made touches; set just before a change to `rows`.
     /// A change made without it counts as touching every row.
     private var changingRow: Int?
+    private var pageRowIndex: [String: Int]?
     public private(set) var epoch: String?
     public private(set) var startSeq: Int?
     public private(set) var endSeq: Int?
@@ -149,7 +150,7 @@ public struct AgentTimeline: Sendable {
             let pending = rows.filter(\.isPending)
             rows = []
             backgroundTaskEnds = [:]
-            for e in entries { append(entry: e) }
+            indexingRows { timeline in for e in entries { timeline.append(entry: e) } }
             epoch = pageEpoch
             startSeq = pageStart
             endSeq = pageEnd ?? pageStart
@@ -160,7 +161,7 @@ public struct AgentTimeline: Sendable {
 
         if direction == "before" {
             var older = AgentTimeline()
-            for e in entries { older.append(entry: e) }
+            older.indexingRows { timeline in for e in entries { timeline.append(entry: e) } }
             rows.insert(contentsOf: older.rows, at: 0)
             backgroundTaskEnds.merge(older.backgroundTaskEnds) { current, _ in current }
             startSeq = pageStart ?? startSeq
@@ -171,6 +172,16 @@ public struct AgentTimeline: Sendable {
         // after: only entries beyond what streaming already gave us; a merged assistant/reasoning entry
         // that straddles endSeq replaces the partially streamed row.
         let local = endSeq ?? 0
+        // A long catch-up indexes the rows first; a few entries search from the tail.
+        if entries.count > 64 {
+            indexingRows { timeline in timeline.appendAfter(entries, local: local) }
+        } else {
+            appendAfter(entries, local: local)
+        }
+        endSeq = max(local, pageEnd ?? local)
+    }
+
+    private mutating func appendAfter(_ entries: [JSONValue], local: Int) {
         for e in entries {
             let seqStart = Int(e["seqStart"]?.doubleValue ?? 0)
             let seqEnd = Int(e["seqEnd"]?.doubleValue ?? 0)
@@ -185,7 +196,6 @@ public struct AgentTimeline: Sendable {
             }
             append(entry: e)
         }
-        endSeq = max(local, pageEnd ?? local)
     }
 
     private mutating func append(entry e: JSONValue) {
@@ -241,6 +251,7 @@ public struct AgentTimeline: Sendable {
 
     public mutating func dropPendingUserMessage(_ messageId: String) {
         let count = rows.count
+        // The lowest row removed, for the change record; a failed send is rare, and removeAll reads every row anyway.
         guard let first = rows.firstIndex(where: { $0.id == messageId && $0.isPending }) else { return }
         changing(first)
         rows.removeAll { $0.id == messageId && $0.isPending }
@@ -268,7 +279,7 @@ public struct AgentTimeline: Sendable {
 
         switch item {
         case .userMessage(_, let messageId):
-            if let messageId, let i = rows.firstIndex(where: { $0.id == messageId }) {
+            if let messageId, let i = rowIndex(messageId) {
                 changing(i)
                 rows[i].item = item
                 changing(i)
@@ -277,8 +288,7 @@ public struct AgentTimeline: Sendable {
                 rows[i].turnId = turnId ?? rows[i].turnId
                 return
             }
-            changing(rows.count)
-            rows.append(TimelineRow(id: messageId ?? id, turnId: turnId, timestamp: timestamp, item: item, isStreaming: false, isPending: false))
+            appendRow(TimelineRow(id: messageId ?? id, turnId: turnId, timestamp: timestamp, item: item, isStreaming: false, isPending: false))
 
         case .assistantMessage(let text, let messageId):
             if merging, let last = rows.indices.last, case .assistantMessage(let prev, let prevId) = rows[last].item,
@@ -286,8 +296,7 @@ public struct AgentTimeline: Sendable {
                 updateTailText(at: last, to: .assistantMessage(text: prev + text, messageId: prevId ?? messageId))
                 return
             }
-            changing(rows.count)
-            rows.append(TimelineRow(id: id, turnId: turnId, timestamp: timestamp, item: item, isStreaming: false, isPending: false))
+            appendRow(TimelineRow(id: id, turnId: turnId, timestamp: timestamp, item: item, isStreaming: false, isPending: false))
 
         case .reasoning(let text):
             if merging, let last = rows.indices.last, rows[last].isStreaming, case .reasoning(let prev) = rows[last].item,
@@ -295,18 +304,16 @@ public struct AgentTimeline: Sendable {
                 updateTailText(at: last, to: .reasoning(text: prev + text))
                 return
             }
-            changing(rows.count)
-            rows.append(TimelineRow(id: id, turnId: turnId, timestamp: timestamp, item: item, isStreaming: merging, isPending: false))
+            appendRow(TimelineRow(id: id, turnId: turnId, timestamp: timestamp, item: item, isStreaming: merging, isPending: false))
 
         case .toolCall(let callId, _, _, _, _, _):
             let rowId = "tool-\(callId)"
-            if let i = rows.firstIndex(where: { $0.id == rowId }) {
+            if let i = rowIndex(rowId) {
                 changing(i)
                 rows[i].item = item
                 return
             }
-            changing(rows.count)
-            rows.append(TimelineRow(id: rowId, turnId: turnId, timestamp: timestamp, item: item, isStreaming: false, isPending: false))
+            appendRow(TimelineRow(id: rowId, turnId: turnId, timestamp: timestamp, item: item, isStreaming: false, isPending: false))
 
         case .todo:
             if let i = rows.lastIndex(where: { if case .todo = $0.item { $0.turnId == turnId } else { false } }) {
@@ -314,8 +321,7 @@ public struct AgentTimeline: Sendable {
                 rows[i].item = item
                 return
             }
-            changing(rows.count)
-            rows.append(TimelineRow(id: id, turnId: turnId, timestamp: timestamp, item: item, isStreaming: false, isPending: false))
+            appendRow(TimelineRow(id: id, turnId: turnId, timestamp: timestamp, item: item, isStreaming: false, isPending: false))
 
         case .compaction:
             if let last = rows.indices.last, case .compaction = rows[last].item {
@@ -323,27 +329,50 @@ public struct AgentTimeline: Sendable {
                 rows[last].item = item
                 return
             }
-            changing(rows.count)
-            rows.append(TimelineRow(id: id, turnId: turnId, timestamp: timestamp, item: item, isStreaming: false, isPending: false))
+            appendRow(TimelineRow(id: id, turnId: turnId, timestamp: timestamp, item: item, isStreaming: false, isPending: false))
 
         case .plugin(let pid, let pluginId, _, _, _):
             // Re-appending the same id replaces the row.
             let rowId = "plugin-\(pluginId)-\(pid)"
-            if let i = rows.firstIndex(where: { $0.id == rowId }) {
+            if let i = rowIndex(rowId) {
                 changing(i)
                 rows[i].item = item
                 return
             }
-            changing(rows.count)
-            rows.append(TimelineRow(id: rowId, turnId: turnId, timestamp: timestamp, item: item, isStreaming: false, isPending: false))
+            appendRow(TimelineRow(id: rowId, turnId: turnId, timestamp: timestamp, item: item, isStreaming: false, isPending: false))
 
         case .unknown:
             return
 
         default:
-            changing(rows.count)
-            rows.append(TimelineRow(id: id, turnId: turnId, timestamp: timestamp, item: item, isStreaming: false, isPending: false))
+            appendRow(TimelineRow(id: id, turnId: turnId, timestamp: timestamp, item: item, isStreaming: false, isPending: false))
         }
+    }
+
+    /// The index of the last row with this id. A page of history keeps an index of the rows it
+    /// adds (`pageRowIndex`), so reducing a whole session in one page does not read every row for
+    /// each tool call. Otherwise the search runs from the tail: a tool call's updates, a plugin's and
+    /// the confirmation of a sent message follow their row closely. A new id still reads every row.
+    private func rowIndex(_ id: String) -> Int? {
+        if let pageRowIndex { return pageRowIndex[id] }
+        return rows.lastIndex { $0.id == id }
+    }
+
+    private mutating func appendRow(_ row: TimelineRow) {
+        changing(rows.count)
+        rows.append(row)
+        pageRowIndex?[row.id] = rows.count - 1
+    }
+
+    /// The rows' indices by id, while a page is reduced; nil otherwise, so a copy of the timeline
+    /// never carries it.
+    private mutating func indexingRows<Result>(_ body: (inout AgentTimeline) -> Result) -> Result {
+        var index: [String: Int] = [:]
+        index.reserveCapacity(rows.count)
+        for (i, row) in rows.enumerated() { index[row.id] = i }
+        pageRowIndex = index
+        defer { pageRowIndex = nil }
+        return body(&self)
     }
 
     private mutating func updateTailText(at index: Int, to item: TimelineItem) {
