@@ -37,6 +37,42 @@ import Testing
         #expect(model.sidebar == content)
     }
 
+    /// A project group's 「+」 and 「Edit project」 come from the content: its own machine's most recent workspace
+    /// first, then another machine's project of the same name.
+    @Test func theContentHoldsEachProjectGroupsActions() throws {
+        let local = HostStore(offer: .direct(serverId: "actions-local", endpoint: "localhost:1", useTls: false, password: nil),
+                              label: "本机", clientId: "test", appVersion: "test")
+        let remote = HostStore(offer: .direct(serverId: "actions-remote", endpoint: "localhost:1", useTls: false, password: nil),
+                               label: "远程", clientId: "test", appVersion: "test")
+        func workspace(_ id: String, activity: Int) -> Workspace {
+            Workspace(["id": .string(id), "projectId": "app", "projectDisplayName": "app", "projectRootPath": "/w/app",
+                       "workspaceDirectory": .string("/w/app/" + id),
+                       "activityAt": .string(Date(timeIntervalSince1970: Double(activity)).ISO8601Format())])!
+        }
+        local.workspaces["older"] = workspace("older", activity: 10)
+        local.workspaces["newer"] = workspace("newer", activity: 20)
+        local.projects["app"] = Project(["projectId": "app", "projectDisplayName": "app"])!
+        remote.projects["app"] = Project(["projectId": "app", "projectDisplayName": "app"])!
+        for (id, ws) in [("a", "older"), ("b", "newer")] {
+            local.agents[id] = Agent(["id": .string(id), "workspaceId": .string(ws), "cwd": .string("/w/app/" + ws), "status": "idle"])!
+        }
+        let model = AppModel(testHosts: [local, remote])
+        model.hostFilter = nil; model.grouping = .project; model.projectAliases = [:]; model.search = ""; model.labelFilter = []
+
+        let content = model.makeSidebar()
+        let group = try #require(content.groups.first { $0.name == "app" })
+        let targets = try #require(content.newSessionTargets[group.id])
+        #expect(targets.map(\.serverId) == ["actions-local", "actions-remote"])
+        #expect(targets[0].workspace?.id == "newer")
+        #expect(targets[1].workspace == nil)
+        #expect(targets[1].project?.id == "app")
+        #expect(content.editableProjects[group.id]?.map(\.serverId) == ["actions-local", "actions-remote"])
+
+        // The most recent workspace moves when another one becomes active.
+        local.workspaces["older"] = workspace("older", activity: 30)
+        #expect(model.makeSidebar().newSessionTargets[group.id]?.first?.workspace?.id == "older")
+    }
+
     @Test func theContentFollowsChangesAndAnUnlistedSessionRedrawsNothing() async throws {
         let model = try SidebarTestFixture.model(projects: 2)
         let host = try #require(model.hosts.first)

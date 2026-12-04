@@ -153,6 +153,23 @@ struct SidebarContent: Equatable {
     var activities: [String: SessionActivity] = [:]
     /// The sessions finished unread under each row, by row key.
     var unread: [String: [AgentRef]] = [:]
+    /// Where each project group's 「+」 starts a session, one per machine, the group's own machine first; by group id.
+    var newSessionTargets: [String: [NewSessionTarget]] = [:]
+    /// Each machine's project that a project group's 「Edit project」 names, by group id.
+    var editableProjects: [String: [EditableProject]] = [:]
+
+    /// One machine's place to start a session in a project group: its most recent workspace of the group, else its
+    /// project of the same name, whose main directory gets a workspace.
+    struct NewSessionTarget: Equatable {
+        let serverId: String
+        let workspace: Workspace?
+        let project: Project?
+    }
+
+    struct EditableProject: Equatable {
+        let serverId: String
+        let project: Project
+    }
 }
 
 /// What the sidebar leaves out of the Strength Architect project: the seats' own sessions, which open from the Seats
@@ -516,8 +533,41 @@ final class AppModel {
     /// The sidebar's groups and the lookups its rows use, made in one pass over every visible host's sessions.
     func makeSidebar() -> SidebarContent {
         let auto = autoProjectAliases
-        return SidebarContent(groups: groups(auto: auto), autoAliases: auto, workspaceSessions: sidebarSessionIndex(),
-                              activities: sidebarActivityIndex(), unread: sidebarUnreadIndex())
+        var content = SidebarContent(groups: groups(auto: auto), autoAliases: auto, workspaceSessions: sidebarSessionIndex(),
+                                     activities: sidebarActivityIndex(), unread: sidebarUnreadIndex())
+        addProjectActions(to: &content)
+        return content
+    }
+
+    /// Fills in where each project group can start a session and which projects it can edit. Each machine's
+    /// projects are indexed by group name once, so a group looks its own up.
+    private func addProjectActions(to content: inout SidebarContent) {
+        let hosts = visibleHosts
+        var projectsByGroup: [String: [String: Project]] = [:]
+        for h in hosts {
+            var byGroup: [String: Project] = [:]
+            for project in h.projects.values {
+                let name = groupName(h.id, project.displayName, auto: content.autoAliases)
+                if byGroup[name] == nil { byGroup[name] = project }
+            }
+            projectsByGroup[h.id] = byGroup
+        }
+
+        for group in content.groups {
+            guard case .project = group.kind else { continue }
+            let ordered = hosts.sorted { a, b in a.id == group.serverId && b.id != group.serverId }
+            content.newSessionTargets[group.id] = ordered.compactMap { h in
+                let workspace = group.rows.filter { $0.serverId == h.id }
+                    .compactMap { r in r.agent.workspaceId.flatMap { h.workspaces[$0] } }
+                    .max { ($0.activityAt ?? .distantPast) < ($1.activityAt ?? .distantPast) }
+                let project = projectsByGroup[h.id]?[group.name]
+                guard workspace != nil || project != nil else { return nil }
+                return SidebarContent.NewSessionTarget(serverId: h.id, workspace: workspace, project: project)
+            }
+            content.editableProjects[group.id] = hosts.compactMap { h in
+                projectsByGroup[h.id]?[group.name].map { SidebarContent.EditableProject(serverId: h.id, project: $0) }
+            }
+        }
     }
 
     /// What the sidebar draws: kept by the sidebar on screen, else made now. The sidebar's first pass, before its

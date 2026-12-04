@@ -111,10 +111,11 @@ struct SidebarView: View {
                             seatsRow
                         }
                         #endif
-                        groupRows(group, auto: auto, kids: kids, activities: activities, shortcuts: shortcuts, isCollapsed: isCollapsed)
+                        groupRows(group, auto: auto, kids: kids, activities: activities, shortcuts: shortcuts,
+                                  newSessionTargets: sessionTargets(group, in: content), isCollapsed: isCollapsed)
                     } header: {
                         groupHeader(group, all: groups, auto: auto, unread: AppModel.unread(in: group, index: unread),
-                                    isCollapsed: isCollapsed)
+                                    content: content, isCollapsed: isCollapsed)
                     }
                 }
                 if groups.isEmpty && !model.hosts.isEmpty && (!model.search.isEmpty || !model.labelFilter.isEmpty || model.hostFilter != nil) {
@@ -382,7 +383,7 @@ struct SidebarView: View {
     }
 
     @ViewBuilder private func groupHeader(_ group: SessionGroup, all: [SessionGroup], auto: [String: String],
-                                          unread: [AgentRef], isCollapsed: Bool) -> some View {
+                                          unread: [AgentRef], content: SidebarContent, isCollapsed: Bool) -> some View {
         #if DEBUG
         let _ = SidebarLayoutCounters.groupCount += 1
         #endif
@@ -435,7 +436,7 @@ struct SidebarView: View {
                 let showActions = true
                 #endif
                 if showActions {
-                    let targets = sessionTargets(group, auto: auto)
+                    let targets = sessionTargets(group, in: content)
                     if targets.count > 1 {
                         // The project is on several machines: pick where the session runs.
                         Menu {
@@ -456,7 +457,7 @@ struct SidebarView: View {
                         .help("在此项目新建工作区")
                         .accessibilityLabel("在此项目新建工作区")
                     }
-                    Menu { groupMenu(group, all: all, auto: auto) } label: {
+                    Menu { groupMenu(group, all: all, auto: auto, content: content) } label: {
                         Image(systemName: "ellipsis").font(.ui(size: 12, weight: .medium)).frame(width: projectActionSize, height: projectActionSize).contentShape(Rectangle())
                     }
                     .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
@@ -479,7 +480,7 @@ struct SidebarView: View {
                 if collapsed.contains(group.id) { collapsed.remove(group.id) } else { collapsed.insert(group.id) }
             }
         }
-        .contextMenu { groupMenu(group, all: all, auto: auto) }
+        .contextMenu { groupMenu(group, all: all, auto: auto, content: content) }
         .modifier(SidebarReorder(enabled: canReorder(group), payload: Self.projectPayload(group.id), target: group.id, dropTarget: $dropTarget) { items in
             guard let id = items.compactMap(Self.parseProjectPayload).first else { return false }
             withAnimation(.snappy(duration: 0.2)) { model.moveProject(id, to: group.id) }
@@ -489,9 +490,9 @@ struct SidebarView: View {
 
     @ViewBuilder private func groupRows(_ group: SessionGroup, auto: [String: String], kids: [String: [Agent]],
                                         activities: [String: SessionActivity], shortcuts: [AgentRef: Int],
-                                        isCollapsed: Bool) -> some View {
+                                        newSessionTargets: @autoclosure () -> [SessionTarget], isCollapsed: Bool) -> some View {
         if !isCollapsed, group.rows.isEmpty, case .project = group.kind {
-            let targets = sessionTargets(group, auto: auto)
+            let targets = newSessionTargets()
             if targets.count > 1 {
                 Menu {
                     ForEach(targets, id: \.host.id) { target in
@@ -630,9 +631,10 @@ struct SidebarView: View {
 
     /// Project group header: new session (per machine when the project is on several), new worktree, copy path, collapse.
     /// `all`、`auto` 是本次 body 已算好的分组列表和自动合并表：菜单内容随 body 一起构建，每个分组都现算会让侧栏重建时重算 N 遍。
-    @ViewBuilder private func groupMenu(_ group: SessionGroup, all: [SessionGroup], auto: [String: String]) -> some View {
+    @ViewBuilder private func groupMenu(_ group: SessionGroup, all: [SessionGroup], auto: [String: String],
+                                        content: SidebarContent) -> some View {
         if case .project = group.kind {
-            let targets = sessionTargets(group, auto: auto)
+            let targets = sessionTargets(group, in: content)
             if targets.count > 1 {
                 Menu("新建工作区", systemImage: "folder.badge.plus") {
                     ForEach(targets, id: \.host.id) { t in Button(t.host.label) { start(t) } }
@@ -649,8 +651,8 @@ struct SidebarView: View {
             }
             if !targets.isEmpty { Divider() }
             // Name and icon live on each machine's own project.
-            let editable: [ProjectEditTarget] = model.visibleHosts.compactMap { h in
-                h.projects.values.first { model.groupName(h.id, $0.displayName, auto: auto) == group.name }.map { ProjectEditTarget(host: h, project: $0) }
+            let editable: [ProjectEditTarget] = (content.editableProjects[group.id] ?? []).compactMap { e in
+                model.host(e.serverId).map { ProjectEditTarget(host: $0, project: e.project) }
             }
             if editable.count > 1 {
                 Menu("编辑项目", systemImage: "pencil") {
@@ -711,16 +713,10 @@ struct SidebarView: View {
         let project: Project?
     }
 
-    private func sessionTargets(_ group: SessionGroup, auto: [String: String]) -> [SessionTarget] {
-        guard case .project = group.kind else { return [] }
-        let hosts = model.visibleHosts.sorted { a, b in a.id == group.serverId && b.id != group.serverId }
-        return hosts.compactMap { h in
-            let workspace = group.rows.filter { $0.serverId == h.id }
-                .compactMap { r in r.agent.workspaceId.flatMap { h.workspaces[$0] } }
-                .max { ($0.activityAt ?? .distantPast) < ($1.activityAt ?? .distantPast) }
-            let project = h.projects.values.first { model.groupName(h.id, $0.displayName, auto: auto) == group.name }
-            guard workspace != nil || project != nil else { return nil }
-            return SessionTarget(host: h, workspace: workspace, project: project)
+    /// Looks up the group's targets in the derived content; a machine that has gone is left out.
+    private func sessionTargets(_ group: SessionGroup, in content: SidebarContent) -> [SessionTarget] {
+        (content.newSessionTargets[group.id] ?? []).compactMap { t in
+            model.host(t.serverId).map { SessionTarget(host: $0, workspace: t.workspace, project: t.project) }
         }
     }
 
