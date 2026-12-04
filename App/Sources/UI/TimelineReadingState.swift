@@ -72,16 +72,34 @@ struct TimelineReadingAnchor: Equatable {
     }
 }
 
-/// 跨会话复用展示派生结果，最多保留最近八个；不改变网络订阅或阅读位置。
+/// What a session's timeline keeps between visits: its display derivations and its reading position. The eight
+/// most recently opened sessions keep theirs; opening a ninth drops both for the least recent. Network
+/// subscriptions are not touched.
 @MainActor final class SessionDisplayCaches {
-    private var caches: [AgentRef: DisplayItemCache] = [:]
+    static let limit = 8
+
+    private struct Entry {
+        let display: DisplayItemCache
+        let reading: TimelineReadingState
+    }
+    private var entries: [AgentRef: Entry] = [:]
+    /// Least recent first; at most `limit` refs.
     private var recent: [AgentRef] = []
-    func cache(for ref: AgentRef) -> DisplayItemCache {
-        recent.removeAll { $0 == ref }
-        recent.append(ref)
-        let cache = caches[ref] ?? DisplayItemCache()
-        caches[ref] = cache
-        if recent.count > 8 { caches[recent.removeFirst()] = nil }
-        return cache
+
+    func cache(for ref: AgentRef) -> DisplayItemCache { entry(for: ref).display }
+
+    func readingState(for ref: AgentRef) -> TimelineReadingState { entry(for: ref).reading }
+
+    /// Marks the session the most recent, making its entry if needed and dropping the least recent beyond the limit.
+    private func entry(for ref: AgentRef) -> Entry {
+        if recent.last != ref {
+            recent.removeAll { $0 == ref }
+            recent.append(ref)
+        }
+        if let entry = entries[ref] { return entry }
+        let entry = Entry(display: DisplayItemCache(), reading: TimelineReadingState())
+        entries[ref] = entry
+        if recent.count > Self.limit { entries[recent.removeFirst()] = nil }
+        return entry
     }
 }

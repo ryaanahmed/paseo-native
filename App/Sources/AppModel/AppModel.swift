@@ -246,14 +246,11 @@ final class AppModel {
     @ObservationIgnored private(set) var composerDrafts: [String: String] = AppDefaults.store.dictionary(forKey: "composerDrafts") as? [String: String] ?? [:]
     @ObservationIgnored private var draftSaveTask: Task<Void, Never>?
     @ObservationIgnored private var draftsDirty = false
+    /// Each recently opened session's display caches and reading position, eight sessions at most.
     @ObservationIgnored let sessionDisplayCaches = SessionDisplayCaches()
-    @ObservationIgnored private var readingStates: [AgentRef: TimelineReadingState] = [:]
 
     func readingState(for ref: AgentRef) -> TimelineReadingState {
-        if let state = readingStates[ref] { return state }
-        let state = TimelineReadingState()
-        readingStates[ref] = state
-        return state
+        sessionDisplayCaches.readingState(for: ref)
     }
 
     func saveDraft(_ text: String, for agentId: String) {
