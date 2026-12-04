@@ -355,8 +355,28 @@ public struct AgentTimeline: Sendable {
     /// the confirmation of a sent message follow their row closely. A new id still reads every row.
     private func rowIndex(_ id: String) -> Int? {
         if let pageRowIndex { return pageRowIndex[id] }
+        #if DEBUG
+        if let count = Self.rowSearchCount {
+            var read = 0
+            defer { count.add(read) }
+            return rows.lastIndex { read += 1; return $0.id == id }
+        }
+        #endif
         return rows.lastIndex { $0.id == id }
     }
+
+    #if DEBUG
+    /// Counts the rows the id lookups read, so a test can bound a lookup's work by rows instead of
+    /// time. A test binds it around the reduction it measures; unbound, nothing is counted.
+    final class RowSearchCount: @unchecked Sendable {
+        private let lock = NSLock()
+        private var value = 0
+        var rows: Int { lock.withLock { value } }
+        func add(_ amount: Int) { lock.withLock { value += amount } }
+    }
+
+    @TaskLocal static var rowSearchCount: RowSearchCount?
+    #endif
 
     private mutating func appendRow(_ row: TimelineRow) {
         changing(rows.count)

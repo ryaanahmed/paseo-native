@@ -6,7 +6,8 @@ import Testing
 
 /// What a long open session costs to hold and to extend, at 30,000 and 100,000 rows: the memory of
 /// its rows, the stream batch's copy of them, the reducer's tool lookups and the display-item update.
-/// Each size prints a `SCALE` line; the expectations hold the lookups that search from the tail.
+/// Each size prints a `SCALE` line with times for reading; the expectations are on counted work
+/// (rows read by the lookups, display rows walked per append), so a busy Mac cannot fail them.
 @Suite(.serialized) @MainActor struct TimelineScaleTests {
     /// The process's physical footprint, after returning freed pages to the system.
     private static func footprint() -> Int {
@@ -65,15 +66,20 @@ import Testing
                                              "detail": ["type": "shell", "command": "make"]]))
         seq += 1
         var update = Duration.zero, newCall = Duration.zero
+        let updateRead = AgentTimeline.RowSearchCount(), newCallRead = AgentTimeline.RowSearchCount()
         for i in 0..<20 {
             update += clock.measure {
-                _ = timeline.applyStream(entry(seq, ["type": "tool_call", "callId": "recent", "name": "shell", "status": "running",
-                                                     "detail": ["type": "shell", "command": "make", "output": .string("line \(i)")]]))
+                AgentTimeline.$rowSearchCount.withValue(updateRead) {
+                    _ = timeline.applyStream(entry(seq, ["type": "tool_call", "callId": "recent", "name": "shell", "status": "running",
+                                                         "detail": ["type": "shell", "command": "make", "output": .string("line \(i)")]]))
+                }
             }
             seq += 1
             newCall += clock.measure {
-                _ = timeline.applyStream(entry(seq, ["type": "tool_call", "callId": .string("new-\(i)"), "name": "shell",
-                                                     "status": "running", "detail": ["type": "shell", "command": "ls"]]))
+                AgentTimeline.$rowSearchCount.withValue(newCallRead) {
+                    _ = timeline.applyStream(entry(seq, ["type": "tool_call", "callId": .string("new-\(i)"), "name": "shell",
+                                                         "status": "running", "detail": ["type": "shell", "command": "ls"]]))
+                }
             }
             seq += 1
         }
@@ -99,9 +105,14 @@ import Testing
               + "batchCopy=\(Self.milliseconds(batchCopy / 20))ms inPlace=\(Self.milliseconds(inPlace / 20))ms "
               + "toolUpdate=\(Self.milliseconds(update / 20))ms newTool=\(Self.milliseconds(newCall / 20))ms "
               + "displayFull=\(Self.milliseconds(fullBuild))ms displayAppend=\(Self.milliseconds(appendUpdate / 20))ms "
-              + "displayRowsPerAppend=\(metrics.count(of: "displayRows") / 20)")
+              + "displayRowsPerAppend=\(metrics.count(of: "displayRows") / 20) "
+              + "toolUpdateRowsRead=\(updateRead.rows / 20) newToolRowsRead=\(newCallRead.rows / 20)")
 
-        #expect(update * 4 < newCall, "a recent tool call's update searches from the tail")
+        // Counted in rows read, not time. A recent tool call's update is found from the tail: it
+        // reads the rows appended after the call (1 to 21 here, 10 on average), whatever the
+        // session's length. A new call still reads every row to learn it is new; that is printed,
+        // not held, because the row-storage work is meant to remove it.
+        #expect(updateRead.rows / 20 <= 25, "a recent tool call's update searches from the tail")
         #expect(metrics.count(of: "displayRows") / 20 <= 12)
     }
 }
