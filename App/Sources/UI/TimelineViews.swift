@@ -274,7 +274,82 @@ extension DisplayItem {
         self.settings = settings
         self.lastTurnActive = lastTurnActive
         rowCount = rows.count
+        generation += 1
         return items
+    }
+
+    // MARK: The mounted window
+
+    /// Bumped whenever `items` changes.
+    private(set) var generation = 0
+    /// The indices `mounted(_:)` last sliced.
+    private(set) var mountedRange: Range<Int> = 0..<0
+    private var mountedItems: [DisplayItem] = []
+    private var mountedGeneration = -1
+    private var mountedWindow: TimelineWindow?
+    /// Two remembered positions: the mounted window's first item, and the last id looked up. An
+    /// append does not move either, so resolving them after one is a comparison.
+    private var windowFirst: (id: String, index: Int)?
+    private var lastLookup: (id: String, index: Int)?
+    /// An id not found in this generation's items, so a missing first item is walked for once.
+    private var missed: (id: String, generation: Int)?
+    #if DEBUG
+    /// How many times `mounted(_:)` made a new slice, and the most items one held.
+    private(set) var mountedRemakes = 0
+    private(set) var mostMounted = 0
+    func resetMountedCounts() { mountedRemakes = 0; mostMounted = 0 }
+    #endif
+
+    /// The item ids, by index, for resolving a window against the items `items(...)` last returned.
+    func list() -> TimelineWindowList {
+        TimelineWindowList(count: items.count, id: { [unowned self] in items[$0].id },
+                           index: { [unowned self] in index(of: $0) })
+    }
+
+    /// An item's index. Checks the remembered indices, then the mounted range, then walks the items
+    /// from the end. The walk runs once per jump to an unmounted target and once after older rows
+    /// arrive (they move every index), never per append or per frame.
+    func index(of id: String) -> Int? {
+        if let index = still(windowFirst, id) ?? still(lastLookup, id) { return index }
+        if let missed, missed.id == id, missed.generation == generation { return nil }
+        var found: Int?
+        let mounted = mountedRange.clamped(to: 0..<items.count)
+        if let i = items[mounted].firstIndex(where: { $0.id == id }) {
+            found = i
+        } else {
+            #if DEBUG
+            TimelineScrollMetrics.active?.count("indexWalk")
+            #endif
+            found = items.lastIndex { $0.id == id }
+        }
+        if let found { lastLookup = (id, found) } else { missed = (id, generation) }
+        return found
+    }
+
+    /// The remembered index when its item is still `id`.
+    private func still(_ remembered: (id: String, index: Int)?, _ id: String) -> Int? {
+        guard let remembered, remembered.id == id, remembered.index < items.count,
+              items[remembered.index].id == id else { return nil }
+        return remembered.index
+    }
+
+    /// The slice of the items `window` selects, remade only when the items or the window changed.
+    func mounted(_ window: TimelineWindow) -> [DisplayItem] {
+        if generation == mountedGeneration, window == mountedWindow { return mountedItems }
+        let range = window.range(in: list())
+        if let first = window.firstID, range.lowerBound < items.count, items[range.lowerBound].id == first {
+            windowFirst = (first, range.lowerBound)
+        }
+        mountedRange = range
+        mountedItems = Array(items[range])
+        mountedGeneration = generation
+        mountedWindow = window
+        #if DEBUG
+        mountedRemakes += 1
+        mostMounted = max(mostMounted, range.count)
+        TimelineScrollMetrics.active?.count("mountedItems", range.count)
+        #endif
+        return mountedItems
     }
 
     /// Rows from `first` on changed, arrived or went.

@@ -63,6 +63,42 @@ import Testing
             seq += 1
         }
 
+        // Three windows kept across changes, as a session view keeps its own: the tail, one attached
+        // from the middle, and one detached around an item. Each is moved now and then.
+        var windows: [TimelineWindow] = []
+        var windowGenerator = Generator(state: 13)
+        func checkMounted(_ items: [DisplayItem], _ step: Int) {
+            let list = cache.list()
+            if windows.isEmpty || windowGenerator.next(40) == 0 {
+                windows = [.tail(in: list),
+                           TimelineWindow(firstID: items.isEmpty ? nil : items[items.count / 2].id, count: nil),
+                           .around(items.count / 3, in: list)]
+            }
+            for window in windows {
+                let expected = Array(items[window.range(in: list)])
+                #expect(describe(cache.mounted(window)) == describe(expected), "step \(step), window \(window)")
+                #expect(cache.mountedRange == window.range(in: list), "step \(step)")
+            }
+            // A second read of the same window and items makes no new slice.
+            #if DEBUG
+            let remakes = cache.mountedRemakes
+            _ = cache.mounted(windows[2])
+            #expect(cache.mountedRemakes == remakes, "step \(step)")
+            #endif
+            // The index agrees with a linear search, for the ends, the middle, one random id and one absent.
+            var probes = ["absent-\(step)"]
+            if !items.isEmpty {
+                probes += [items[0].id, items[items.count - 1].id, items[items.count / 2].id,
+                           items[windowGenerator.next(items.count)].id]
+            }
+            for id in probes {
+                let index = cache.index(of: id)
+                let linear = items.firstIndex { $0.id == id }
+                #expect((index == nil) == (linear == nil), "step \(step), \(id)")
+                if let index { #expect(items[index].id == id, "step \(step), \(id)") }
+            }
+        }
+
         func check(_ step: Int, _ operation: Int) {
             checks += 1
             let actual = cache.items(timeline, lastTurnActive: active, collapse: collapse, separateReasoning: separateReasoning)
@@ -71,6 +107,7 @@ import Testing
             #expect(describe(actual) == describe(expected), "step \(step), operation \(operation)")
             #expect(cache.foldedCompletions == DisplayItemCache.foldedCompletions(timeline.rows), "step \(step)")
             #expect(cache.peerServers == DisplayItemCache.peerServers(timeline.rows), "step \(step)")
+            checkMounted(actual, step)
         }
 
         check(-1, -1)
