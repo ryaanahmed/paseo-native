@@ -40,7 +40,7 @@ struct ReplyTextView: View {
     @Environment(\.findQuery) private var query
     @Environment(\.self) private var environment
     @Environment(\.openURL) private var openURL
-    @Environment(\.openWebLinkInApp) private var openInApp
+    @Environment(\.linkActions) private var links
     @Environment(\.timelineRenderRow) private var renderRow
     @State private var cache = ReplyDocumentCache()
     @State private var selecting = false
@@ -53,7 +53,7 @@ struct ReplyTextView: View {
         let _ = notePalette()
         NativeReplyText(document: documents.document(blocks, query: query, environment: environment),
                         sizes: entry?.sizes(section: section),
-                        openLink: { openURL($0) }, openInApp: openInApp, selectionChanged: { selecting = $0 })
+                        openLink: { openURL($0) }, openInApp: links?.openInApp, selectionChanged: { selecting = $0 })
             .preference(key: ReplySelectionPreference.self, value: selecting)
     }
 
