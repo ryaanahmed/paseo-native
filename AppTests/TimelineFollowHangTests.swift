@@ -1,0 +1,293 @@
+import AppKit
+import SwiftUI
+import Testing
+@testable import PaseoKit
+@testable import PaseoUI
+
+/// Fails the run when the main thread stops answering. A runaway update pass never returns to the
+/// test, so the test cannot notice it itself; this thread does, and stops the process with a message
+/// instead of leaving the suite hung.
+final class MainThreadWatchdog: @unchecked Sendable {
+    private let lock = NSLock()
+    private var lastAnswer = ContinuousClock.now
+    private var step = "start"
+    private var stopped = false
+
+    init(limit: Duration) {
+        Thread.detachNewThread { [self] in
+            while true {
+                Thread.sleep(forTimeInterval: 0.25)
+                lock.lock()
+                let done = stopped, silent = lastAnswer.duration(to: .now), current = step
+                lock.unlock()
+                if done { return }
+                if silent > limit {
+                    print("HANG main thread silent for \(silent) during step \(current)")
+                    // Keep the main thread's stack for the failure report.
+                    let sample = Process()
+                    sample.executableURL = URL(fileURLWithPath: "/usr/bin/sample")
+                    sample.arguments = [String(getpid()), "3", "-mayDie", "-file", NSTemporaryDirectory() + "paseo-timeline-hang.txt"]
+                    try? sample.run()
+                    sample.waitUntilExit()
+                    print("HANG sample written to \(NSTemporaryDirectory())paseo-timeline-hang.txt")
+                    fatalError("Main thread stuck in one update pass for \(silent) during step \(current)")
+                }
+                DispatchQueue.main.async { [self] in
+                    lock.lock(); lastAnswer = .now; lock.unlock()
+                }
+            }
+        }
+    }
+
+    func enter(_ name: String) {
+        lock.lock(); step = name; lastAnswer = .now; lock.unlock()
+    }
+
+    func stop() {
+        lock.lock(); stopped = true; lock.unlock()
+    }
+}
+
+/// A session as long as the one that hung: 30,000 rows whose heights differ by an order of magnitude,
+/// so the lazy stack's estimate for the rows it has not measured is wrong everywhere. `imageEvery`
+/// adds an image to every n-th long reply; an image changes its row's height when it loads.
+/// Built once per run: the reducer's tool-call lookup makes building it quadratic, about 20 s.
+@MainActor private var longSessions: [Int: AgentTimeline] = [:]
+
+@MainActor func longMixedSession(turns: Int, imageEvery: Int = 0) -> AgentTimeline {
+    if let cached = longSessions[imageEvery] { return cached }
+    let image = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+        .appending(path: "App/Resources/Assets.xcassets/AppIcon.appiconset/icon-mac-512.png")
+    var entries: [JSONValue] = []
+    entries.reserveCapacity(turns * 5)
+    func add(_ item: JSONValue) {
+        let seq = JSONValue.number(Double(entries.count))
+        entries.append(["seqStart": seq, "seqEnd": seq, "item": item])
+    }
+    for turn in 0..<turns {
+        let outputLines = 4 + (turn * 7) % 40
+        let output = (0..<outputLines).map { "[\($0)/\(outputLines)] Compile module \(turn) and verify symbols" }
+            .joined(separator: "\n")
+        let paragraphs = 1 + (turn * 5) % 9
+        let reply = turn.isMultiple(of: 4)
+            ? "## Inspection \(turn)\n\n" + String(repeating: "The **workspace** holds a module and its tests. Review the callers before changing the reader.\n\n", count: paragraphs)
+                + "1. Read the package.\n2. Compare the `read` callers.\n\n```swift\n"
+                + (0..<(turn % 12)).map { "let value\($0) = try reader.read(\"File\($0).swift\")" }.joined(separator: "\n")
+                + "\n```"
+                + (imageEvery > 0 && turn.isMultiple(of: imageEvery) ? "\n\n![Preview](\(image.absoluteString))" : "")
+            : "Turn \(turn) is ready."
+        add(["type": "user_message", "messageId": .string("prompt-\(turn)"), "text": .string("Inspect the workspace, turn \(turn).")])
+        add(["type": "reasoning", "text": "Check the package first.\nThen follow its callers."])
+        add(["type": "tool_call", "callId": .string("build-\(turn)"), "name": "shell", "status": "completed",
+             "detail": ["type": "shell", "command": "swift build", "output": .string(output), "exitCode": 0]])
+        add(["type": "assistant_message", "text": .string(reply)])
+        add(["type": "assistant_message", "text": "Checking the focused tests next."])
+    }
+    var timeline = AgentTimeline()
+    timeline.applyPage(["direction": "tail", "epoch": "fixture", "entries": .array(entries),
+                        "startCursor": ["seq": 0], "endCursor": ["seq": .number(Double(entries.count - 1))]])
+    longSessions[imageEvery] = timeline
+    return timeline
+}
+
+@Suite(.serialized) @MainActor struct TimelineFollowHangTests {
+    /// The long-session fixture, with follow on and the assertions each step shares.
+    @MainActor private final class Session {
+        let fixture: TimelineScrollFixture
+        let watchdog: MainThreadWatchdog
+        private var seq: Int
+        /// What `distanceFromBottom` reads at the bottom: the clip view reaches under the composer.
+        private(set) var bottom: CGFloat = 0
+
+        init(timeline: AgentTimeline) async throws {
+            watchdog = MainThreadWatchdog(limit: .seconds(30))
+            seq = timeline.rows.count
+            watchdog.enter("mount at the bottom")
+            fixture = try TimelineScrollFixture(timeline: timeline)
+            _ = await fixture.settle { false }
+            bottom = fixture.distanceFromBottom
+        }
+
+        /// Points above the bottom, 0 at the bottom.
+        var gap: CGFloat { fixture.distanceFromBottom - bottom }
+
+        func step(_ name: String) {
+            watchdog.enter(name)
+            TimelineFollowCounters.scrolls = 0
+            TimelineFollowCounters.log = []
+        }
+
+        func stream(_ item: JSONValue) {
+            _ = fixture.host.timelines[fixture.agent.id]?.applyStream(
+                ["epoch": "fixture", "seq": .number(Double(seq)), "event": ["type": "timeline", "item": item]])
+            seq += 1
+        }
+
+        func text(_ text: String) { stream(["type": "assistant_message", "text": .string(text)]) }
+
+        func report(_ name: String) {
+            print("FOLLOW step=\(name) scrolls=\(TimelineFollowCounters.scrolls) gap=\(Int(gap)) \(fixture.geometrySummary) log=\(TimelineFollowCounters.log.suffix(16))")
+        }
+
+        func close() {
+            fixture.close()
+            watchdog.stop()
+        }
+    }
+
+    private func withFullDetail(_ body: () async throws -> Void) async rethrows {
+        let detailKey = "timelineDetail"
+        let oldDetail = AppDefaults.store.object(forKey: detailKey)
+        AppDefaults.store.set(TimelineDetail.full.rawValue, forKey: detailKey)
+        defer { AppDefaults.store.set(oldDetail, forKey: detailKey) }
+        try await body()
+    }
+
+    /// What the owner did in the session that hung, on 30,000 rows with expanded tool rows: follow on
+    /// while output grows, a tool row at the tail, reading upward with a mouse wheel, back down to the
+    /// bottom, a jump to a message and the jump back on send. Every step settles, follow issues a
+    /// bounded number of scrolls for it, and returning to the bottom by hand resumes following.
+    @Test func longSessionFollowsAndJumpsWithBoundedScrolls() async throws {
+        try await withFullDetail {
+            let timeline = longMixedSession(turns: 6_000)
+            #expect(timeline.rows.count == 30_000)
+            let session = try await Session(timeline: timeline)
+            defer { session.close() }
+            #expect(session.fixture.visibleReply("Checking the focused tests next.") != nil)
+
+            session.step("grow the live reply")
+            for i in 0..<12 {
+                session.text(String(repeating: "\n\nStreaming paragraph \(i) grows the reply.", count: 3))
+                await session.fixture.pump()
+            }
+            #expect(await session.fixture.settle { session.gap < 40 })
+            session.report("grow")
+            #expect(TimelineFollowCounters.scrolls <= 13)
+
+            session.step("tool row at the tail")
+            let output = (0..<120).map { "line \($0) of the live tool" }.joined(separator: "\n")
+            session.stream(["type": "tool_call", "callId": "live-tool", "name": "shell", "status": "completed",
+                            "detail": ["type": "shell", "command": "swift test", "output": .string(output), "exitCode": 0]])
+            session.text("Live end marker.")
+            #expect(await session.fixture.settle { session.fixture.visibleReply("Live end marker.") != nil && session.gap < 40 })
+            session.report("tool")
+            #expect(TimelineFollowCounters.scrolls <= 13)
+
+            // A mouse wheel step reports interacting, then idle: reading upward ends follow.
+            session.step("wheel up while streaming")
+            for i in 0..<10 {
+                session.fixture.wheel(600)
+                session.text("\n\nMore output \(i).")
+                await session.fixture.pump()
+            }
+            session.report("wheel up")
+            #expect(session.gap > 2_000)
+            #expect(TimelineFollowCounters.scrolls == 0)
+
+            session.step("stream while reading")
+            let readingOffset = try #require(session.fixture.scroll?.contentView.bounds.minY)
+            for i in 0..<4 { session.text("\n\nWhile reading \(i).") }
+            await session.fixture.pump()
+            session.report("reading")
+            #expect(abs((session.fixture.scroll?.contentView.bounds.minY ?? 0) - readingOffset) < 400)
+            #expect(TimelineFollowCounters.scrolls == 0)
+
+            // Back to the bottom by hand: following resumes, so new output stays in view.
+            session.step("wheel back to the bottom")
+            for _ in 0..<40 where session.gap > 0 {
+                session.fixture.wheel(-900)
+                await session.fixture.pump(.milliseconds(40))
+            }
+            await session.fixture.pump()
+            for i in 0..<4 {
+                session.text(String(repeating: "\n\nAfter returning \(i).", count: 4))
+                await session.fixture.pump()
+            }
+            #expect(await session.fixture.settle { session.gap < 40 })
+            session.report("wheel down")
+            #expect(TimelineFollowCounters.scrolls <= 13)
+
+            // A jump to a message 500 rows up through the find and outline route, then the jump back to
+            // the bottom that sending runs (the chip runs the same function).
+            session.step("jump to a message")
+            session.fixture.jump(to: "seq-29508")
+            // One scroll to an id the list has not measured lands where its estimate puts the row,
+            // which the old code also missed; the step bounds the scrolls and must not hang.
+            let landed = await session.fixture.settle { session.fixture.visibleReply("Turn 5901 is ready.") != nil }
+            withKnownIssue("A jump to an unmeasured row can land short", isIntermittent: true) {
+                #expect(landed)
+            }
+            session.text("\n\nOutput after the jump.")
+            await session.fixture.pump()
+            session.report("jump")
+            #expect(TimelineFollowCounters.scrolls <= 1)
+
+            session.step("jump to the bottom on send")
+            session.stream(["type": "user_message", "messageId": "sent-1", "text": "Sent from the composer."])
+            #expect(await session.fixture.settle { session.gap < 40 })
+            session.report("send")
+            #expect(TimelineFollowCounters.scrolls <= 13)
+
+            session.step("follow after the jump")
+            for i in 0..<6 {
+                session.text(String(repeating: "\n\nAfter the jump \(i).", count: 4))
+                await session.fixture.pump()
+            }
+            #expect(await session.fixture.settle { session.gap < 40 })
+            session.report("follow")
+            #expect(TimelineFollowCounters.scrolls <= 13)
+        }
+    }
+
+    /// The input that hung before this change: 30,000 rows with images, read upward and back with a
+    /// mouse wheel, sends that jump to the bottom from far up while output arrives, then a window
+    /// made short and tall again while following. Before, the main thread did not come back from
+    /// one update pass (the watchdog stopped the run at 30 s, in the send step and in the short
+    /// window step on separate runs).
+    @Test func longSessionWithImagesSendsAndResizesWithoutAHang() async throws {
+        try await withFullDetail {
+            let session = try await Session(timeline: longMixedSession(turns: 6_000, imageEvery: 8))
+            defer { session.close() }
+
+            session.step("wheel up")
+            for _ in 0..<30 { session.fixture.wheel(900); await session.fixture.pump(.milliseconds(12)) }
+            session.report("wheel up")
+            #expect(session.gap > 10_000)
+            session.step("wheel down while streaming")
+            for i in 0..<40 {
+                session.fixture.wheel(-900)
+                if i.isMultiple(of: 3) { session.text("\n\nchunk \(i)") }
+                await session.fixture.pump(.milliseconds(12))
+            }
+            session.report("wheel down")
+
+            for round in 0..<3 {
+                session.step("far up, then send \(round)")
+                session.fixture.move(to: CGFloat(round) * 50_000)
+                await session.fixture.pump(.milliseconds(300))
+                TimelineFollowCounters.scrolls = 0
+                session.stream(["type": "user_message", "messageId": .string("sent-\(round)"), "text": "Sent."])
+                for i in 0..<10 {
+                    session.text("\n\nreply \(i)")
+                    await session.fixture.pump(.milliseconds(16))
+                }
+                #expect(await session.fixture.settle { session.gap < 40 })
+                session.report("send \(round)")
+                // One jump and the corrections of the eleven events after it.
+                #expect(TimelineFollowCounters.scrolls <= 13 * 11)
+            }
+
+            for height in [420.0, 300, 700, 380] {
+                session.step("window \(Int(height)) points tall")
+                session.fixture.view.frame = CGRect(x: 0, y: 0, width: 900, height: height)
+                for i in 0..<5 {
+                    session.text("\n\nresize \(height) \(i)")
+                    await session.fixture.pump(.milliseconds(16))
+                }
+                #expect(await session.fixture.settle { session.gap < 40 })
+                session.report("window \(Int(height))")
+                #expect(TimelineFollowCounters.scrolls <= 13 * 5)
+            }
+        }
+    }
+}

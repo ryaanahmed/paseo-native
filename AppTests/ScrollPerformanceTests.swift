@@ -486,7 +486,7 @@ import Testing
 }
 
 
-@MainActor private final class TimelineScrollFixture {
+@MainActor final class TimelineScrollFixture {
     let host: HostStore
     let agent: Agent
     let reading = TimelineReadingState()
@@ -533,6 +533,34 @@ import Testing
         guard let scroll else { return }
         scroll.contentView.scroll(to: CGPoint(x: 0, y: offset))
         scroll.reflectScrolledClipView(scroll.contentView)
+    }
+
+    /// Points between the bottom of the clip view and the end of the document.
+    var distanceFromBottom: CGFloat {
+        guard let scroll, let document = scroll.documentView else { return .infinity }
+        return document.frame.height - scroll.contentView.bounds.maxY
+    }
+
+    var geometrySummary: String {
+        guard let scroll, let document = scroll.documentView else { return "no scroll view" }
+        return "offset=\(Int(scroll.contentView.bounds.minY)) document=\(Int(document.frame.height)) fromBottom=\(Int(distanceFromBottom))"
+    }
+
+    /// A mouse wheel step without scroll phases; positive points move toward the top.
+    func wheel(_ points: Int32) {
+        guard let scroll, let cg = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1,
+                                          wheel1: points, wheel2: 0, wheel3: 0),
+              let event = NSEvent(cgEvent: cg) else { return }
+        scroll.scrollWheel(with: event)
+    }
+
+    /// Lets queued updates, tasks and scroll requests run for a fixed time.
+    func pump(_ duration: Duration = .milliseconds(150)) async {
+        let deadline = ContinuousClock.now.advanced(by: duration)
+        repeat {
+            view.layoutSubtreeIfNeeded()
+            try? await Task.sleep(for: .milliseconds(10))
+        } while ContinuousClock.now < deadline
     }
 
     func settle(_ predicate: () -> Bool) async -> Bool {
