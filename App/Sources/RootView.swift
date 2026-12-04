@@ -26,20 +26,7 @@ struct RootView: View {
         #if DEBUG && os(macOS)
         let _ = DailyUseBodyCounters.counts?.root += 1
         #endif
-        NavigationSplitView(columnVisibility: $columns, preferredCompactColumn: $compactColumn) {
-            SidebarView(showSettings: $showSettings, showAddHost: $showAddHost)
-        } detail: {
-            // Theme sizes are read statically; rebuilding on change applies them.
-            VStack(spacing: 0) {
-                if let source = model.messageReturnSource {
-                    Button { model.returnToMessageSource() } label: {
-                        Label("返回：\(model.agent(source)?.displayTitle ?? String(localized: "来源会话", bundle: AppBuild.resources))", systemImage: "arrow.uturn.backward")
-                            .lineLimit(1).frame(maxWidth: .infinity, alignment: .leading).padding(10)
-                    }.buttonStyle(.plain)
-                }
-                detail.id("\(fontStep)-\(contentWidth)")
-            }
-        }
+        panes
         .modifier(CompactColumnFollower(destination: model.destination, reveal: model.revealDetail, column: $compactColumn))
         .onReceive(NotificationCenter.default.publisher(for: .cycleAppearance)) { _ in
             appearance = appearance == "system" ? "light" : appearance == "light" ? "dark" : "system"
@@ -100,6 +87,45 @@ struct RootView: View {
         #if os(macOS)
         .frame(minWidth: 900, minHeight: 600)
         #endif
+    }
+
+    /// Sidebar and main pane. Mac: flat panes with one line between them, under one line beneath the title bar;
+    /// on macOS 26 NavigationSplitView draws the sidebar as a floating glass panel with no edge line.
+    /// iPhone and iPad keep NavigationSplitView, which collapses to one column on a phone.
+    @ViewBuilder private var panes: some View {
+        #if os(macOS)
+        MacPanes(sidebarShown: columns != .detailOnly) {
+            SidebarView(showSettings: $showSettings, showAddHost: $showAddHost)
+        } main: {
+            mainPane
+        }
+        .toolbar {
+            ToolbarItem(placement: .navigation) {
+                Button { NotificationCenter.default.post(name: .toggleSidebar, object: nil) } label: { Image(systemName: "sidebar.left") }
+                    .help("显示/隐藏侧栏")
+                    .accessibilityLabel("显示/隐藏侧栏")
+            }
+        }
+        #else
+        NavigationSplitView(columnVisibility: $columns, preferredCompactColumn: $compactColumn) {
+            SidebarView(showSettings: $showSettings, showAddHost: $showAddHost)
+        } detail: {
+            mainPane
+        }
+        #endif
+    }
+
+    private var mainPane: some View {
+        // Theme sizes are read statically; rebuilding on change applies them.
+        VStack(spacing: 0) {
+            if let source = model.messageReturnSource {
+                Button { model.returnToMessageSource() } label: {
+                    Label("返回：\(model.agent(source)?.displayTitle ?? String(localized: "来源会话", bundle: AppBuild.resources))", systemImage: "arrow.uturn.backward")
+                        .lineLimit(1).frame(maxWidth: .infinity, alignment: .leading).padding(10)
+                }.buttonStyle(.plain)
+            }
+            detail.id("\(fontStep)-\(contentWidth)")
+        }
     }
 
     /// Development hooks driven by environment variables, then the debug sheet or pane to open.
@@ -223,7 +249,7 @@ struct RootView: View {
         case .inbox:
             #if os(macOS)
             if model.inbox.isShown {
-                InboxView(model: model)
+                InboxView(model: model).navigationTitle("Inbox")
             } else {
                 missing
             }
@@ -233,7 +259,7 @@ struct RootView: View {
         case .seats:
             #if os(macOS)
             if model.inbox.isShown {
-                SeatsView()
+                SeatsView().navigationTitle("Seats")
             } else {
                 missing
             }
@@ -264,6 +290,32 @@ struct RootView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }
+
+#if os(macOS)
+/// The Mac's sidebar and main pane side by side, each edge one pane divider. The sidebar's width lives here, so
+/// dragging its edge redraws this view and not the root.
+private struct MacPanes<Sidebar: View, Main: View>: View {
+    let sidebarShown: Bool
+    @ViewBuilder let sidebar: Sidebar
+    @ViewBuilder let main: Main
+    @State private var sidebarWidth: Double = 300
+
+    var body: some View {
+        VStack(spacing: 0) {
+            // Under the title bar, across the whole window.
+            PaneDivider(.horizontal)
+            HStack(spacing: 0) {
+                if sidebarShown {
+                    sidebar.frame(width: sidebarWidth)
+                    PaneResizeHandle(width: $sidebarWidth, range: 240...420, column: .leading) {}
+                }
+                // Zed's editor background; without it dark mode shows the system window grey beside Zed's colours.
+                main.frame(maxWidth: .infinity, maxHeight: .infinity).background(Theme.surface0)
+            }
+        }
+    }
+}
+#endif
 
 /// iPhone: show the content column whenever something is chosen in the sidebar.
 private struct CompactColumnFollower: ViewModifier {

@@ -60,13 +60,21 @@ struct WorkspaceTabsView: View {
         #endif
         HStack(spacing: 0) {
             VStack(spacing: 0) {
+                #if os(macOS)
+                // The tab row sits under the window's title bar, which stays free to drag the window by.
+                tabBar(includeNew: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .frame(height: Self.paneHeaderHeight)
+                PaneDivider(.horizontal)
+                #endif
                 setupBanner
                 content
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
             .frame(minWidth: narrow ? nil : 380)
             if explorerVisible, !narrow, let workspace {
-                ResizeHandle(width: Binding(get: { draggedExplorerWidth ?? explorerWidth }, set: { draggedExplorerWidth = $0 })) {
+                PaneResizeHandle(width: Binding(get: { draggedExplorerWidth ?? explorerWidth }, set: { draggedExplorerWidth = $0 }),
+                                 range: 280...720, column: .trailing) {
                     if let width = draggedExplorerWidth { explorerWidth = width }
                     draggedExplorerWidth = nil
                 }
@@ -92,15 +100,18 @@ struct WorkspaceTabsView: View {
         .sheet(isPresented: $showSetupLog) {
             if let s = host.setupStatus[ref.workspaceId] { SetupLogSheet(setup: s) }
         }
-        // Tabs live in the window toolbar (like Safari's compact tabs); the window title would only repeat the selected tab.
+        // iPad and iPhone: tabs live in the window toolbar (like Safari's compact tabs). Mac: the toolbar keeps the
+        // window title and the panel buttons, and the tabs are a row under it.
         .toolbar {
+            #if os(iOS)
             // iPhone: the title slot (spans the room between the buttons); wider: the tab strip on the leading side.
             ToolbarItem(placement: narrow ? .principal : .navigation) { tabArea }
             .compatibleSharedBackgroundHidden()
             // Older systems use the standard placement of principal and primary-action items.
-            if #available(iOS 26.0, macOS 26.0, *) {
+            if #available(iOS 26.0, *) {
                 ToolbarSpacer(.flexible)
             }
+            #endif
             if narrow {
                 // iPhone: room for one button only. A session tab puts 右栏 / 脚本 into its own 「⋯」 menu;
                 // other tabs get this one. More buttons than fit end up in iOS's overflow 「⋯」, menu inside menu.
@@ -139,9 +150,9 @@ struct WorkspaceTabsView: View {
         }
         // Narrow: no toolbar button to anchor a popover on, so a sheet.
         .sheet(isPresented: Binding(get: { showScripts && narrow }, set: { if !$0 { showScripts = false } })) { scriptsPanel }
+        #if os(iOS)
         // The principal slot (iPhone title) only exists while the title area does.
         .if(!narrow) { $0.toolbar(removing: .title) }
-        #if os(iOS)
         // iOS 26+: buttons float over the content with a soft edge fade (a kept title area would bring back a frosted
         // bar with a hairline). iOS 18: an opaque bar covers the navigation and status-bar areas so content doesn't show through.
         .compatibleNavigationBarBackground(hiddenOnNewer: true)
@@ -296,8 +307,12 @@ struct WorkspaceTabsView: View {
                 if workspace.pullRequest != nil { Text("PR").tag("pr") }
             }
             .pickerStyle(.segmented).labelsHidden()
-            .padding(.horizontal, 12).frame(height: 42)
+            .padding(.horizontal, 12).frame(height: Self.paneHeaderHeight)
+            #if os(macOS)
+            PaneDivider(.horizontal)
+            #else
             Divider()
+            #endif
             if explorerTab == "files" {
                 FilesView(host: host, workspace: workspace)
             } else if explorerTab == "pr", let pr = workspace.pullRequest {
@@ -313,9 +328,12 @@ struct WorkspaceTabsView: View {
 
     // MARK: Tab bar
 
-    /// Mac and iPad: the tab strip; iPhone has no room for it, so one "current tab ▾" menu.
+    /// The Mac tab row and the right panel's picker row: one height, so the lines under them meet.
+    static let paneHeaderHeight: CGFloat = 42
+
+    #if os(iOS)
+    /// iPad: the tab strip in the toolbar; iPhone has no room for it, so one "current tab ▾" menu.
     @ViewBuilder private var tabArea: some View {
-        #if os(iOS)
         if sizeClass == .compact {
             tabSwitcher
         } else {
@@ -325,10 +343,8 @@ struct WorkspaceTabsView: View {
                 newTabMenu
             }
         }
-        #else
-        tabBar(includeNew: true).frame(minWidth: 200, idealWidth: 560, maxWidth: 560)
-        #endif
     }
+    #endif
 
     private var tabSwitcher: some View {
         Menu {
@@ -1080,30 +1096,6 @@ private struct SetupLogSheet: View {
             }
         }
         .macOnly { $0.frame(minWidth: 640, minHeight: 460) }
-    }
-}
-
-/// Drag to resize the explorer column (it grows to the left).
-private struct ResizeHandle: View {
-    @Binding var width: Double
-    let onEnd: () -> Void
-    @State private var start: Double?
-
-    var body: some View {
-        Rectangle().fill(Theme.border).frame(width: 1)
-            .overlay {
-                Color.clear.frame(width: 8).contentShape(Rectangle())
-                    #if os(macOS)
-                    .onHover { inside in if inside { NSCursor.resizeLeftRight.push() } else { NSCursor.pop() } }
-                    #endif
-                    .gesture(DragGesture(minimumDistance: 1)
-                        .onChanged { g in
-                            let base = start ?? width
-                            start = base
-                            width = min(max(base - g.translation.width, 280), 720)
-                        }
-                        .onEnded { _ in start = nil; onEnd() })
-            }
     }
 }
 

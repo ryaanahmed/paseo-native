@@ -20,7 +20,7 @@ struct InboxView: View {
             InboxListPane()
                 .frame(width: 330)
                 .background(Theme.surface1)
-            Rectangle().fill(Theme.borderAccent).frame(width: 1)
+            PaneDivider(.vertical)
             detail
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
@@ -79,7 +79,7 @@ private struct InboxListPane: View {
                 .help("Write to a seat")
             }
             .padding(.horizontal, 14).frame(height: 44)
-            Rectangle().fill(Theme.borderAccent).frame(height: 1)
+            PaneDivider(.horizontal)
 
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {

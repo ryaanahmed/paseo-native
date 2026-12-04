@@ -239,6 +239,53 @@ extension Font.Weight {
     }
 }
 
+/// The line between the main panes: sidebar, main pane and right panel, and under the title bar and the tab row.
+/// One point of Zed's `border` colour, the strong pane border the owner wants in both modes.
+struct PaneDivider: View {
+    enum Direction { case vertical, horizontal }
+    let direction: Direction
+
+    init(_ direction: Direction) { self.direction = direction }
+
+    static let thickness: CGFloat = 1
+
+    var body: some View {
+        switch direction {
+        case .vertical: Rectangle().fill(Theme.border).frame(width: Self.thickness)
+        case .horizontal: Rectangle().fill(Theme.border).frame(height: Self.thickness)
+        }
+    }
+}
+
+/// A vertical pane divider that resizes the column beside it by dragging. `column` is the window side that column
+/// is on: the sidebar (leading) widens as the edge moves right, the right panel (trailing) as it moves left.
+struct PaneResizeHandle: View {
+    enum Side { case leading, trailing }
+    @Binding var width: Double
+    let range: ClosedRange<Double>
+    let column: Side
+    let onEnd: () -> Void
+    @State private var start: Double?
+
+    var body: some View {
+        PaneDivider(.vertical)
+            .overlay {
+                Color.clear.frame(width: 8).contentShape(Rectangle())
+                    #if os(macOS)
+                    .onHover { inside in if inside { NSCursor.resizeLeftRight.push() } else { NSCursor.pop() } }
+                    #endif
+                    .gesture(DragGesture(minimumDistance: 1)
+                        .onChanged { g in
+                            let base = start ?? width
+                            start = base
+                            let moved = column == .leading ? g.translation.width : -g.translation.width
+                            width = min(max(base + moved, range.lowerBound), range.upperBound)
+                        }
+                        .onEnded { _ in start = nil; onEnd() })
+            }
+    }
+}
+
 /// Light, dark or the system's mode, from settings. The default is light: the owner's Zed is set to its
 /// light theme rather than to follow the system.
 enum Appearance {
