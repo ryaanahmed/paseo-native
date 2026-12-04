@@ -191,6 +191,10 @@ final class AppModel {
     @ObservationIgnored let inboxLoop = WindowLoop()
     @ObservationIgnored let seatsLoop = WindowLoop()
     @ObservationIgnored let runningAgentLoop = WindowLoop()
+    /// Sessions waiting on him on every host, for the Dock badge and the menu bar: kept by the main window while
+    /// one is open, nil while none is. A view reads it through `waitingSessionCount`.
+    private(set) var waitingCount: Int?
+    @ObservationIgnored let waitingCountLoop = WindowLoop()
 
     var zeroSubHosts: [HostStore] { hosts.filter(\.hasZeroSub) }
 
@@ -418,6 +422,33 @@ final class AppModel {
         if let data = d.data(forKey: "draftWorkspace") { draftWorkspace = try? JSONDecoder().decode(WorkspaceRef.self, from: data) }
         hostFilter = d.string(forKey: "hostFilter")
         sort = SidebarSort(rawValue: d.string(forKey: "sidebarSort") ?? "") ?? .updated
+    }
+
+    // MARK: Waiting sessions
+
+    /// Top-level sessions that need input, failed, or finished unread, on every host. Walks every host's sessions.
+    func makeWaitingCount() -> Int {
+        hosts.reduce(0) { n, h in
+            n + h.agents.values.filter { $0.archivedAt == nil && !h.isNested($0) && Self.isWaiting($0.bucket) }.count
+        }
+    }
+
+    static func isWaiting(_ bucket: StatusBucket) -> Bool {
+        bucket == .needsInput || bucket == .failed || bucket == .attention
+    }
+
+    /// The count the main window keeps current, else counted now: the menu bar label still shows it with no main
+    /// window open.
+    var waitingSessionCount: Int { waitingCount ?? makeWaitingCount() }
+
+    /// The main window's `.task` holds this for the window's life. Every main window shares one loop; the count is
+    /// derived once per change of a session, and an unchanged count notifies no view.
+    func runWaitingCount() async {
+        await waitingCountLoop.hold { [weak self] in
+            guard let self else { return }
+            await followDerivation(self.makeWaitingCount) { self.waitingCount = $0 }
+            self.waitingCount = nil
+        }
     }
 
     // MARK: Sidebar
@@ -1218,7 +1249,8 @@ final class AppModel {
 
     func host(_ serverId: String) -> HostStore? { hosts.first { $0.id == serverId } }
 
-    func agent(_ ref: AgentRef) -> Agent? { host(ref.serverId)?.agents[ref.agentId] }
+    /// One session, observed on its own: a view that reads it is not redrawn when another session changes.
+    func agent(_ ref: AgentRef) -> Agent? { host(ref.serverId)?.agent(ref.agentId) }
 
     /// Parses a pairing link and adds (or updates) the machine. Throws on an invalid link.
     @discardableResult

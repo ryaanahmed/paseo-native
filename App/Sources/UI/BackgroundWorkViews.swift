@@ -16,7 +16,7 @@ struct BackgroundWorkList: View {
                 VStack(alignment: .leading, spacing: 0) {
                     ForEach(agentIds, id: \.self) { agentId in
                         if agentIds.count > 1, host.backgroundWorkCount(of: agentId) > 0 {
-                            Text(host.agents[agentId]?.displayTitle ?? "")
+                            Text(host.agent(agentId)?.displayTitle ?? "")
                                 .font(.ui(size: 11, weight: .medium)).foregroundStyle(Theme.muted).lineLimit(1)
                                 .padding(.horizontal, 14).padding(.top, 8)
                         }

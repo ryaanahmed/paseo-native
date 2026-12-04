@@ -38,7 +38,7 @@ struct CommandPalette: View {
     private var host: HostStore? { workspaceRef.flatMap { model.host($0.serverId) } }
     private var workspace: Workspace? { workspaceRef.flatMap { model.workspace($0) } }
     private var currentAgent: (HostStore, Agent)? {
-        if case .agent(let r) = model.destination, let h = model.host(r.serverId), let a = h.agents[r.agentId] { return (h, a) }
+        if case .agent(let r) = model.destination, let h = model.host(r.serverId), let a = h.agent(r.agentId) { return (h, a) }
         return nil
     }
 

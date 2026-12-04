@@ -357,7 +357,7 @@ struct WorkspaceTabsView: View {
     /// Workspace title, the same as its sidebar row; "project · machine" under it (official CompactWorkspaceHeader).
     private var headerTitle: String {
         if let t = workspace?.title, !t.isEmpty { return t }
-        if case .agent(let id) = selected, let a = host.agents[id] { return model.sessionTitle(a) }
+        if case .agent(let id) = selected, let a = host.agent(id) { return model.sessionTitle(a) }
         return workspace?.name ?? String(localized: "工作区", bundle: AppBuild.resources)
     }
 
@@ -464,7 +464,7 @@ struct WorkspaceTabsView: View {
         switch tab {
         case .agent(let id):
             Button("复制会话 ID", systemImage: "doc.on.doc") { Pasteboard.copy(id) }
-            if let cmd = host.agents[id]?.resumeCommand {
+            if let cmd = host.agent(id)?.resumeCommand {
                 Button("复制恢复命令", systemImage: "terminal") { Pasteboard.copy(cmd) }
                     .help(cmd)
             }
@@ -492,14 +492,14 @@ struct WorkspaceTabsView: View {
     }
 
     private func closeLabel(_ tab: WorkspaceTab) -> String {
-        if case .agent(let id) = tab, host.agents[id]?.isSubagent == false { return String(localized: "关闭并归档", bundle: AppBuild.resources) }
+        if case .agent(let id) = tab, host.agent(id)?.isSubagent == false { return String(localized: "关闭并归档", bundle: AppBuild.resources) }
         return String(localized: "关闭", bundle: AppBuild.resources)
     }
 
     @ViewBuilder private func icon(_ tab: WorkspaceTab) -> some View {
         switch tab {
         case .agent(let id):
-            if let a = host.agents[id], a.bucket != .done { StatusDot(bucket: a.bucket) }
+            if let a = host.agent(id), a.bucket != .done { StatusDot(bucket: a.bucket) }
             else { Image(systemName: "bubble.left") }
         case .terminal(let id):
             if host.terminals[ref.workspaceId]?.first(where: { $0.id == id })?.activity == "working" { ProgressView().controlSize(.mini) }
@@ -534,13 +534,13 @@ struct WorkspaceTabsView: View {
 
     /// A named worker's tab says what the worker was asked for; other tabs have no tooltip.
     private func tooltip(_ tab: WorkspaceTab) -> String {
-        guard case .agent(let id) = tab, let agent = host.agents[id] else { return "" }
+        guard case .agent(let id) = tab, let agent = host.agent(id) else { return "" }
         return model.workerName(agent)?.tooltip ?? ""
     }
 
     private func title(_ tab: WorkspaceTab) -> String {
         switch tab {
-        case .agent(let id): host.agents[id].map { model.sessionTitle($0) } ?? String(localized: "会话", bundle: AppBuild.resources)
+        case .agent(let id): host.agent(id).map { model.sessionTitle($0) } ?? String(localized: "会话", bundle: AppBuild.resources)
         case .terminal(let id):
             host.terminals[ref.workspaceId]?.first { $0.id == id }.map { $0.title ?? $0.name } ?? String(localized: "终端", bundle: AppBuild.resources)
         case .changes: String(localized: "改动", bundle: AppBuild.resources)
@@ -609,7 +609,7 @@ struct WorkspaceTabsView: View {
             let needsConfirm = list.contains { tab in
                 switch tab {
                 case .terminal: true
-                case .agent(let id): list.count > 1 ? host.agents[id]?.isSubagent == false : host.agents[id]?.status == .running
+                case .agent(let id): list.count > 1 ? host.agent(id)?.isSubagent == false : host.agent(id)?.status == .running
                 default: false
                 }
             }
@@ -617,10 +617,10 @@ struct WorkspaceTabsView: View {
         }
         for tab in list {
             switch tab {
-            case .agent(let id) where host.agents[id]?.isSubagent == false && host.agents[id]?.archivedAt == nil:
+            case .agent(let id) where host.agent(id)?.isSubagent == false && host.agent(id)?.archivedAt == nil:
                 model.closingTabs.insert(tab)
                 model.removeTab(tab, in: ref)
-                let title = host.agents[id]?.displayTitle ?? ""
+                let title = host.agent(id)?.displayTitle ?? ""
                 Task {
                     do {
                         try await host.archive(id)
@@ -646,7 +646,7 @@ struct WorkspaceTabsView: View {
         var agents = 0, terminals = 0
         for tab in pendingClose {
             switch tab {
-            case .agent(let id) where host.agents[id]?.isSubagent == false: agents += 1
+            case .agent(let id) where host.agent(id)?.isSubagent == false: agents += 1
             case .terminal: terminals += 1
             default: break
             }

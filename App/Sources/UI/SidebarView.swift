@@ -594,7 +594,7 @@ struct SidebarView: View {
             } else {
                 archivingWorkspace = workspace
             }
-        } else if host.agents[ref.agentId]?.status == .running {
+        } else if host.agent(ref.agentId)?.status == .running {
             archivingAgent = ref
         } else {
             archiveAgent(ref, on: host)
@@ -608,7 +608,7 @@ struct SidebarView: View {
     }
 
     private func archiveAgent(_ ref: AgentRef, on host: HostStore) {
-        let title = host.agents[ref.agentId]?.displayTitle ?? ""
+        let title = host.agent(ref.agentId)?.displayTitle ?? ""
         Task { if (try? await host.archive(ref.agentId)) != nil { model.offerUndoArchive(ref, title: title, open: false) } }
     }
 
