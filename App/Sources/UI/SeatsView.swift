@@ -12,7 +12,7 @@ struct SeatsView: View {
     var body: some View {
         VStack(spacing: 0) {
             SeatsHeader()
-            Rectangle().fill(Theme.borderAccent).frame(height: 1)
+            PaneDivider(.horizontal)
             SeatCards()
         }
         .background(Theme.surface0)

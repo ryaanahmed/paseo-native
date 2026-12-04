@@ -66,7 +66,8 @@ struct WorkspaceTabsView: View {
             }
             .frame(minWidth: narrow ? nil : 380)
             if explorerVisible, !narrow, let workspace {
-                ResizeHandle(width: Binding(get: { draggedExplorerWidth ?? explorerWidth }, set: { draggedExplorerWidth = $0 })) {
+                PaneResizeHandle(width: Binding(get: { draggedExplorerWidth ?? explorerWidth }, set: { draggedExplorerWidth = $0 }),
+                                 range: 280...720, column: .trailing) {
                     if let width = draggedExplorerWidth { explorerWidth = width }
                     draggedExplorerWidth = nil
                 }
@@ -297,7 +298,7 @@ struct WorkspaceTabsView: View {
             }
             .pickerStyle(.segmented).labelsHidden()
             .padding(.horizontal, 12).frame(height: 42)
-            Divider()
+            PaneDivider(.horizontal)
             if explorerTab == "files" {
                 FilesView(host: host, workspace: workspace)
             } else if explorerTab == "pr", let pr = workspace.pullRequest {
@@ -1080,30 +1081,6 @@ private struct SetupLogSheet: View {
             }
         }
         .macOnly { $0.frame(minWidth: 640, minHeight: 460) }
-    }
-}
-
-/// Drag to resize the explorer column (it grows to the left).
-private struct ResizeHandle: View {
-    @Binding var width: Double
-    let onEnd: () -> Void
-    @State private var start: Double?
-
-    var body: some View {
-        Rectangle().fill(Theme.border).frame(width: 1)
-            .overlay {
-                Color.clear.frame(width: 8).contentShape(Rectangle())
-                    #if os(macOS)
-                    .onHover { inside in if inside { NSCursor.resizeLeftRight.push() } else { NSCursor.pop() } }
-                    #endif
-                    .gesture(DragGesture(minimumDistance: 1)
-                        .onChanged { g in
-                            let base = start ?? width
-                            start = base
-                            width = min(max(base - g.translation.width, 280), 720)
-                        }
-                        .onEnded { _ in start = nil; onEnd() })
-            }
     }
 }
 
