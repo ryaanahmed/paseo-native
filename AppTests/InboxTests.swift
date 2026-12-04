@@ -419,4 +419,79 @@ actor FakeInboxPlugin: InboxTransport {
         #expect(inboxFilePath("/abs/file.md", base: "/w") == ("/abs/file.md", nil))
         #expect(inboxFilePath("notes.md", base: nil) == ("notes.md", nil))
     }
+
+    @Test func commandNWritesANewMessageOnlyWithTheInboxInFront() async throws {
+        let model = AppModel(testHosts: [])
+        // Without the inbox it starts a new chat, as before.
+        model.destination = .inbox
+        #expect(model.newItemAction == .newChat)
+
+        let plugin = FakeInboxPlugin(["list": Self.listJSON([("w-1", "waiting_on_you")])])
+        await model.inbox.refresh(target: "winbox", client: InboxClient(transport: plugin))
+        #expect(model.newItemAction == .newMessage)
+        model.inbox.selection = .conversation("w-1")
+        model.performNewItem()
+        #expect(model.destination == .inbox)
+        #expect(model.inbox.selection == .write)
+        #expect(model.inbox.newMessageRequests == 1)
+        // A second press while the form is shown asks for its first field again.
+        model.performNewItem()
+        #expect(model.inbox.newMessageRequests == 2)
+
+        // Anywhere else it starts a new chat and leaves the inbox alone.
+        model.destination = .history
+        #expect(model.newItemAction == .newChat)
+        model.performNewItem()
+        #expect(model.destination == .newChat)
+        #expect(model.inbox.newMessageRequests == 2)
+    }
+
+    @Test func tabWalksTheNewMessageFormInVisualOrder() {
+        let all = InboxTabOrder.write(canSend: true, canDiscuss: true)
+        #expect(all == [.to, .subject, .text, .send, .delivery, .discuss])
+        // Disabled buttons are skipped; the pop-ups and text are always reachable.
+        #expect(InboxTabOrder.write(canSend: false, canDiscuss: false) == [.to, .subject, .text, .delivery])
+
+        var focus: InboxFocus? = nil
+        var walked: [InboxFocus] = []
+        for _ in 0..<7 {
+            focus = InboxTabOrder.next(after: focus, in: all, backward: false)
+            walked.append(focus!)
+        }
+        // Tab goes round and back to To.
+        #expect(walked == [.to, .subject, .text, .send, .delivery, .discuss, .to])
+        #expect(InboxTabOrder.next(after: .to, in: all, backward: true) == .discuss)
+        #expect(InboxTabOrder.next(after: .text, in: all, backward: true) == .subject)
+        // From outside the order, Tab starts at the first control and Shift+Tab at the last.
+        #expect(InboxTabOrder.next(after: nil, in: all, backward: true) == .discuss)
+        #expect(InboxTabOrder.next(after: .done, in: all, backward: false) == .to)
+    }
+
+    @Test func tabWalksAConversationAndACardInVisualOrder() {
+        #expect(InboxTabOrder.conversation(options: [], canAnswer: true, canSend: true, canClose: true)
+                == [.text, .send, .delivery, .discuss, .done])
+        // A closed conversation has no Done; an empty reply cannot be sent.
+        #expect(InboxTabOrder.conversation(options: [], canAnswer: true, canSend: false, canClose: false)
+                == [.text, .delivery, .discuss])
+        let card = InboxTabOrder.conversation(options: [1, 2, 3], canAnswer: true, canSend: true, canClose: true)
+        #expect(card == [.option(1), .option(2), .option(3), .text, .send, .delivery, .discuss, .done])
+        // The message pane, where number keys answer, is not in the order: Tab from it goes to the first option.
+        #expect(InboxTabOrder.next(after: .messages, in: card, backward: false) == .option(1))
+        #expect(InboxTabOrder.next(after: .done, in: card, backward: false) == .option(1))
+        #expect(InboxTabOrder.next(after: .option(1), in: card, backward: true) == .done)
+        // While a call is in flight the answer buttons are disabled and skipped.
+        #expect(InboxTabOrder.conversation(options: [1, 2], canAnswer: false, canSend: false, canClose: false)
+                == [.text, .delivery, .discuss])
+    }
+
+    @Test func arrowsAndSpaceCycleAFocusedPopUp() {
+        let seats = ["", "Engine", "App"]
+        #expect(cycledChoice(seats, from: "", by: 1) == "Engine")
+        #expect(cycledChoice(seats, from: "App", by: 1) == "")
+        #expect(cycledChoice(seats, from: "", by: -1) == "App")
+        #expect(cycledChoice(InboxDelivery.allCases, from: .queue, by: 1) == .steer)
+        #expect(cycledChoice(InboxDelivery.allCases, from: .queue, by: -1) == .interrupt)
+        // A seat that left the list starts again at the first choice.
+        #expect(cycledChoice(seats, from: "Gone", by: 1) == "")
+    }
 }

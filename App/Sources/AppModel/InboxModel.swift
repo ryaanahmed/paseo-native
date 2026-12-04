@@ -189,6 +189,53 @@ enum DiscussSource: Equatable, Identifiable {
     }
 }
 
+/// A control in the inbox's detail pane that the keyboard can reach.
+enum InboxFocus: Hashable {
+    case to, subject, text, send, delivery, discuss, done
+    case option(Int)
+    /// The conversation's message pane, where number keys answer an open card. It is not in the Tab order.
+    case messages
+}
+
+/// The order Tab walks the detail pane's controls in: visual order, left to right and top to bottom, skipping
+/// controls that are disabled or absent, as AppKit's own Tab order skips them.
+enum InboxTabOrder {
+    /// The new message form: To, subject, text, then the Send button, its delivery menu and Discuss.
+    static func write(canSend: Bool, canDiscuss: Bool) -> [InboxFocus] {
+        var order: [InboxFocus] = [.to, .subject, .text]
+        if canSend { order.append(.send) }
+        order.append(.delivery)
+        if canDiscuss { order.append(.discuss) }
+        return order
+    }
+
+    /// A conversation: a card's answer buttons above the reply box, then Send, its delivery menu, Discuss and Done.
+    static func conversation(options: [Int], canAnswer: Bool, canSend: Bool, canClose: Bool) -> [InboxFocus] {
+        var order: [InboxFocus] = canAnswer ? options.map { .option($0) } : []
+        order.append(.text)
+        if canSend { order.append(.send) }
+        order.append(contentsOf: [.delivery, .discuss])
+        if canClose { order.append(.done) }
+        return order
+    }
+
+    /// The control Tab (or Shift+Tab) moves to, wrapping around. From a control outside the order, Tab starts at
+    /// the first and Shift+Tab at the last.
+    static func next(after current: InboxFocus?, in order: [InboxFocus], backward: Bool) -> InboxFocus? {
+        guard !order.isEmpty else { return nil }
+        guard let current, let index = order.firstIndex(of: current) else { return backward ? order.last : order.first }
+        let step = backward ? order.count - 1 : 1
+        return order[(index + step) % order.count]
+    }
+}
+
+/// The choice an arrow key or Space moves a focused pop-up to: the next or previous one, wrapping around.
+func cycledChoice<T: Equatable>(_ choices: [T], from current: T, by step: Int) -> T {
+    guard let index = choices.firstIndex(of: current) else { return choices.first ?? current }
+    let n = choices.count
+    return choices[((index + step) % n + n) % n]
+}
+
 enum InboxSelection: Hashable {
     case conversation(String)
     case write
@@ -207,6 +254,8 @@ final class InboxModel {
     var delivery: InboxDelivery = .queue
     var showClosed = false
     private(set) var busy = false
+    /// Counts ⌘N presses, so the new message form takes the keyboard even when it is already shown.
+    private(set) var newMessageRequests = 0
 
     @ObservationIgnored private var lastPoll: Date?
 
@@ -256,6 +305,12 @@ final class InboxModel {
             }
             lastError = "\(error)"
         }
+    }
+
+    /// ⌘N in the inbox: shows the new message form with the keyboard in its first field.
+    func newMessage() {
+        selection = .write
+        newMessageRequests += 1
     }
 
     /// The agent ids of the seats `list` names, on the inbox's host.

@@ -114,7 +114,12 @@ struct AppCommands: Commands {
 
     var body: some Commands {
         CommandGroup(replacing: .newItem) {
-            Button("新聊天") { model.destination = .newChat }.keyboardShortcut("n", modifiers: .command)
+            // In the inbox ⌘N writes a new message; everywhere else it starts a new chat.
+            if model.newItemAction == .newMessage {
+                Button("New Message") { model.performNewItem() }.keyboardShortcut("n", modifiers: .command)
+            } else {
+                Button("新聊天") { model.performNewItem() }.keyboardShortcut("n", modifiers: .command)
+            }
         }
         CommandGroup(replacing: .appSettings) {
             Button("设置…") { post(.openSettings) }.keyboardShortcut(",", modifiers: .command)

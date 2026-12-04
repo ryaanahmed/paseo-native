@@ -13689,6 +13689,22 @@
           }
         }
       }
+    },
+    "New Message": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "New Message"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "新消息"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

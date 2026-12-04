@@ -19,7 +19,22 @@ func inboxFilePath(_ raw: String, base: String?) -> (path: String, line: Int?) {
     return (path, line)
 }
 
+/// What ⌘N does: a new message while the inbox is in front, else a new chat as before.
+enum NewItemAction: Equatable {
+    case newChat
+    case newMessage
+}
+
 extension AppModel {
+    var newItemAction: NewItemAction { destination == .inbox && inbox.isShown ? .newMessage : .newChat }
+
+    func performNewItem() {
+        switch newItemAction {
+        case .newChat: destination = .newChat
+        case .newMessage: inbox.newMessage()
+        }
+    }
+
     var inboxHost: HostStore? { inbox.hostId.flatMap { host($0) } }
 
     func inboxClient() -> InboxClient? { try? inboxHost?.inboxClient() }
