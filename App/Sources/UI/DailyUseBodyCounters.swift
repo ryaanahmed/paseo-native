@@ -6,6 +6,11 @@
         var workspace = 0
         var composer = 0
         var composerTasks = 0
+        var seatCards = 0
+        var seatCard = 0
+        var seatPlanProgress = 0
+        /// Files and parents drawn under an open progress disclosure.
+        var seatProgressRows = 0
     }
 
     static var counts: Counts?

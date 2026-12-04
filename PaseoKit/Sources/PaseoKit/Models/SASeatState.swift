@@ -3,7 +3,7 @@ import Foundation
 // The seat readout `seat.state.v1`: each Strength Architect seat's bound plans in order, the jobs whose results
 // are not yet in those plans, and its open and settled runs. The helper (`build/worker seat state --all --json`)
 // writes it and the `sa-inbox` plugin's `seat_state` returns it unchanged. The client decodes only the fields it
-// shows; the readout's counts, commits and heading warnings are left unread.
+// shows; the readout's dispatch counts, commits and heading warnings are left unread.
 
 public enum SeatStateSchema {
     public static let v1 = "seat.state.v1"
@@ -35,6 +35,83 @@ public struct SeatStaleRow: Sendable, Equatable {
     }
 }
 
+/// How many of a plan's rows are in each state. The helper reads a row's state from its runs' records, with the
+/// row's Status cell as the fallback; a row built in pieces is counted through its pieces.
+public struct SeatProgressCounts: Sendable, Equatable {
+    public var onMain: Int
+    public var atGate: Int
+    public var running: Int
+    public var notStarted: Int
+
+    public init(onMain: Int = 0, atGate: Int = 0, running: Int = 0, notStarted: Int = 0) {
+        self.onMain = onMain
+        self.atGate = atGate
+        self.running = running
+        self.notStarted = notStarted
+    }
+
+    /// Any object reads; a count it lacks reads as 0.
+    init?(_ v: JSONValue?) {
+        guard let v, v.objectValue != nil else { return nil }
+        onMain = wholeCount(v["onMain"])
+        atGate = wholeCount(v["atGate"])
+        running = wholeCount(v["running"])
+        notStarted = wholeCount(v["notStarted"])
+    }
+
+    public var total: Int { onMain + atGate + running + notStarted }
+
+    public static func + (a: SeatProgressCounts, b: SeatProgressCounts) -> SeatProgressCounts {
+        SeatProgressCounts(onMain: a.onMain + b.onMain, atGate: a.atGate + b.atGate,
+                           running: a.running + b.running, notStarted: a.notStarted + b.notStarted)
+    }
+}
+
+/// A row built in pieces (`<row>.<n>` rows in the same file), with its pieces' counts.
+public struct SeatRowProgress: Sendable, Equatable {
+    public let row: String
+    public let pieces: SeatProgressCounts
+
+    public init(row: String, pieces: SeatProgressCounts) {
+        self.row = row
+        self.pieces = pieces
+    }
+
+    /// The counts sit under `pieces`; counts beside `row` are read when `pieces` is missing.
+    init?(_ v: JSONValue) {
+        guard let row = v["row"]?.stringValue, let pieces = SeatProgressCounts(v["pieces"]) ?? SeatProgressCounts(v) else { return nil }
+        self.row = row
+        self.pieces = pieces
+    }
+}
+
+/// One plan file's rows by state.
+public struct SeatFileProgress: Sendable, Equatable {
+    /// Relative to the repository that holds the plan: "docs/plans/engine-command-calls/step5-reply-runbook.md".
+    public let file: String
+    public let counts: SeatProgressCounts
+    /// Its rows built in pieces. Empty when it has none or the readout lacks the list.
+    public let rows: [SeatRowProgress]
+    /// Row IDs whose work is on main by the run records while the row's Status cell does not say so. Empty when
+    /// there are none or the readout lacks the list.
+    public let onMainUnmarked: [String]
+
+    public init(file: String, counts: SeatProgressCounts, rows: [SeatRowProgress] = [], onMainUnmarked: [String] = []) {
+        self.file = file
+        self.counts = counts
+        self.rows = rows
+        self.onMainUnmarked = onMainUnmarked
+    }
+
+    init?(_ v: JSONValue) {
+        guard let file = v["file"]?.stringValue, let counts = SeatProgressCounts(v) else { return nil }
+        self.file = file
+        self.counts = counts
+        rows = (v["rows"]?.arrayValue ?? []).compactMap(SeatRowProgress.init)
+        onMainUnmarked = (v["onMainUnmarked"]?.arrayValue ?? []).compactMap(\.stringValue)
+    }
+}
+
 /// A bound plan root: a plan file or a plan directory.
 public struct SeatPlan: Sendable, Equatable, Identifiable {
     public enum Kind: String, Sendable { case file, directory }
@@ -46,11 +123,18 @@ public struct SeatPlan: Sendable, Equatable, Identifiable {
     /// Jobs that returned without their result in the plan. Nil when the readout predates the field; a helper
     /// that has it sends an empty list for a plan with none.
     public let staleRows: [SeatStaleRow]?
+    /// Each plan file that has rows, in the readout's order. Nil when the readout predates the field.
+    public let progress: [SeatFileProgress]?
+    /// The whole plan with each row counted once. Nil when the readout predates the field.
+    public let progressTotal: SeatProgressCounts?
 
-    public init(root: String, kind: Kind, staleRows: [SeatStaleRow]? = nil) {
+    public init(root: String, kind: Kind, staleRows: [SeatStaleRow]? = nil, progress: [SeatFileProgress]? = nil,
+                progressTotal: SeatProgressCounts? = nil) {
         self.root = root
         self.kind = kind
         self.staleRows = staleRows
+        self.progress = progress
+        self.progressTotal = progressTotal
     }
 
     init?(_ v: JSONValue) {
@@ -58,6 +142,8 @@ public struct SeatPlan: Sendable, Equatable, Identifiable {
         self.root = root
         kind = v["kind"]?.stringValue == Kind.file.rawValue ? .file : .directory
         staleRows = v["staleRows"]?.arrayValue.map { $0.compactMap(SeatStaleRow.init) }
+        progress = v["progress"]?.arrayValue.map { $0.compactMap(SeatFileProgress.init) }
+        progressTotal = SeatProgressCounts(v["progressTotal"])
     }
 }
 
@@ -163,6 +249,12 @@ public struct SeatHealthStart: Sendable, Equatable {
         log = v["log"]?.stringValue.flatMap { $0.isEmpty ? nil : $0 }
         runDirectory = v["runDirectory"]?.stringValue.flatMap { $0.isEmpty ? nil : $0 }
     }
+}
+
+/// A whole non-negative count; anything else reads as 0.
+private func wholeCount(_ v: JSONValue?) -> Int {
+    guard let n = v?.doubleValue, n.isFinite, n >= 0 else { return 0 }
+    return Int(n)
 }
 
 /// A string with text in it; empty or missing reads as nil.
