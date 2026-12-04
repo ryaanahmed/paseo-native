@@ -55,7 +55,11 @@ struct SidebarView: View {
     }
 
     var body: some View {
-        dialogs(sidebarContent)
+        // The reader lets the keyboard's highlight keep its row in view.
+        dialogs(ScrollViewReader { proxy in
+            sidebarContent
+                .background { NavSidebarFollower(proxy: proxy, expandedAll: $expandedAll, rowsPerGroup: Self.rowsPerGroup) }
+        })
             // Zed's panel background in place of the system's translucent sidebar.
             .background(Theme.surfaceSidebar)
             .navigationSplitViewColumnWidth(min: 240, ideal: 300, max: 420)
@@ -537,6 +541,7 @@ struct SidebarView: View {
                            activitySessionIds: sessions.map(\.id)) {
                     model.openRow(ref)
                 }
+                .navRow(.sidebar, id: "row:" + row.id, cornerRadius: 10)
                 .contextMenu { rowMenu(row.agent, serverId: row.serverId, workspace: workspace) }
                 .modifier(SidebarReorder(enabled: canReorder(group), payload: Self.rowPayload(group.id, expandKey),
                                          target: expandKey, dropTarget: $dropTarget) { items in
@@ -625,6 +630,7 @@ struct SidebarView: View {
                 model.revealDetail += 1
                 model.open(ref)
             }
+            .navRow(.sidebar, id: "child:" + serverId + "|" + session.id, cornerRadius: 10)
             .contextMenu { rowMenu(session, serverId: serverId, workspace: nil) }
         }
     }

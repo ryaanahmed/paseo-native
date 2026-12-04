@@ -81,6 +81,7 @@ private struct InboxListPane: View {
             .padding(.horizontal, 14).frame(height: 44)
             Rectangle().fill(Theme.borderAccent).frame(height: 1)
 
+            ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     header(String(localized: "Waiting on you · \(groups.waitingOnYou.count + groups.prompts.count)", bundle: AppBuild.resources))
@@ -110,6 +111,8 @@ private struct InboxListPane: View {
                     }
                 }
                 .padding(.bottom, 20)
+            }
+            .background { NavListFollower(list: .inbox, proxy: proxy) }
             }
             if let error = model.inbox.lastError {
                 Text(error).font(.ui(size: 11)).foregroundStyle(Theme.destructive).lineLimit(2)
@@ -159,6 +162,7 @@ private struct InboxListPane: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .navRow(.inbox, id: "c:" + c.id, cornerRadius: 6)
     }
 
     private func promptRow(_ p: InboxPrompt) -> some View {
@@ -183,6 +187,7 @@ private struct InboxListPane: View {
         }
         .buttonStyle(.plain)
         .help(p.tooltip ?? String(localized: "Open the session at its question", bundle: AppBuild.resources))
+        .navRow(.inbox, id: "p:" + p.id, cornerRadius: 6)
     }
 
     private func discussionRow(_ d: InboxDiscussion) -> some View {
@@ -208,6 +213,7 @@ private struct InboxListPane: View {
                 .accessibilityLabel("Close discussion")
         }
         .padding(.horizontal, 14).padding(.vertical, 7)
+        .navRow(.inbox, id: "d:" + d.id, cornerRadius: 6)
     }
 }
 
@@ -313,6 +319,7 @@ private struct InboxConversationView: View {
             return .handled
         }
         .inboxKeyboard($focus, focused: focused, order: tabOrder(question: question), press: press, step: step)
+        .inboxNavKeys($focus, focused: focused)
     }
 
     /// The reply box, kept as this conversation's draft in the store.
@@ -803,6 +810,29 @@ extension View {
     }
 }
 
+extension View {
+    /// The detail pane's part in single-key navigation: while a control has the keyboard (it reached it with Tab),
+    /// the window's nav keys stay off, and r from nav mode puts the keyboard in the reply box.
+    func inboxNavKeys(_ focus: FocusState<InboxFocus?>.Binding, focused: InboxFocus?) -> some View {
+        modifier(InboxNavKeys(focus: focus, focused: focused))
+    }
+}
+
+private struct InboxNavKeys: ViewModifier {
+    var focus: FocusState<InboxFocus?>.Binding
+    let focused: InboxFocus?
+    @Environment(AppModel.self) private var model
+
+    func body(content: Content) -> some View {
+        content
+            .onChange(of: focused, initial: true) { _, now in
+                model.keyboard.controlHoldsKeys = NavKeys.controlHoldsKeys(now)
+            }
+            .onDisappear { model.keyboard.controlHoldsKeys = false }
+            .onReceive(NotificationCenter.default.publisher(for: .focusInboxReply)) { _ in focus.wrappedValue = .text }
+    }
+}
+
 // MARK: Write
 
 struct InboxWriteView: View {
@@ -843,6 +873,7 @@ struct InboxWriteView: View {
         .inboxKeyboard($focus, focused: focused,
                        order: InboxTabOrder.write(canSend: hasMessage && !model.inbox.busy, canDiscuss: !trimmedSubject.isEmpty),
                        press: press, step: step)
+        .inboxNavKeys($focus, focused: focused)
         // The form opens with the keyboard in To, and ⌘N puts it back there while the form is shown.
         .onAppear { focus = .to }
         .onChange(of: model.inbox.newMessageRequests) { focus = .to }

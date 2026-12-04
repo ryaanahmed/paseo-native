@@ -629,6 +629,8 @@ struct AgentView: View {
         }
         .onAppear {
             SessionSwitchTrace.mark(agentId, "appear")
+            model.keyboard.showTimeline(AgentRef(serverId: host.id, agentId: agentId),
+                                        TimelineKeyTarget(scrolls: keyScrolls, bottom: bottomRequests))
             if !restoreSessionReadingPosition && !reading.restoreOnNextAppearance {
                 restoreOffset = nil
                 userScrolled = false
@@ -641,6 +643,7 @@ struct AgentView: View {
             if reading.historyWindow != nil { ensureFullHistory() }
         }
         .onDisappear {
+            model.keyboard.hideTimeline(AgentRef(serverId: host.id, agentId: agentId), scrolls: keyScrolls)
             reading.atBottom = atBottom && reading.historyWindow == nil
             reading.hasPosition = true
             reading.anchor = viewport.savedAnchor

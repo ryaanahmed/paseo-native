@@ -397,7 +397,14 @@ final class MacComposerEditor: NSTextView {
             case 126: if onKey?(.up) == true { return }
             case 125: if onKey?(.down) == true { return }
             case 48: if onKey?(mods.contains(.shift) ? .shiftTab : .tab) == true { return }
-            case 53: if onKey?(.escape) == true { return }
+            case 53:
+                if onKey?(.escape) == true { return }
+                // Nothing else in the composer wanted Esc: leave it, and the window's single-key navigation takes
+                // the keys. A running turn's interrupt takes Esc before it reaches here.
+                if mods.isDisjoint(with: [.command, .option, .control, .shift]), let window {
+                    window.makeFirstResponder(nil)
+                    return
+                }
             default: break
             }
         }

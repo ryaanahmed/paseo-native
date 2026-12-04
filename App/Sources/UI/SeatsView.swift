@@ -51,6 +51,7 @@ private struct SeatCards: View {
         let _ = DailyUseBodyCounters.counts?.seatCards += 1
         #endif
         let page = model.seatsPage
+        ScrollViewReader { proxy in
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
                 if let error = page.error {
@@ -59,6 +60,7 @@ private struct SeatCards: View {
                 }
                 ForEach(page.cards) { card in
                     SeatCardView(card: card)
+                        .navRow(.seats, id: card.id, cornerRadius: 8, inset: 6)
                     Rectangle().fill(Theme.borderAccent.opacity(0.5)).frame(height: 1)
                 }
                 if page.cards.isEmpty && page.error == nil {
@@ -67,6 +69,8 @@ private struct SeatCards: View {
             }
             .frame(maxWidth: 900, alignment: .leading)
             .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .background { NavListFollower(list: .seats, proxy: proxy) }
         }
     }
 }

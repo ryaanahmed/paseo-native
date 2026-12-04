@@ -28,6 +28,7 @@ struct RootView: View {
         #endif
         NavigationSplitView(columnVisibility: $columns, preferredCompactColumn: $compactColumn) {
             SidebarView(showSettings: $showSettings, showAddHost: $showAddHost)
+                .overlay(alignment: .top) { NavPaneEdge(pane: .sidebar) }
         } detail: {
             // Theme sizes are read statically; rebuilding on change applies them.
             VStack(spacing: 0) {
@@ -39,6 +40,7 @@ struct RootView: View {
                 }
                 detail.id("\(fontStep)-\(contentWidth)")
             }
+            .overlay(alignment: .top) { NavPaneEdge(pane: .main) }
         }
         .modifier(CompactColumnFollower(destination: model.destination, reveal: model.revealDetail, column: $compactColumn))
         .onReceive(NotificationCenter.default.publisher(for: .cycleAppearance)) { _ in
@@ -99,6 +101,8 @@ struct RootView: View {
         }
         #if os(macOS)
         .frame(minWidth: 900, minHeight: 600)
+        // Single-key navigation: this window's keys go through the app's key monitor.
+        .background { NavKeyWindowReader(model: model) }
         #endif
     }
 
