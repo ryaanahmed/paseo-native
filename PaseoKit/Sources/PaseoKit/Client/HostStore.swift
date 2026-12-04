@@ -176,8 +176,8 @@ public final class HostStore: Identifiable {
     }
     public private(set) var serverInfo: ServerInfo?
     public internal(set) var agents: [String: Agent] = [:]
-    public private(set) var workspaces: [String: Workspace] = [:]
-    public private(set) var projects: [String: Project] = [:]
+    public internal(set) var workspaces: [String: Workspace] = [:]
+    public internal(set) var projects: [String: Project] = [:]
     public let timelines = SessionTimelines()
     public private(set) var providers: [JSONValue] = []
     /// The cwd `providers` was loaded for, so a background recheck reloads the same snapshot.

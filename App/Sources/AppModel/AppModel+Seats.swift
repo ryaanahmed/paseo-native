@@ -6,14 +6,40 @@ import PaseoKit
 // same readout names worker sessions wherever the client shows them.
 
 extension AppModel {
-    /// Every seat's block, in the record's order, or the inbox's seats while the readout is missing.
-    var seatBlocks: [SeatBlock] { SeatsPage.blocks(state: seats.state, inboxSeats: inbox.list.seats) }
+    /// The page from the readout, the seats' sessions and workers, the inbox's conversations and the plan checks.
+    /// Walks every host's child summaries once.
+    func makeSeatsPage(now: Date = Date()) -> SeatsPageContent {
+        let hostAgents = hosts.map { (serverId: $0.id, agents: $0.agents) }
+        let workers = SessionChildren.countsByParent(hosts.map {
+            SessionChildren.HostSummaries(serverId: $0.id, summaries: Array($0.childSummaries.values), pendingArchive: $0.pendingArchive)
+        })
+        let preferred = inbox.hostId
+        return SeatsPage.content(
+            state: seats.state, stateError: seats.stateError, readAt: seats.readAt, inboxSeats: inbox.list.seats,
+            conversations: inbox.list.conversations, checks: seats.checks, confirming: seats.confirmingCheck,
+            session: { SeatsPage.session(agentId: $0, hosts: hostAgents, preferred: preferred) },
+            runningWorkers: { ref in
+                var counts = workers[ref.serverId + "|" + ref.agentId] ?? SessionChildren.Counts()
+                for sub in self.host(ref.serverId)?.providerSubagents(of: ref.agentId) ?? [] { counts.add(sub) }
+                return counts.working
+            },
+            now: now)
+    }
 
-    /// The seat's session, found by its agent id on the inbox's host first.
-    func seatSession(_ block: SeatBlock) -> (host: HostStore, agent: Agent)? {
-        let found = SeatsPage.session(agentId: block.agentId, hosts: hosts.map { ($0.id, $0.agents) }, preferred: inbox.hostId)
-        guard let found, let host = host(found.serverId) else { return nil }
-        return (host, found.agent)
+    /// Keeps `seatsPage` current while the Seats page is on screen; the page's `.task` runs it and cancels it when
+    /// the page goes. It is derived once per change of what it reads, not in the page's `body`. An equal result
+    /// assigns nothing a view sees, so an agent update that changes no seat's line redraws nothing.
+    func followSeatsPage() async {
+        while !Task.isCancelled {
+            let (changed, continuation) = AsyncStream<Void>.makeStream()
+            let page = withObservationTracking { makeSeatsPage() } onChange: {
+                continuation.yield()
+                continuation.finish()
+            }
+            seatsPage = page
+            // Ends at the next change of anything the page reads, or when the task is cancelled.
+            for await _ in changed { break }
+        }
     }
 
     func openSeats() {
@@ -25,10 +51,12 @@ extension AppModel {
 
     /// Reads the readout when a poll is due: once a minute while the page is in front, every two minutes while
     /// a host has the plugin, and once when a worker session appears that the lookup lacks, at most once every
-    /// 15 seconds. With no host the page and the lookup are cleared and nothing is called.
+    /// 15 seconds. With no host the page and the lookup are cleared and nothing is called. Plan checks past their
+    /// bound end here.
     func pollSeats(force: Bool = false) async {
         let client = inboxClient()
         let now = Date()
+        seats.expireChecks(now: now)
         if client != nil, !force, !seats.isDue(now: now, frontmost: destination == .seats) {
             guard seats.readsForUnknownWorkers(WorkerNaming.unknownWorkers(allSessions, runs: seats.workerRuns), now: now) else { return }
         }
@@ -59,25 +87,18 @@ extension AppModel {
         }
     }
 
-    func openSeatSession(_ block: SeatBlock) {
-        guard let session = seatSession(block) else { return }
-        open(AgentRef(serverId: session.host.id, agentId: session.agent.id))
+    func openSeatSession(_ card: SeatCard) {
+        guard let session = card.session else { return }
+        open(session)
         revealDetail += 1
     }
 
-    /// Opens a plan's brief file, or the plan file itself, as a file tab on the inbox's host. Paths in the
-    /// readout are relative to the workspace root, which is the seat session's directory; the tab opens in the
-    /// seat's workspace, or in the host workspace whose directory holds the file.
-    func openSeatPlan(_ plan: SeatPlan, of block: SeatBlock) {
-        guard let path = plan.openPath else { return }
-        openSeatFile(path, of: block)
-    }
-
-    /// Opens a file on the inbox's host as a file tab: a relative path is taken from the seat session's
-    /// directory. The tab opens in the seat's workspace, else in the host workspace whose directory holds it.
-    func openSeatFile(_ raw: String, of block: SeatBlock) {
+    /// Opens a file on the inbox's host as a file tab: a relative path, as the readout gives plans, is taken from
+    /// the seat session's directory. The tab opens in the seat's workspace, else in the host workspace whose
+    /// directory holds it.
+    func openSeatFile(_ raw: String, of card: SeatCard) {
         guard let host = inboxHost else { return }
-        let seat = block.agentId.flatMap { host.agents[$0] }
+        let seat = card.agentId.flatMap { host.agents[$0] }
         let (path, line) = inboxFilePath(raw, base: seat?.cwd)
         guard path.hasPrefix("/") else { return }
         let workspaceId = seat?.workspaceId ?? host.workspaces.values
@@ -93,7 +114,8 @@ extension AppModel {
         Task { await inbox.select(id, client: inboxClient()) }
     }
 
-    func readSeatHealth(_ seat: String) {
-        Task { await seats.readHealth(seat: seat, client: inboxClient()) }
+    /// The question's "Run" answer.
+    func startSeatCheck(_ seat: String) {
+        Task { await seats.startCheck(seat: seat, client: inboxClient()) }
     }
 }

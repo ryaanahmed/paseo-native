@@ -592,16 +592,6 @@
         }
       }
     },
-    "%lld 个失败": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%lld failed"
-          }
-        }
-      }
-    },
     "%lld 个子代理": {
       "localizations": {
         "en": {
@@ -12938,22 +12928,6 @@
         }
       }
     },
-    "Seats: each seat's session, plans, workers and mail": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Seats: each seat's session, plans, workers and mail"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "席位：每个席位的会话、计划、工作者和邮件"
-          }
-        }
-      }
-    },
     "read %@": {
       "localizations": {
         "en": {
@@ -13050,70 +13024,6 @@
         }
       }
     },
-    "Health read": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Health read"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "健康检查"
-          }
-        }
-      }
-    },
-    "Start a fresh report worker that reads whether this seat's work is converging on its plans": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Start a fresh report worker that reads whether this seat's work is converging on its plans"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "启动一个新的报告工作者，检查这个席位的工作是否在向它的计划收敛"
-          }
-        }
-      }
-    },
-    "running": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "running"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "运行中"
-          }
-        }
-      }
-    },
-    "running · turn %@": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "running · turn %@"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "运行中 · 本轮 %@"
-          }
-        }
-      }
-    },
     "stopped on a permission prompt": {
       "localizations": {
         "en": {
@@ -13146,86 +13056,6 @@
         }
       }
     },
-    "%@ · %lld%% context": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@ · %lld%% context"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%1$@ · 上下文 %2$lld%%"
-          }
-        }
-      }
-    },
-    "%lld%% context": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%lld%% context"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "上下文 %lld%%"
-          }
-        }
-      }
-    },
-    "Plans": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Plans"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "计划"
-          }
-        }
-      }
-    },
-    "none bound": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "none bound"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "没有绑定计划"
-          }
-        }
-      }
-    },
-    "reading…": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "reading…"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "读取中…"
-          }
-        }
-      }
-    },
     "Open %@ as a file tab": {
       "localizations": {
         "en": {
@@ -13242,102 +13072,6 @@
         }
       }
     },
-    "The rows dispatched most in 72 hours": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "The rows dispatched most in 72 hours"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "72 小时内派发最多的行"
-          }
-        }
-      }
-    },
-    "Rows dispatched most": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Rows dispatched most"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "派发最多的行"
-          }
-        }
-      }
-    },
-    "Workers": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Workers"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "工作者"
-          }
-        }
-      }
-    },
-    "none": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "none"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "无"
-          }
-        }
-      }
-    },
-    "Mail": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Mail"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "邮件"
-          }
-        }
-      }
-    },
-    "nothing open": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "nothing open"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "没有未关闭的对话"
-          }
-        }
-      }
-    },
     "Open in the Inbox": {
       "localizations": {
         "en": {
@@ -13350,246 +13084,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "在收件箱中打开"
-          }
-        }
-      }
-    },
-    "%lld waiting on you": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%lld waiting on you"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%lld 个等你处理"
-          }
-        }
-      }
-    },
-    "%lld waiting on %@": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%lld waiting on %@"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%1$lld 个等 %2$@ 回复"
-          }
-        }
-      }
-    },
-    "Off plan": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Off plan"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "计划外"
-          }
-        }
-      }
-    },
-    "Heading warnings · %lld": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Heading warnings · %lld"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "标题警告 · %lld"
-          }
-        }
-      }
-    },
-    "Health": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Health"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "健康检查"
-          }
-        }
-      }
-    },
-    "starting…": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "starting…"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "启动中…"
-          }
-        }
-      }
-    },
-    "1 dispatch on %@": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "1 dispatch on %@"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@ 上 1 次派发"
-          }
-        }
-      }
-    },
-    "%lld dispatches on %@": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%lld dispatches on %@"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%2$@ 上 %1$lld 次派发"
-          }
-        }
-      }
-    },
-    "%lld in 24h": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%lld in 24h"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "24 小时内 %lld 次"
-          }
-        }
-      }
-    },
-    "last %@": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "last %@"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "最近 %@"
-          }
-        }
-      }
-    },
-    "1 return since its last commit": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "1 return since its last commit"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "上次提交后 1 次返回"
-          }
-        }
-      }
-    },
-    "%lld returns since its last commit": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%lld returns since its last commit"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "上次提交后 %lld 次返回"
-          }
-        }
-      }
-    },
-    "No commit found for this plan": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "No commit found for this plan"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "没有找到这个计划的提交"
-          }
-        }
-      }
-    },
-    "Last commit %@ on %@, %@": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Last commit %@ on %@, %@"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "最近提交 %1$@（%2$@），%3$@"
-          }
-        }
-      }
-    },
-    "started; a message arrives in the Inbox only if it finds something": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "started; a message arrives in the Inbox only if it finds something"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "已启动；只有发现问题时才会有消息进入收件箱"
           }
         }
       }
@@ -13782,6 +13276,310 @@
           "stringUnit": {
             "state": "translated",
             "value": "%1$@ 上没有可以打开 %2$@ 的工作区"
+          }
+        }
+      }
+    },
+    "mid-turn since %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "mid-turn since %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 起正在运行本轮"
+          }
+        }
+      }
+    },
+    "mid-turn": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "mid-turn"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在运行本轮"
+          }
+        }
+      }
+    },
+    "idle since %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "idle since %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 起空闲"
+          }
+        }
+      }
+    },
+    "1 worker running": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "1 worker running"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "1 个子代理运行中"
+          }
+        }
+      }
+    },
+    "%lld workers running": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld workers running"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld 个子代理运行中"
+          }
+        }
+      }
+    },
+    "waiting on you": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "waiting on you"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "等你处理"
+          }
+        }
+      }
+    },
+    "waiting on %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "waiting on %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "等 %@ 处理"
+          }
+        }
+      }
+    },
+    "Results not yet in the published plan": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Results not yet in the published plan"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "尚未写入已发布计划的结果"
+          }
+        }
+      }
+    },
+    "Results not yet written into the plan": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Results not yet written into the plan"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "尚未写入计划的结果"
+          }
+        }
+      }
+    },
+    "returned %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "returned %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 返回"
+          }
+        }
+      }
+    },
+    "running since %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "running since %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 起运行中"
+          }
+        }
+      }
+    },
+    "The plan check did not start: %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The plan check did not start: %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "计划检查没有启动：%@"
+          }
+        }
+      }
+    },
+    "Run a plan check of %@?": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Run a plan check of %@?"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "要对 %@ 运行计划检查吗？"
+          }
+        }
+      }
+    },
+    "Run plan check now": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Run plan check now"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "立即运行计划检查"
+          }
+        }
+      }
+    },
+    "A worker reads this seat's plans against its work for several minutes. The result goes to the seat.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A worker reads this seat's plans against its work for several minutes. The result goes to the seat."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "一个子代理会用几分钟对照这个席位的工作阅读它的计划，结果发给这个席位。"
+          }
+        }
+      }
+    },
+    "Starts a worker that reads this seat's plans against its work": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Starts a worker that reads this seat's plans against its work"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "启动一个子代理，对照这个席位的工作阅读它的计划"
+          }
+        }
+      }
+    },
+    "A plan check of this seat is running; the result goes to the seat": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A plan check of this seat is running; the result goes to the seat"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这个席位的计划检查正在运行，结果会发给这个席位"
+          }
+        }
+      }
+    },
+    "Show the seat's workers": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Show the seat's workers"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "显示这个席位的子代理"
+          }
+        }
+      }
+    },
+    "Seats: what each seat is doing, its open conversations and its plans": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Seats: what each seat is doing, its open conversations and its plans"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "席位：每个席位在做什么、未关闭的对话和它的计划"
           }
         }
       }

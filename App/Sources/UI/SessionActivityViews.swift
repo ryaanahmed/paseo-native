@@ -94,11 +94,11 @@ struct WorkerCountsLabel: View {
         }
     }
 
-    /// The states with a count, in the sidebar's order: needs input, failed, working.
+    /// The states with a count, in the sidebar's order: needs input, working. Failed workers are the seats' business
+    /// and are never counted; they remain in the worker list with their mark.
     static func segments(_ counts: SessionChildren.Counts) -> [(bucket: StatusBucket, text: String, count: String)] {
         var out: [(bucket: StatusBucket, text: String, count: String)] = []
         if counts.needsInput > 0 { out.append((.needsInput, String(localized: "\(counts.needsInput) 个需要输入", bundle: AppBuild.resources), "\(counts.needsInput)")) }
-        if counts.failed > 0 { out.append((.failed, String(localized: "\(counts.failed) 个失败", bundle: AppBuild.resources), "\(counts.failed)")) }
         if counts.working > 0 { out.append((.running, String(localized: "\(counts.working) 个运行中", bundle: AppBuild.resources), "\(counts.working)")) }
         return out
     }

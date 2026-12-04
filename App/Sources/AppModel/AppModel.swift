@@ -122,8 +122,46 @@ struct SessionGroup: Identifiable {
     /// One row per workspace (official sidebar): the session it opens, its machine (status/pinned groups mix machines),
     /// and the most urgent status among the workspace's sessions.
     var rows: [(serverId: String, agent: Agent, bucket: StatusBucket)] = []
+    /// The Strength Architect project: the group the seats' sessions belong to, which carries the Inbox and Seats
+    /// rows and lists only the sessions the owner started.
+    var holdsSeats = false
     var agents: [Agent] { rows.map(\.agent) }
     var bucket: StatusBucket { rows.map(\.bucket).min() ?? .done }
+}
+
+/// What the sidebar leaves out of the Strength Architect project: the seats' own sessions, which open from the Seats
+/// page, and every session there with a parent session (workers and what seats start). What remains are the sessions
+/// the owner started, discussions from the inbox among them. Other projects and hosts are untouched.
+struct SeatSidebarFilter: Equatable {
+    /// The inbox's host, where the seats run.
+    let serverId: String
+    let seatIds: Set<String>
+    /// The projects of the seats' workspaces on that host.
+    let projectIds: Set<String>
+
+    /// The seats' projects from the inbox's seat list and the host's sessions; nil when no seat has a session there.
+    static func make(serverId: String, seatIds: Set<String>, agents: [String: Agent],
+                     workspaces: [String: Workspace]) -> SeatSidebarFilter? {
+        var projectIds: Set<String> = []
+        for id in seatIds {
+            guard let workspace = agents[id]?.workspaceId.flatMap({ workspaces[$0] }), !workspace.projectId.isEmpty else { continue }
+            projectIds.insert(workspace.projectId)
+        }
+        guard !projectIds.isEmpty else { return nil }
+        return SeatSidebarFilter(serverId: serverId, seatIds: seatIds, projectIds: projectIds)
+    }
+
+    /// Whether the session is in the seats' project on their host.
+    func holds(_ agent: Agent, on serverId: String, workspaces: [String: Workspace]) -> Bool {
+        guard serverId == self.serverId, let workspace = agent.workspaceId.flatMap({ workspaces[$0] }) else { return false }
+        return projectIds.contains(workspace.projectId)
+    }
+
+    func hides(_ agent: Agent, on serverId: String, workspaces: [String: Workspace]) -> Bool {
+        guard serverId == self.serverId else { return false }
+        if seatIds.contains(agent.id) { return true }
+        return agent.parentAgentId != nil && holds(agent, on: serverId, workspaces: workspaces)
+    }
 }
 
 @MainActor @Observable
@@ -142,6 +180,8 @@ final class AppModel {
     var inboxGroups = InboxGroups()
     /// The seats' readout, from the same plugin as the inbox.
     let seats = SeatsModel()
+    /// The Seats page's blocks, derived by `followSeatsPage()` while the page is on screen.
+    var seatsPage = SeatsPageContent()
 
     var zeroSubHosts: [HostStore] { hosts.filter(\.hasZeroSub) }
 
@@ -353,6 +393,7 @@ final class AppModel {
     var groups: [SessionGroup] {
         let query = search.trimmingCharacters(in: .whitespaces).lowercased()
         let hosts = visibleHosts
+        let seatFilter = seatSidebarFilter()
         var matched: [(HostStore, Agent)] = []
         var workspaceSessions: [String: [String: [Agent]]] = [:]
         // 每台机器只扫描一次；原先每个工作区都重扫所有会话和子任务，数据量大时接近平方增长。
@@ -360,6 +401,7 @@ final class AppModel {
             // Schedule runs stay in the schedule's history, including before archiveOnFinish takes effect.
             for a in h.agents.values where a.archivedAt == nil && !a.isScheduledRun {
                 guard !h.isNested(a) else { continue }
+                if let seatFilter, seatFilter.hides(a, on: h.id, workspaces: h.workspaces) { continue }
                 if let workspace = a.workspaceId { workspaceSessions[h.id, default: [:]][workspace, default: []].append(a) }
                 if matchesLabels(a, in: h) && (query.isEmpty || a.displayTitle.lowercased().contains(query)
                     || (a.workspaceId.flatMap { h.workspaces[$0]?.title }?.lowercased().contains(query) ?? false)) {
@@ -401,8 +443,9 @@ final class AppModel {
                     .max { ($0.1.activityAt ?? .distantPast) < ($1.1.activityAt ?? .distantPast) }
                 let h = latest?.0 ?? list[0].host
                 let machines = Set(list.map(\.host.id))
+                let holdsSeats = seatFilter.map { f in list.contains { f.holds($0.agent, on: $0.host.id, workspaces: $0.host.workspaces) } } ?? false
                 out.append(SessionGroup(id: "project:" + key, serverId: h.id, name: key, hostLabel: machines.count > 1 ? "" : h.label,
-                                        workspace: latest?.1, rows: rowsOf(list)))
+                                        workspace: latest?.1, rows: rowsOf(list), holdsSeats: holdsSeats))
             }
             // Every other project, like the official sidebar, after the active ones and by name.
             if query.isEmpty && labelFilter.isEmpty {
@@ -415,9 +458,14 @@ final class AppModel {
                 }
                 for name in idle.keys.sorted(by: { $0.localizedStandardCompare($1) == .orderedAscending }) {
                     let list = idle[name]!
+                    let holdsSeats = seatFilter.map { f in list.contains { $0.0.id == f.serverId && f.projectIds.contains($0.1.id) } } ?? false
                     out.append(SessionGroup(id: "project:" + name, serverId: list[0].0.id, name: name,
-                                            hostLabel: list.count > 1 ? "" : list[0].0.label, project: list[0].1))
+                                            hostLabel: list.count > 1 ? "" : list[0].0.label, project: list[0].1, holdsSeats: holdsSeats))
                 }
+            }
+            // The Strength Architect project leads, with the Inbox and Seats, unless he has ordered the projects by hand.
+            if sort != .manual, let index = out.firstIndex(where: \.holdsSeats), index > 0 {
+                out.insert(out.remove(at: index), at: 0)
             }
         case .status:
             let names: [StatusBucket: String] = [.needsInput: String(localized: "需要输入", bundle: AppBuild.resources), .failed: String(localized: "失败", bundle: AppBuild.resources), .running: String(localized: "运行中", bundle: AppBuild.resources), .attention: String(localized: "待查看", bundle: AppBuild.resources), .done: String(localized: "已完成", bundle: AppBuild.resources)]
@@ -544,10 +592,25 @@ final class AppModel {
     }
 
     /// Whether the sidebar gives this session a row (its own, or inside its workspace's row), where its workers and
-    /// background tasks show. A worker opened from a list has none: it lives in a background workspace.
+    /// background tasks show. A worker opened from a list has none: it lives in a background workspace. Nor does a
+    /// seat, which opens from the Seats page.
     func sidebarListsSession(_ agentId: String, on host: HostStore) -> Bool {
         guard let agent = host.agents[agentId] else { return false }
+        if let filter = seatSidebarFilter(), filter.hides(agent, on: host.id, workspaces: host.workspaces) { return false }
         return agent.archivedAt == nil && !agent.isScheduledRun && !host.isNested(agent)
+    }
+
+    /// What the sidebar leaves out of the Strength Architect project, from the inbox's seat list. Mac only: the
+    /// Seats page, where seat sessions open, is not on iOS, so there the sidebar lists them as before.
+    func seatSidebarFilter() -> SeatSidebarFilter? {
+        #if os(macOS)
+        guard let host = inboxHost else { return nil }
+        let seatIds = inbox.seatAgentIds
+        guard !seatIds.isEmpty else { return nil }
+        return SeatSidebarFilter.make(serverId: host.id, seatIds: seatIds, agents: host.agents, workspaces: host.workspaces)
+        #else
+        return nil
+        #endif
     }
 
     /// One session's workers, from the same child summaries and counts the sidebar index uses.
@@ -588,9 +651,11 @@ final class AppModel {
     /// 整个侧栏算一次往下传（"serverId|工作区 id" → 会话），每行查表。
     func sidebarSessionIndex() -> [String: [Agent]] {
         var out: [String: [Agent]] = [:]
+        let seatFilter = seatSidebarFilter()
         for h in visibleHosts {
             for a in h.agents.values where a.archivedAt == nil && !a.isScheduledRun && !h.isNested(a) {
                 guard let ws = a.workspaceId else { continue }
+                if let seatFilter, seatFilter.hides(a, on: h.id, workspaces: h.workspaces) { continue }
                 out[h.id + "|" + ws, default: []].append(a)
             }
         }
