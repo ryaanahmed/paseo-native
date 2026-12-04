@@ -29,7 +29,6 @@ struct AgentView: View {
     @State private var historyTask: Task<Void, Never>?
     @State private var matches: [String] = []
     @State private var reading: TimelineReadingState
-    @State private var restoreOffset: CGFloat?
     @State private var viewport = TimelineViewport()
     /// A row the scroller is bringing to a distance from the top; follow waits while it is set.
     @State private var pendingHold: TimelineHold?
@@ -54,13 +53,14 @@ struct AgentView: View {
         let restore = reading.shouldRestorePosition(
             enabled: reading.restoreOnNextAppearance || AppDefaults.store.bool(forKey: "restoreSessionReadingPosition"),
             liveFirstRowID: host.timelines[agentId]?.rows.first?.id)
-        _atBottom = State(initialValue: !restore)
-        if restore, let anchor = reading.anchor {
+        // A saved position restores by its anchor row; one saved without a row opens at latest.
+        let anchor = restore ? reading.anchor : nil
+        _atBottom = State(initialValue: anchor == nil)
+        if let anchor {
             initialScrollPosition = ScrollPosition(id: anchor.id, anchor: .top)
             _pendingHold = State(initialValue: TimelineHold(anchor: anchor, reason: .restore))
         } else {
             initialScrollPosition = ScrollPosition(idType: String.self, edge: .bottom)
-            _restoreOffset = State(initialValue: restore ? max(0, reading.offset) : nil)
         }
     }
 
@@ -111,7 +111,7 @@ struct AgentView: View {
     /// item, so nothing on screen moves; the rest check then runs once, in case the reader still
     /// sits at the window's top.
     private func loadOlderPage() {
-        guard !loadingOlder, restoreOffset == nil, let timeline, timeline.hasOlder else { return }
+        guard !loadingOlder, let timeline, timeline.hasOlder else { return }
         loadingOlder = true
         Task {
             await host.loadOlder(agentId)
@@ -327,7 +327,7 @@ struct AgentView: View {
 
     /// Follow holds only while nothing else positions the timeline.
     private var followEnabled: Bool {
-        reading.historyWindow == nil && reading.window.attached && restoreOffset == nil && pendingHold == nil
+        reading.historyWindow == nil && reading.window.attached && pendingHold == nil
     }
 
     /// Built once per session view so the environment values below keep their identity.
@@ -531,8 +531,7 @@ struct AgentView: View {
                                           detail: detail, separateReasoning: autoExpandReasoning, scope: reader?.cacheScope)
         let scrollRequests = TimelineScrollRequests(
             following: $atBottom, followEnabled: followEnabled, bottomJumps: bottomJumps,
-            revision: displayedTimeline?.revision, restoreOffset: $restoreOffset,
-            loaded: displayedTimeline?.isLoaded == true, pendingHold: $pendingHold)
+            revision: displayedTimeline?.revision, pendingHold: $pendingHold)
         return VStack(spacing: 0) {
             TimelineScroller(initialPosition: initialScrollPosition, requests: scrollRequests, viewport: viewport) {
                 LazyVStack(alignment: .leading, spacing: 14) {
@@ -743,8 +742,7 @@ struct AgentView: View {
         }
         .onAppear {
             SessionSwitchTrace.mark(agentId, "appear")
-            if (!restoreSessionReadingPosition && !reading.restoreOnNextAppearance) || (pendingHold == nil && restoreOffset == nil) {
-                restoreOffset = nil
+            if (!restoreSessionReadingPosition && !reading.restoreOnNextAppearance) || pendingHold == nil {
                 returnToLatest()
             } else if let hold = pendingHold, reading.historyWindow == nil {
                 // The saved window holds its anchor; if the rows were regrouped meanwhile, mount the
@@ -765,7 +763,6 @@ struct AgentView: View {
             reading.atBottom = atBottom && reading.historyWindow == nil
             reading.hasPosition = true
             reading.anchor = viewport.savedAnchor
-            reading.offset = viewport.offset
             reading.firstRowID = timeline?.rows.first?.id
             // Kept as the items mounted now, so the next appearance mounts the same ones (at most
             // 240) rather than everything that arrives while the session is not shown.

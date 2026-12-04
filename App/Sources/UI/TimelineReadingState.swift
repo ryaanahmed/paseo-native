@@ -9,7 +9,6 @@ import SwiftUI
     /// Which of the live display items the timeline mounts. Changed only by the session view's
     /// event handlers, through `TimelineWindow`'s functions.
     var window = TimelineWindow()
-    @ObservationIgnored var offset: CGFloat = 0
     @ObservationIgnored var atBottom = true
     @ObservationIgnored var hasPosition = false
     @ObservationIgnored var firstRowID: String?

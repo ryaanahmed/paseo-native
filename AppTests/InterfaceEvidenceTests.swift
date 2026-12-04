@@ -163,14 +163,14 @@ import Testing
         let reading = model.readingState(for: origin)
         reading.hasPosition = true
         reading.atBottom = false
-        reading.offset = 230
+        reading.anchor = TimelineReadingAnchor(id: "p0-w0-s1-row", top: 230)
         lookup.open(ref)
         #expect(model.destination == .agent(ref))
         #expect(model.messageReturnSource == origin)
         model.returnToMessageSource()
         #expect(model.destination == .agent(origin))
         #expect(reading.restoreOnNextAppearance)
-        #expect(reading.offset == 230)
+        #expect(reading.anchor?.top == 230)
         #expect(reading.shouldRestorePosition(enabled: reading.restoreOnNextAppearance, liveFirstRowID: nil))
         #expect(model.messageReturnSource == nil)
         lookup.open(ref)

@@ -29,7 +29,7 @@ import PaseoKit
     @Test func sessionReturnPreferenceDefaultsToLatestAndCanRestoreHistory() {
         let reading = TimelineReadingState()
         reading.hasPosition = true; reading.atBottom = false
-        reading.firstRowID = "first"; reading.offset = 420
+        reading.firstRowID = "first"
         #expect(!reading.shouldRestorePosition(enabled: false, liveFirstRowID: "first"))
         #expect(reading.shouldRestorePosition(enabled: true, liveFirstRowID: "first"))
         #expect(!reading.shouldRestorePosition(enabled: true, liveFirstRowID: "replaced"))

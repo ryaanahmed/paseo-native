@@ -431,7 +431,7 @@ import Testing
     }
 
     /// Case 9: a far jump, the session closed and opened again with restore on: the target is where
-    /// it was.
+    /// it was. Decision 6: a position saved without an anchor row opens at latest.
     @Test func farJumpRestoresAfterReopening() async throws {
         try await withTimelineDetail(.full) {
             let s = try await Session(turns: 6_000)
@@ -449,6 +449,17 @@ import Testing
             print("FARJUMP restore \(restore) before=\(Int(before)) after=\(s.fixture.top(of: target.marker).map { Int($0) } ?? -1)")
             #expect(restore.done, "\(s.fixture.geometrySummary) anchor=\(String(describing: s.fixture.reading.anchor)) log=\(TimelineFollowCounters.log)")
             #expect(restore.mounted <= TimelineWindow.cap)
+
+            // A position saved without an anchor row opens at latest, following.
+            s.fixture.unmount()
+            #expect(await s.fixture.settle { s.fixture.reading.hasPosition })
+            s.fixture.reading.anchor = nil
+            s.fixture.reading.restoreOnNextAppearance = true
+            let latest = await s.measure("reopen without an anchor", { s.fixture.mount() }, until: { s.gap < 32 })
+            print("FARJUMP reopen without an anchor \(latest)")
+            #expect(latest.done && s.window.attached)
+            s.text(String(repeating: "Output after reopening.\n\n", count: 8))
+            #expect(await s.fixture.settle { s.gap < 32 }, "output after reopening stays followed")
         }
     }
 }

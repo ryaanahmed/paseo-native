@@ -122,7 +122,7 @@ import Testing
         reading.atBottom = false
         reading.restoreOnNextAppearance = true
         reading.firstRowID = "user-0"
-        reading.offset = 400
+        reading.anchor = TimelineReadingAnchor(id: "user-2890", top: TimelineLanding.inset)
 
         let window = offscreenWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 700),
                               styleMask: [.borderless])
@@ -212,7 +212,6 @@ import Testing
         reading.atBottom = false
         reading.restoreOnNextAppearance = true
         reading.firstRowID = timeline.rows.first?.id
-        reading.offset = 750
         // The window mounted around this row leaves the 2,400 points the steps below scroll.
         reading.anchor = TimelineReadingAnchor(id: "prompt-\(turns / 2)", top: TimelineLanding.inset)
         let detailKey = "timelineDetail"
@@ -366,7 +365,7 @@ import Testing
             return abs(top - before) < 8
         }
         if !restored {
-            print("SCROLL restore before=\(before) after=\(String(describing: session.top(of: "Anchor reply 99."))) anchor=\(String(describing: session.reading.anchor)) savedOffset=\(session.reading.offset) restoredOffset=\(String(describing: session.scroll?.contentView.bounds.minY)) atBottom=\(session.reading.atBottom)")
+            print("SCROLL restore before=\(before) after=\(String(describing: session.top(of: "Anchor reply 99."))) anchor=\(String(describing: session.reading.anchor)) restoredOffset=\(String(describing: session.scroll?.contentView.bounds.minY)) atBottom=\(session.reading.atBottom)")
         }
         #expect(restored)
     }

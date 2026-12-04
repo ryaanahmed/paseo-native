@@ -10,9 +10,6 @@ struct TimelineScrollRequests {
     var bottomJumps: Int
     /// Changes when the displayed rows change; while following, each change checks the bottom.
     var revision: Int?
-    /// A saved offset to restore once, when the timeline is loaded.
-    @Binding var restoreOffset: CGFloat?
-    var loaded: Bool
     /// A row to bring to a distance from the top: a jump's target, a saved position, or the row
     /// being read when the mounted window changes.
     @Binding var pendingHold: TimelineHold?
@@ -49,20 +46,6 @@ struct TimelineScroller<Content: View>: View {
             .modifier(TimelineBottomFollow(following: requests.$following, position: $position,
                                            enabled: requests.followEnabled, bottomID: Self.bottomID,
                                            jumps: requests.bottomJumps, revision: requests.revision))
-            // A saved reading offset is restored once, when the session opens with its timeline loaded:
-            // from this task, after the scroll view has a size, never from a geometry callback.
-            .task(id: TimelineRestoreRequest(offset: requests.restoreOffset, loaded: requests.loaded)) {
-                guard let offset = requests.restoreOffset, requests.loaded else { return }
-                for _ in 0..<30 where viewport.height <= 0 {
-                    do { try await Task.sleep(for: .milliseconds(16)) } catch { return }
-                }
-                requests.restoreOffset = nil
-                guard viewport.height > 0 else { return }
-                #if DEBUG
-                TimelineFollowCounters.scrolls += 1
-                #endif
-                position.scrollTo(y: min(offset, max(0, viewport.contentHeight - viewport.height)))
-            }
             .task(id: requests.pendingHold) {
                 guard let hold = requests.pendingHold else { return }
                 guard await land(hold.anchor) else { return }
@@ -125,9 +108,4 @@ extension TimelineScroller {
         TimelineFollowCounters.note(reason)
         #endif
     }
-}
-
-private struct TimelineRestoreRequest: Equatable {
-    let offset: CGFloat?
-    let loaded: Bool
 }
