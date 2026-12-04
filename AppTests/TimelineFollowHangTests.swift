@@ -52,10 +52,11 @@ final class MainThreadWatchdog: @unchecked Sendable {
 /// so the lazy stack's estimate for the rows it has not measured is wrong everywhere. `imageEvery`
 /// adds an image to every n-th long reply; an image changes its row's height when it loads.
 /// Built once per run: the reducer's tool-call lookup makes building it quadratic, about 20 s.
-@MainActor private var longSessions: [Int: AgentTimeline] = [:]
+@MainActor private var longSessions: [String: AgentTimeline] = [:]
 
 @MainActor func longMixedSession(turns: Int, imageEvery: Int = 0) -> AgentTimeline {
-    if let cached = longSessions[imageEvery] { return cached }
+    let key = "\(turns)-\(imageEvery)"
+    if let cached = longSessions[key] { return cached }
     let image = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
         .appending(path: "App/Resources/Assets.xcassets/AppIcon.appiconset/icon-mac-512.png")
     var entries: [JSONValue] = []
@@ -86,7 +87,7 @@ final class MainThreadWatchdog: @unchecked Sendable {
     var timeline = AgentTimeline()
     timeline.applyPage(["direction": "tail", "epoch": "fixture", "entries": .array(entries),
                         "startCursor": ["seq": 0], "endCursor": ["seq": .number(Double(entries.count - 1))]])
-    longSessions[imageEvery] = timeline
+    longSessions[key] = timeline
     return timeline
 }
 

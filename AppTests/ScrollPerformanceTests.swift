@@ -495,13 +495,15 @@ import Testing
     private let model: AppModel
     private let frame = CGRect(x: 0, y: 0, width: 900, height: 700)
 
-    init(timeline: AgentTimeline) throws {
+    init(timeline: AgentTimeline, draft: String? = nil) throws {
         host = HostStore(offer: .direct(serverId: "lazy-scroll-test", endpoint: "localhost:1", useTls: false, password: nil),
                          label: "Fixture", clientId: "test", appVersion: "test")
         agent = try #require(Agent(["id": "virtual-timeline", "status": "running", "title": "Fixture", "cwd": "/test"]))
         host.agents[agent.id] = agent
         host.timelines[agent.id] = timeline
         model = AppModel(testHosts: [host])
+        // The composer restores a saved draft when it appears.
+        model.saveDraft(draft ?? "", for: agent.id)
         window = offscreenWindow(contentRect: frame, styleMask: [.borderless])
         window.isReleasedWhenClosed = false
         view.sizingOptions = []
@@ -578,7 +580,12 @@ import Testing
     }
 
     func unmount() { view.rootView = AnyView(EmptyView()) }
-    func close() { window.close() }
+    func close() {
+        window.close()
+        // A draft saved for the fixture's session would be restored by the next fixture.
+        model.saveDraft("", for: agent.id)
+        model.flushDrafts()
+    }
 
     private func descendants<T: NSView>(_ view: NSView, of: T.Type) -> [T] {
         (view as? T).map { [$0] } ?? view.subviews.flatMap { descendants($0, of: T.self) }
