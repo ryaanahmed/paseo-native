@@ -241,7 +241,17 @@ private struct InboxConversationView: View {
     /// scrolls up, they leave his place alone. `InboxFollow` keeps `following`.
     @State private var position = ScrollPosition(idType: String.self, edge: .bottom)
     @State private var following = true
+    /// The index of the first message laid out in full: the newest ones when the conversation opened, and every
+    /// message that arrives while it is open. Fixed at the opening, so no row moves between the two stacks.
+    @State private var firstFull: Int
     private static let bottomID = "inbox-bottom"
+    /// How many of the newest messages an opening lays out in full: enough to fill a tall window.
+    private static let fullyLaidOut = 16
+
+    init(conversation: InboxConversation) {
+        self.conversation = conversation
+        _firstFull = State(initialValue: max(0, conversation.messages.count - Self.fullyLaidOut))
+    }
 
     var body: some View {
         let question = model.inbox.openQuestion
@@ -261,10 +271,19 @@ private struct InboxConversationView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             Rectangle().fill(Theme.borderAccent).frame(height: 1)
 
+            // The older messages stay lazy; the newest are laid out in full below them, with the bottom marker.
+            // A lazy stack places a row it has not measured from estimated heights, so with every row lazy the
+            // scroll to the marker could come to rest where no row was mounted (a blank pane), or part way up.
+            // Laid out in full, the marker's place is exact and the opening's one scroll lands on it.
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 14) {
+                VStack(alignment: .leading, spacing: 14) {
                     Color.clear.frame(height: 6)
-                    InboxMessageRows()
+                    if firstFull > 0 {
+                        LazyVStack(alignment: .leading, spacing: 14) {
+                            InboxMessageRows(first: 0, end: firstFull)
+                        }
+                    }
+                    InboxMessageRows(first: firstFull, end: nil)
                     Color.clear.frame(height: 6).id(Self.bottomID)
                 }
                 .scrollTargetLayout()
@@ -380,6 +399,9 @@ private struct InboxConversationView: View {
     /// The conversation's one programmatic scroll, to the bottom marker. It is issued from an event (the opening,
     /// a send), never from a layout or geometry callback.
     private func scrollToNewest() {
+        #if DEBUG
+        InboxRowProbe.scrolls += 1
+        #endif
         following = true
         position.scrollTo(id: Self.bottomID, anchor: .bottom)
     }
@@ -406,17 +428,48 @@ private struct InboxConversationView: View {
     }
 }
 
-/// The open conversation's messages. They read the store themselves and take no input, so a keystroke in the
-/// reply box, which runs the conversation's `body` again, does not run theirs.
+/// The open conversation's messages from index `first` up to `end`, or through the newest when `end` is nil. They
+/// read the store themselves and take no input, so a keystroke in the reply box, which runs the conversation's
+/// `body` again, does not run theirs.
 private struct InboxMessageRows: View {
+    let first: Int
+    let end: Int?
     @Environment(AppModel.self) private var model
 
     var body: some View {
         let inbox = model.inbox
-        ForEach(inbox.open?.messages ?? []) { m in
+        let messages = inbox.open?.messages ?? []
+        let upper = min(end ?? messages.count, messages.count)
+        ForEach(messages[min(first, upper)..<upper]) { m in
             InboxMessageView(message: m, open: m.id == inbox.openQuestion?.id, text: inbox.openText[m.id],
                              answered: inbox.openAnswers[m.id])
                 .modifier(InboxColumn())
+                .modifier(InboxRowProbe.Mark(id: m.id))
+        }
+    }
+}
+
+/// For offscreen tests: where each mounted message row sits in the conversation's visible area, and how many
+/// scrolls the conversation issued. The rows write it from a geometry callback into a static that no view reads, so
+/// the writes invalidate nothing. Release builds leave the rows unmarked.
+@MainActor enum InboxRowProbe {
+    #if DEBUG
+    /// Each mounted row's frame in the scroll view's visible coordinates, by message id: `minY` 0 is the top.
+    static var frames: [String: CGRect] = [:]
+    static var scrolls = 0
+    #endif
+
+    struct Mark: ViewModifier {
+        let id: String
+
+        func body(content: Content) -> some View {
+            #if DEBUG
+            content
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .scrollView) } action: { InboxRowProbe.frames[id] = $0 }
+                .onDisappear { InboxRowProbe.frames[id] = nil }
+            #else
+            content
+            #endif
         }
     }
 }
