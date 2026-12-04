@@ -359,6 +359,12 @@ final class ReplyTextLayout {
 
     func setText(_ text: NSAttributedString) { storage.setAttributedString(text) }
 
+    /// Replaces the characters from `location` to the end with the same range of `text`, so TextKit
+    /// lays out again only the lines from the edit onward.
+    func replaceTail(from location: Int, with text: NSAttributedString) {
+        ReplyTextEdit.replaceTail(of: storage, from: location, with: text)
+    }
+
     func size(width: CGFloat) -> CGSize {
         container.containerSize = CGSize(width: width, height: .greatestFiniteMagnitude)
         layout.ensureLayout(for: container)
@@ -366,6 +372,61 @@ final class ReplyTextLayout {
     }
 }
 #endif
+
+/// How a reply's text storage follows a new document: only the characters after the part the old and
+/// new documents share are replaced, so a streamed append lays out the lines it changed and not the
+/// whole reply.
+enum ReplyTextEdit {
+    /// The length of the leading part of `old` and `new` that is equal in characters and attributes.
+    /// Attributes count because a find highlight or link styling can change text the append did not
+    /// touch. It reads both texts once from the start: a plain comparison of characters and of a few
+    /// attribute runs, far cheaper than laying the text out again.
+    static func commonPrefix(_ old: NSAttributedString, _ new: NSAttributedString) -> Int {
+        let oldString = old.string as NSString
+        let newString = new.string as NSString
+        let limit = min(oldString.length, newString.length)
+
+        // Equal characters, compared a chunk of UTF-16 units at a time.
+        var prefix = 0
+        let chunk = 1024
+        var oldUnits = [unichar](repeating: 0, count: chunk)
+        var newUnits = [unichar](repeating: 0, count: chunk)
+        while prefix < limit {
+            let count = min(chunk, limit - prefix)
+            let range = NSRange(location: prefix, length: count)
+            oldString.getCharacters(&oldUnits, range: range)
+            newString.getCharacters(&newUnits, range: range)
+            var same = 0
+            while same < count, oldUnits[same] == newUnits[same] { same += 1 }
+            prefix += same
+            if same < count { break }
+        }
+
+        // Never split a character made of several units: an emoji sequence that grows is replaced whole.
+        if prefix < oldString.length { prefix = min(prefix, oldString.rangeOfComposedCharacterSequence(at: prefix).location) }
+        if prefix < newString.length { prefix = min(prefix, newString.rangeOfComposedCharacterSequence(at: prefix).location) }
+
+        // Equal attributes over those characters. Attributes are constant inside a run, so the first
+        // difference is at the start of a run of one text or the other.
+        var location = 0
+        while location < prefix {
+            var oldRun = NSRange(location: 0, length: 0)
+            var newRun = NSRange(location: 0, length: 0)
+            let oldAttributes = old.attributes(at: location, effectiveRange: &oldRun) as NSDictionary
+            let newAttributes = new.attributes(at: location, effectiveRange: &newRun) as NSDictionary
+            if !oldAttributes.isEqual(newAttributes) { return location }
+            location = min(NSMaxRange(oldRun), NSMaxRange(newRun))
+        }
+        return prefix
+    }
+
+    /// Replaces `storage` from `location` to its end with `text` from `location` to its end. The
+    /// storage's first `location` characters must already match `text`.
+    static func replaceTail(of storage: NSTextStorage, from location: Int, with text: NSAttributedString) {
+        let tail = text.attributedSubstring(from: NSRange(location: location, length: text.length - location))
+        storage.replaceCharacters(in: NSRange(location: location, length: storage.length - location), with: tail)
+    }
+}
 
 /// 选中期间暂存最新内容，避免未闭合 Markdown 或服务端定稿改变选区对应的文字。
 @MainActor final class ReplyTextCoordinator: NSObject {
@@ -381,14 +442,22 @@ final class ReplyTextLayout {
         guard let view else { return }
         if view.replySelectedRange.length > 0 { pending = document; return }
         pending = nil
-        // TextKit normalizes attributes in its storage. Compare the original documents and copy metadata.
-        if let appliedText, view.codes == document.codes,
-           appliedText === document.text || appliedText.isEqual(to: document.text) { return }
+        // TextKit normalizes attributes in its storage, so the new document is compared with the
+        // original of the one applied last, not with the storage.
+        let prefix: Int
+        if let appliedText {
+            prefix = appliedText === document.text ? appliedText.length : ReplyTextEdit.commonPrefix(appliedText, document.text)
+            let sameText = prefix == appliedText.length && prefix == document.text.length
+            if sameText, view.codes == document.codes { return }
+        } else {
+            prefix = 0
+        }
         appliedText = document.text.copy() as? NSAttributedString
         applying = true
-        view.replyStorage.setAttributedString(document.text)
+        // The storage holds the applied text, so its first `prefix` characters already match.
+        ReplyTextEdit.replaceTail(of: view.replyStorage, from: prefix, with: document.text)
         view.replySelectedRange = NSRange(location: 0, length: 0)
-        view.codes = document.codes
+        if view.codes != document.codes { view.codes = document.codes }
         view.invalidateReplyLayout()
         applying = false
     }
@@ -451,7 +520,14 @@ final class ReplyTextHostView: NSView {
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
     private func installTextView() {
-        let view = ReplyNativeTextView(frame: bounds)
+        // TextKit 1 built explicitly, as on iOS: a view made on TextKit 2 falls back to TextKit 1 when
+        // its layout manager is read, which the copy buttons and the measurement do.
+        let storage = NSTextStorage()
+        let layout = NSLayoutManager()
+        let container = NSTextContainer(size: CGSize(width: bounds.width, height: .greatestFiniteMagnitude))
+        storage.addLayoutManager(layout)
+        layout.addTextContainer(container)
+        let view = ReplyNativeTextView(frame: bounds, textContainer: container)
         view.isEditable = false; view.isSelectable = true
         view.drawsBackground = false
         view.linkTextAttributes = [:]
@@ -494,10 +570,18 @@ final class ReplyTextHostView: NSView {
         defer { if let start { metrics?.record("measure", since: start) } }
         #endif
         // 测量用的 TextKit 也会整理字体属性，保存输入副本以免误判为新正文。
-        if sourceText?.isEqual(to: text) != true {
+        // A new text replaces only the tail it changed, so the next layout covers only those lines.
+        if let sourceText {
+            let prefix = ReplyTextEdit.commonPrefix(sourceText, text)
+            if prefix != sourceText.length || prefix != text.length {
+                layout.replaceTail(from: prefix, with: text)
+                self.sourceText = text.copy() as? NSAttributedString
+                measuredSizes.removeAll(keepingCapacity: true)
+            }
+        } else {
+            layout.setText(text)
             sourceText = text.copy() as? NSAttributedString
             measuredSizes.removeAll(keepingCapacity: true)
-            layout.setText(text)
         }
         if let size = measuredSizes[width] { return size }
         #if DEBUG
@@ -524,7 +608,25 @@ final class ReplyNativeTextView: NSTextView {
     private let measurement = ReplyTextMeasurement()
 
     func replySize(for width: CGFloat) -> CGSize {
-        measurement.size(replyStorage, width: width)
+        // At the width the view shows, its own layout is the size: an append lays out the lines it
+        // changed once, and drawing reuses that layout. Another width is a probe SwiftUI may discard,
+        // so it goes to the separate measurement and the displayed wrapping stays as it is.
+        guard let layout = layoutManager, let container = textContainer,
+              container.containerSize.width == width else { return measurement.size(replyStorage, width: width) }
+        do {
+            #if DEBUG
+            let metrics = TimelineScrollMetrics.active
+            let start = metrics?.start()
+            defer { if let start { metrics?.record("measure", since: start) } }
+            if layout.firstUnlaidCharacterIndex() < replyStorage.length { metrics?.count("textLayout") }
+            #endif
+            layout.ensureLayout(for: container)
+        }
+        // Empty text or text ending in a line break has an extra line, which the view sizes from its
+        // typing attributes and the measurement from the text; the measurement's height is the one
+        // the row has always had.
+        if layout.extraLineFragmentTextContainer != nil { return measurement.size(replyStorage, width: width) }
+        return CGSize(width: width, height: ceil(layout.usedRect(for: container).height))
     }
     var openInApp: ((URL) -> Void)?
     private var menuURL: URL?
@@ -559,7 +661,9 @@ final class ReplyNativeTextView: NSTextView {
         if resigned { setSelectedRange(NSRange(location: 0, length: 0)) }
         return resigned
     }
-    var codes: [ReplyDocument.Code] = [] { didSet { rebuildButtons() } }
+    /// A button per code block; its action reads the block's current text, so a streamed code block
+    /// keeps its button and only a change in the number of blocks makes new ones.
+    var codes: [ReplyDocument.Code] = [] { didSet { if codes.count != oldValue.count { rebuildButtons() } } }
     private var copyButtons: [NSButton] = []
     func invalidateReplyLayout() { invalidateIntrinsicContentSize(); needsLayout = true; needsDisplay = true }
     private func rebuildButtons() {
