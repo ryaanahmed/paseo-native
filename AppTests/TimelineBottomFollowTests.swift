@@ -27,6 +27,24 @@ import Testing
         #expect(abs(session.distanceFromBottom - 0.5) < 0.01 && session.nearBottom)
     }
 
+    /// Measured at a return to latest: SwiftUI's offset ran 72 points ahead of AppKit's clip view,
+    /// so SwiftUI read the bottom while new output sat below the fold.
+    @Test func followCheckPrefersAppKitsDistance() {
+        // Without AppKit's distance (iOS): SwiftUI's.
+        #expect(TimelineFollowCheck.decide(reported: 0, appKit: nil) == .held)
+        #expect(TimelineFollowCheck.decide(reported: 200, appKit: nil) == .scroll)
+        // Both agree.
+        #expect(TimelineFollowCheck.decide(reported: 1, appKit: 1) == .held)
+        #expect(TimelineFollowCheck.decide(reported: 357, appKit: 357) == .scroll)
+        // SwiftUI reads the bottom, AppKit is 72 short: AppKit's clip view moves.
+        #expect(TimelineFollowCheck.decide(reported: 0, appKit: 72) == .clip)
+        // The clip view is past the end of a document that shrank under it.
+        #expect(TimelineFollowCheck.decide(reported: 0, appKit: -470) == .clip)
+        #expect(TimelineFollowCheck.decide(reported: 900, appKit: -470) == .scroll)
+        // AppKit at the bottom wins over SwiftUI's stale geometry.
+        #expect(TimelineFollowCheck.decide(reported: 300, appKit: 0) == .held)
+    }
+
     @Test func onlyScrollsThePersonMakesChangeFollow() {
         #expect(TimelineUserScroll(from: .idle, to: .interacting) == .began)
         #expect(TimelineUserScroll(from: .idle, to: .tracking) == .began)

@@ -1,4 +1,7 @@
 import SwiftUI
+#if os(macOS)
+import AppKit
+#endif
 
 #if DEBUG
 /// Counts the programmatic scrolls the session timeline issues, so a test can bound them per event,
@@ -6,6 +9,8 @@ import SwiftUI
 @MainActor enum TimelineFollowCounters {
     static var scrolls = 0
     static var log: [String] = []
+    /// The follow modifier's latest scroll geometry, for a test to set beside AppKit's.
+    static var geometry = TimelineFollowGeometry(offset: 0, height: 0, viewport: 0)
 
     static func note(_ entry: String) {
         log.append(entry)
@@ -47,6 +52,82 @@ struct TimelineFollowGeometry: Equatable {
                   viewport: geometry.containerSize.height)
     }
 }
+
+/// AppKit's own scroll view under the timeline. SwiftUI's scroll geometry can run ahead of it: when
+/// the size-change anchor holds the bottom as content grows, SwiftUI can move its offset while the
+/// clip view stays where it was, and the geometry then reads the bottom while the new content sits
+/// below the fold. The follow check reads the distance here when it has one.
+@MainActor final class TimelineClipReader {
+    #if os(macOS)
+    weak var scrollView: NSScrollView?
+    #endif
+
+    /// Points of document below the visible area, as AppKit lays it out: the composer's inset at the
+    /// bottom of the clip view is not visible area. nil before the scroll view is found, and on iOS.
+    var distanceFromBottom: CGFloat? {
+        #if os(macOS)
+        guard let scrollView, let document = scrollView.documentView else { return nil }
+        let clip = scrollView.contentView.bounds
+        return document.frame.height - (clip.maxY - scrollView.contentInsets.bottom)
+        #else
+        return nil
+        #endif
+    }
+
+    /// Moves the clip view to the end of the document. Used only when SwiftUI's geometry already
+    /// reads the bottom: a SwiftUI scroll to where SwiftUI believes the list is changes nothing, and
+    /// this puts AppKit where SwiftUI believes it is, so the two agree again.
+    func scrollToBottom() {
+        #if os(macOS)
+        guard let scrollView, let document = scrollView.documentView else { return }
+        let clip = scrollView.contentView
+        let y = max(-scrollView.contentInsets.top,
+                    document.frame.height - clip.bounds.height + scrollView.contentInsets.bottom)
+        clip.scroll(to: CGPoint(x: clip.bounds.minX, y: y))
+        scrollView.reflectScrolledClipView(clip)
+        #endif
+    }
+}
+
+/// One check of the follow task: is the bottom in view, and if not, which scroll brings it back.
+enum TimelineFollowCheck: Equatable {
+    /// The end of the document is in view.
+    case held
+    /// A SwiftUI scroll to the bottom marker.
+    case scroll
+    /// SwiftUI reads the bottom and AppKit does not: move the clip view itself.
+    case clip
+
+    /// `reported` is SwiftUI's distance from the bottom; `appKit` is AppKit's, nil when there is
+    /// none (iOS, or before the scroll view is found). A clip view more than the tolerance past the
+    /// end of the document (the document shrank under it) is not at the bottom either.
+    static func decide(reported: CGFloat, appKit: CGFloat?) -> TimelineFollowCheck {
+        let tolerance = TimelineFollowGeometry.tolerance
+        guard let appKit else { return reported < tolerance ? .held : .scroll }
+        if appKit < tolerance && appKit > -tolerance { return .held }
+        return reported < tolerance && reported > -tolerance ? .clip : .scroll
+    }
+}
+
+#if os(macOS)
+/// Placed behind the timeline's content: finds the scroll view that holds it, once it is in a window.
+struct TimelineClipProbe: NSViewRepresentable {
+    let reader: TimelineClipReader
+
+    final class ProbeView: NSView {
+        let reader: TimelineClipReader
+        init(reader: TimelineClipReader) { self.reader = reader; super.init(frame: .zero) }
+        required init?(coder: NSCoder) { fatalError() }
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            reader.scrollView = enclosingScrollView
+        }
+    }
+
+    func makeNSView(context: Context) -> ProbeView { ProbeView(reader: reader) }
+    func updateNSView(_ view: ProbeView, context: Context) {}
+}
+#endif
 
 /// Where a scroll phase change sits in a scroll the person makes.
 enum TimelineUserScroll: Equatable {
@@ -100,6 +181,8 @@ struct TimelineBottomFollow: ViewModifier {
     var jumps = 0
     /// Changes when content arrives; while following, each change checks the bottom is still in view.
     var revision: Int? = nil
+    /// AppKit's distance from the bottom, which the check prefers to SwiftUI's geometry.
+    var clip: TimelineClipReader? = nil
 
     @State private var tracker = TimelineFollowTracker()
     @State private var selectingText = false
@@ -117,6 +200,9 @@ struct TimelineBottomFollow: ViewModifier {
                                  for: .sizeChanges)
             .onScrollGeometryChange(for: TimelineFollowGeometry.self) { TimelineFollowGeometry($0) } action: { _, new in
                 tracker.geometry = new
+                #if DEBUG
+                TimelineFollowCounters.geometry = new
+                #endif
                 if tracker.userScrollStart != nil, new.nearBottom { tracker.userScrollBottomOffset = new.offset }
             }
             .onScrollPhaseChange { old, new in
@@ -170,8 +256,9 @@ struct TimelineBottomFollow: ViewModifier {
                 if next, !end.nearBottom { resumes += 1 }
             }
             // The only place follow scrolls: once for a jump, then at most 12 checks 16 ms apart, each
-            // scrolling again only when the list is more than the tolerance short of the bottom. It
-            // stops when the person scrolls or follow turns off, and once the bottom held twice.
+            // scrolling again only when the list is more than the tolerance from the bottom, as AppKit
+            // has it on macOS. It stops when the person scrolls or follow turns off, and once the
+            // bottom held twice.
             .task(id: TimelineBottomKey(jumps: jumps, revision: following && enabled ? revision : nil, resumes: resumes)) {
                 guard following, enabled else { return }
                 if jumps != tracker.jumpsDone {
@@ -183,16 +270,26 @@ struct TimelineBottomFollow: ViewModifier {
                     do { try await Task.sleep(for: .milliseconds(16)) } catch { return }
                     // A scroll the person made decides follow first; the decision restarts this task.
                     guard following, enabled, !tracker.userScrolling, tracker.userScrollStart == nil else { return }
-                    let distance = tracker.geometry.distanceFromBottom
+                    let reported = tracker.geometry.distanceFromBottom
+                    let appKit = clip?.distanceFromBottom
+                    let decision = TimelineFollowCheck.decide(reported: reported, appKit: appKit)
                     #if DEBUG
-                    TimelineFollowCounters.note("check \(check) distance=\(Int(distance))")
+                    TimelineFollowCounters.note("check \(check) distance=\(appKit.map { Int($0) } ?? -1) reported=\(Int(reported)) \(decision)")
                     #endif
-                    if distance < TimelineFollowGeometry.tolerance {
+                    switch decision {
+                    case .held:
                         held += 1
                         if held == 2 { return }
-                    } else {
+                    case .scroll:
                         held = 0
                         scrollToBottom("correct")
+                    case .clip:
+                        held = 0
+                        #if DEBUG
+                        TimelineFollowCounters.scrolls += 1
+                        TimelineFollowCounters.note("correct clip")
+                        #endif
+                        clip?.scrollToBottom()
                     }
                 }
             }

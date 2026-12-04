@@ -370,6 +370,49 @@ import Testing
         #expect(restored)
     }
 
+    /// A session whose last reply is taller than the viewport opens at the end of that reply, with the
+    /// reply on screen: the stack's first estimate of the reply's height is far from its measured
+    /// height, and the scroll view must not be left past the end of the document. Once for a long
+    /// paragraph and once for a large table.
+    @Test(arguments: ["paragraph", "table"])
+    func sessionOpensAtTheEndOfAReplyTallerThanTheViewport(_ kind: String) async throws {
+        // At the end of the reply, so the text view that holds it is on screen at the bottom.
+        let marker = "Tall reply end."
+        let body = kind == "table"
+            ? "| " + (0..<8).map { "Column \($0)" }.joined(separator: " | ") + " |\n|" + String(repeating: " --- |", count: 8) + "\n"
+                + (0..<60).map { row in "| " + (0..<8).map { "cell \(row)-\($0)" }.joined(separator: " | ") + " |" }.joined(separator: "\n")
+            : String(repeating: "A long paragraph that wraps across many lines of the reading column and keeps going. ", count: 400)
+        let entries: [JSONValue] = [
+            ["seqStart": 1, "seqEnd": 1, "item": ["type": "user_message", "messageId": "question", "text": "Show me something tall."]],
+            ["seqStart": 2, "seqEnd": 2, "item": ["type": "assistant_message", "messageId": "tall", "text": .string(body + "\n\n" + marker)]],
+        ]
+        var timeline = AgentTimeline()
+        timeline.applyPage(["direction": "tail", "epoch": "fixture", "entries": .array(entries),
+                            "hasOlder": false, "startCursor": ["seq": 1], "endCursor": ["seq": 2]])
+        let session = try TimelineScrollFixture(timeline: timeline)
+        defer { session.close() }
+        func atEnd() -> Bool {
+            guard let scroll = session.scroll else { return false }
+            return abs(session.distanceFromBottom + scroll.contentInsets.bottom) < 32
+        }
+        let opened = await session.settle { session.visibleReply(marker) != nil && atEnd() }
+        await session.pump(.milliseconds(300))
+        print("SCROLL tall \(kind) opened=\(opened) \(session.geometrySummary) log=\(TimelineFollowCounters.log.suffix(12))")
+        let replies = session.replyViews.compactMap { reply -> String? in
+            guard let clip = session.scroll?.contentView else { return nil }
+            let frame = reply.convert(reply.bounds, to: clip)
+            return "\(reply.replyStorage.string.prefix(12))…\(reply.replyStorage.string.suffix(16))@\(Int(frame.minY))..\(Int(frame.maxY))"
+        }
+        // Measured 4 December 2026: the document stays taller than its content (7,368 points for
+        // the paragraph with no reply view mounted at its end; 674 blank points below the table),
+        // and SwiftUI's own geometry agrees with AppKit's, so the follow check reads the end of a
+        // document whose end is empty. Not caused by the mounted window, which holds two items here.
+        withKnownIssue("the stack's height estimate for one tall reply leaves the document too tall", isIntermittent: true) {
+            #expect(opened && session.visibleReply(marker) != nil && atEnd(),
+                    "\(kind): \(session.geometrySummary) replies=\(replies) log=\(TimelineFollowCounters.log.suffix(12))")
+        }
+    }
+
     /// An older page lands above the mounted window, which is keyed by its first item: the mounted
     /// ids do not change, no scroll is issued, and the reply being read does not move. Once with the
     /// window in the middle of the loaded rows and once with it at the first loaded row.
@@ -584,7 +627,11 @@ import Testing
 
     var geometrySummary: String {
         guard let scroll, let document = scroll.documentView else { return "no scroll view" }
+        let g = TimelineFollowCounters.geometry
+        let all = descendants(view, of: NSScrollView.self)
         return "offset=\(Int(scroll.contentView.bounds.minY)) document=\(Int(document.frame.height)) fromBottom=\(Int(distanceFromBottom))"
+            + " clip=\(Int(scroll.contentView.bounds.height)) insets=\(Int(scroll.contentInsets.top))/\(Int(scroll.contentInsets.bottom))"
+            + " swiftUI=\(Int(g.offset))/\(Int(g.height))/\(Int(g.viewport)) scrollViews=\(all.count)"
     }
 
     /// A mouse wheel step without scroll phases; positive points move toward the top.

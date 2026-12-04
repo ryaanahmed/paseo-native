@@ -24,6 +24,7 @@ struct TimelineScroller<Content: View>: View {
     static var bottomID: String { "paseo-timeline-bottom" }
 
     @State private var position: ScrollPosition
+    @State private var clip = TimelineClipReader()
     let requests: TimelineScrollRequests
     /// Where the list is, written by the session view's geometry callbacks; read here by the tasks.
     let viewport: TimelineViewport
@@ -41,11 +42,17 @@ struct TimelineScroller<Content: View>: View {
         #if DEBUG
         let _ = TimelineScrollMetrics.active?.count("scrollerBody")
         #endif
-        ScrollView { content }
+        ScrollView {
+            #if os(macOS)
+            content.background(TimelineClipProbe(reader: clip))
+            #else
+            content
+            #endif
+        }
             .scrollPosition($position)
             .modifier(TimelineBottomFollow(following: requests.$following, position: $position,
                                            enabled: requests.followEnabled, bottomID: Self.bottomID,
-                                           jumps: requests.bottomJumps, revision: requests.revision))
+                                           jumps: requests.bottomJumps, revision: requests.revision, clip: clip))
             .task(id: requests.pendingHold) {
                 guard let hold = requests.pendingHold else { return }
                 guard await land(hold.anchor) else { return }
