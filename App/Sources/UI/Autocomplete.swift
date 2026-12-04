@@ -90,7 +90,7 @@ final class AutocompleteModel {
                 }
                 guard !Task.isCancelled else { return }
                 let providerItems = commands.filter { (atStart || $0.isSkill) &&
-                    !(host.agents[agentId ?? ""]?.provider == "claude" && $0.name.hasPrefix("__")) }.map {
+                    !(host.agent(agentId ?? "")?.provider == "claude" && $0.name.hasPrefix("__")) }.map {
                     Suggestion(id: "/" + $0.name, title: "/" + $0.name + ($0.argumentHint.isEmpty ? "" : " " + $0.argumentHint),
                                detail: $0.description, systemImage: $0.isSkill ? "sparkles" : "command", insert: "/" + $0.name + " ")
                 }

@@ -145,7 +145,7 @@ struct SchedulesView: View {
 
     private func targetGone(_ item: ScheduleListItem) -> Bool {
         guard let id = item.schedule.targetAgentId else { return false }
-        return item.host.state == .connected && item.host.agents[id] == nil
+        return item.host.state == .connected && item.host.agent(id) == nil
     }
 
     @ViewBuilder private func menu(_ item: ScheduleListItem) -> some View {
@@ -235,7 +235,7 @@ struct ScheduleRow: View {
 
     private var target: String {
         let s = item.schedule
-        if let id = s.targetAgentId { return String(localized: "发给会话：\(item.host.agents[id]?.displayTitle ?? String(id.prefix(8)))", bundle: AppBuild.resources) }
+        if let id = s.targetAgentId { return String(localized: "发给会话：\(item.host.agent(id)?.displayTitle ?? String(id.prefix(8)))", bundle: AppBuild.resources) }
         return String(localized: "新建会话于 \((s.cwd as NSString?)?.lastPathComponent ?? "?")", bundle: AppBuild.resources)
     }
 
@@ -482,7 +482,7 @@ private struct ScheduleDetail: View {
                                     Text(run.startedAt.map(formatTimestamp) ?? "")
                                     if let a = run.startedAt, let b = run.endedAt { Text("· " + formatDuration(b.timeIntervalSince(a))).foregroundStyle(Theme.muted) }
                                     Spacer()
-                                    if let agentId = run.agentId, host.agents[agentId] != nil {
+                                    if let agentId = run.agentId, host.agent(agentId) != nil {
                                         Button("打开会话") { dismiss(); model.open(AgentRef(serverId: host.id, agentId: agentId)) }
                                     }
                                 }

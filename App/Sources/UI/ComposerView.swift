@@ -77,7 +77,7 @@ struct ComposerView: View {
     #endif
     @FocusState private var focused: Bool
 
-    private var agent: Agent? { host.agents[agentId] }
+    private var agent: Agent? { host.agent(agentId) }
     private var running: Bool { agent?.status == .running }
     private var behavior: SendBehavior { SendBehavior(rawValue: sendBehavior) ?? .steer }
     private var queued: [QueuedMessage] { model.queue[agentId] ?? [] }
@@ -350,7 +350,7 @@ private struct ComposerTaskChips: View {
     let host: HostStore
     let agentId: String
     @State private var showBackgroundTasks = false
-    private var agent: Agent? { host.agents[agentId] }
+    private var agent: Agent? { host.agent(agentId) }
     var body: some View {
         #if DEBUG && os(macOS)
         let _ = DailyUseBodyCounters.counts?.composerTasks += 1

@@ -1,8 +1,17 @@
 import PaseoKit
 import SwiftUI
 
-struct ToolDetailsAction {
-    let open: (String) -> Void
+/// Requests to open a tool or reasoning row's details, for the presenter that shows them. Made once per presenter,
+/// so the environment value carrying it keeps its identity: a tool group reading it does not run again on every
+/// pass of the session view.
+@Observable @MainActor final class ToolDetailsAction {
+    private(set) var requestedID: String?
+    private(set) var requests = 0
+
+    func open(_ id: String) {
+        requestedID = id
+        requests += 1
+    }
 }
 
 extension EnvironmentValues {
@@ -47,6 +56,7 @@ struct ToolDetailsPresenter: ViewModifier {
     let rows: [TimelineRow]
     @Binding var selectedID: String?
     @State private var width: CGFloat = 0
+    @State private var action = ToolDetailsAction()
     private var wide: Bool { width >= 900 }
     private var panelWidth: CGFloat { min(440, width * 0.42) }
     private var panelOpen: Bool { wide && selectedID != nil }
@@ -55,7 +65,9 @@ struct ToolDetailsPresenter: ViewModifier {
     }
     func body(content: Content) -> some View {
         content
-            .environment(\.toolDetailsAction, ToolDetailsAction { selectedID = $0 })
+            .environment(\.toolDetailsAction, action)
+            // A row asked for its details: select it.
+            .onChange(of: action.requests) { _, _ in selectedID = action.requestedID }
             // The panel takes a fixed width at the trailing edge and the session view gives up that
             // width. Padding and an overlay size the session view once, at its own proposal. A
             // trailing safe-area inset asks the whole session view, composer included, for its

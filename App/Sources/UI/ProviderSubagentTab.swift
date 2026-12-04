@@ -18,7 +18,7 @@ struct ProviderSubagentTab: View {
     private var subagent: ProviderSubagent? { host.providerSubagents[parentAgentId]?.first { $0.id == subagentId } }
     private var timeline: AgentTimeline? { host.providerSubagentTimelines[key] }
     private var children: [ProviderSubagent] { host.providerSubagents(of: parentAgentId, under: subagentId) }
-    private var parent: Agent? { host.agents[parentAgentId] }
+    private var parent: Agent? { host.agent(parentAgentId) }
     private var running: Bool { subagent?.status == "running" }
     private var supported: Bool { host.serverInfo.map { $0.hasFeature("projectedSubagentTimeline") } ?? true }
 

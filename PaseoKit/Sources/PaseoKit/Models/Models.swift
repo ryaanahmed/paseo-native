@@ -115,7 +115,7 @@ public struct Usage: Sendable {
     public var outputTokens: Double? = nil
 }
 
-public struct Agent: Sendable, Identifiable {
+public struct Agent: Sendable, Identifiable, Equatable {
     public let id: String
     public let provider: String
     public let cwd: String
@@ -180,6 +180,10 @@ public struct Agent: Sendable, Identifiable {
         }
         raw = v
     }
+
+    /// Every field is read from `raw`, so two sessions are equal when the daemon sent the same record. A store
+    /// compares before it writes, and skips a record that did not change.
+    public static func == (a: Agent, b: Agent) -> Bool { a.raw == b.raw }
 
     public var displayTitle: String { (title?.isEmpty == false ? title : nil) ?? String(localized: "新会话", bundle: .module) }
 
@@ -291,7 +295,7 @@ extension Workspace {
     }
 }
 
-public struct Project: Sendable, Identifiable {
+public struct Project: Sendable, Identifiable, Equatable {
     public let id: String
     public let displayName: String
     public let rootPath: String
