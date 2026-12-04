@@ -305,10 +305,17 @@ import Testing
         return timeline
     }
 
+    /// A reply that grows at the bottom stays followed. Judged by work, not time: the bottom comes
+    /// into view within the fixture's 300 layout passes, follow issues a bounded number of scrolls
+    /// for the change (one, and at most 12 corrections), and nothing waits on a wall-clock limit, so
+    /// a busy Mac only makes the passes slower.
     @Test func lazyTimelineFollowsStreamingAtTheBottom() async throws {
         let session = try TimelineScrollFixture(timeline: navigationHistory())
         defer { session.close() }
         #expect(await session.settle { session.visibleReply("Anchor reply 299.") != nil })
+        await session.pump()
+        TimelineFollowCounters.scrolls = 0
+        TimelineFollowCounters.log = []
         let growth = String(repeating: "\n\nStreaming paragraph grows the reply.", count: 24)
         _ = session.host.timelines[session.agent.id]?.applyStream([
             "epoch": "fixture", "seq": 1300, "event": ["type": "timeline", "item":
@@ -319,10 +326,9 @@ import Testing
                   let scroll = session.scroll, let document = scroll.documentView else { return false }
             return document.frame.height - scroll.contentView.bounds.maxY < 80
         }
-        if !followed, let scroll = session.scroll {
-            print("SCROLL follow clip=\(scroll.contentView.bounds) document=\(String(describing: scroll.documentView?.frame)) tailVisible=\(session.visibleReply("Live end marker.") != nil)")
-        }
+        print("SCROLL follow followed=\(followed) passes=\(session.settledPasses) scrolls=\(TimelineFollowCounters.scrolls) \(session.geometrySummary) log=\(TimelineFollowCounters.log.suffix(16))")
         #expect(followed)
+        #expect(TimelineFollowCounters.scrolls <= 13)
     }
 
     @Test func lazyTimelineFindsAnUnmountedReplyAndRestoresItsReadingPosition() async throws {
@@ -556,22 +562,34 @@ import Testing
         scroll.scrollWheel(with: event)
     }
 
-    /// Lets queued updates, tasks and scroll requests run for a fixed time.
+    /// The layout passes the last `settle` ran, counting the one where its condition held.
+    private(set) var settledPasses = 0
+
+    /// Runs one layout pass per 10 ms of `duration`, sleeping 10 ms after each so queued updates,
+    /// tasks and scroll requests run. The passes are counted, not timed: on a busy Mac each pass
+    /// takes longer, so the app's own timers get more time, never fewer passes.
     func pump(_ duration: Duration = .milliseconds(150)) async {
-        let deadline = ContinuousClock.now.advanced(by: duration)
-        repeat {
+        let passes = max(1, Int(duration / .milliseconds(10)))
+        for _ in 0..<passes {
             view.layoutSubtreeIfNeeded()
             try? await Task.sleep(for: .milliseconds(10))
-        } while ContinuousClock.now < deadline
+        }
     }
 
-    func settle(_ predicate: () -> Bool) async -> Bool {
-        let deadline = ContinuousClock.now.advanced(by: .seconds(3))
-        repeat {
+    /// Lays out until `predicate` holds, for at most `passes` layout passes with a 10 ms sleep after
+    /// each; 300 passes take about 3 s on an idle Mac. The judgment is the pass count, so a busy Mac
+    /// does not fail a test that converges. The 120-second ceiling is not a judgment: it only stops
+    /// a run that never converges from stalling the suite. A single pass that never returns is a
+    /// hang, which `MainThreadWatchdog` reports where a test runs one.
+    func settle(passes: Int = 300, _ predicate: () -> Bool) async -> Bool {
+        let ceiling = ContinuousClock.now.advanced(by: .seconds(120))
+        settledPasses = 0
+        while settledPasses < passes && ContinuousClock.now < ceiling {
             view.layoutSubtreeIfNeeded()
+            settledPasses += 1
             if predicate() { return true }
             try? await Task.sleep(for: .milliseconds(10))
-        } while ContinuousClock.now < deadline
+        }
         return false
     }
 
