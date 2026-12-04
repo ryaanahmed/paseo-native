@@ -1383,12 +1383,24 @@ private struct HoverReader<Content: View>: View {
     var forced = false
     @ViewBuilder let content: (Bool) -> Content
     @State private var hovered = false
+    /// A menu opened from this block (its 「⋯」, 「+」 or context menu) keeps it in its hover state until it closes,
+    /// so the button the menu came from stays drawn under the menu.
+    /// Counts the menus and submenus open from here: a submenu closing leaves its parent open.
+    @State private var openMenus = 0
 
     var body: some View {
-        content(hovered || forced)
+        content(hovered || openMenus > 0 || forced)
             .onHover { on in
                 hovered = on
             }
+            #if os(macOS)
+            .onReceive(NotificationCenter.default.publisher(for: NSMenu.didBeginTrackingNotification)) { _ in
+                if hovered || openMenus > 0 { openMenus += 1 }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: NSMenu.didEndTrackingNotification)) { _ in
+                if openMenus > 0 { openMenus -= 1 }
+            }
+            #endif
     }
 }
 
