@@ -258,6 +258,9 @@ final class InboxModel {
         }
     }
 
+    /// The agent ids of the seats `list` names, on the inbox's host.
+    var seatAgentIds: Set<String> { Set(list.seats.compactMap(\.agentId)) }
+
     /// Loads a conversation's messages and shows it.
     func select(_ id: String, client: InboxClient?) async {
         selection = .conversation(id)

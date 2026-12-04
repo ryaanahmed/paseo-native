@@ -1,8 +1,8 @@
 import PaseoKit
 import SwiftUI
 
-/// The sidebar row's second line: what runs underneath its sessions. Worker counts by state sit on the left and
-/// open the worker list; the background task count sits on the right and opens the task list with its Stop
+/// The sidebar row's second line: what runs underneath its sessions. Running and waiting worker counts sit on the
+/// left and open the worker list; the background task count sits on the right and opens the task list with its Stop
 /// buttons. A session waiting on the owner uses the line for the question or permission it is waiting on.
 struct SessionRowActivity: View {
     let activity: SessionActivity
@@ -66,7 +66,7 @@ struct SessionRowActivity: View {
 }
 
 /// Worker counts by state, each with its status mark, in the sidebar's status order. With nothing to report by
-/// state it names the total, so the worker list stays reachable.
+/// state it names the total, so the composer pill and the Seats page keep the worker list reachable.
 struct WorkerCountsLabel: View {
     let counts: SessionChildren.Counts
 
@@ -94,13 +94,12 @@ struct WorkerCountsLabel: View {
         }
     }
 
-    /// The states with a count, in the sidebar's order: needs input, failed, working, ready to review.
+    /// The states with a count, in the sidebar's order: needs input, failed, working.
     static func segments(_ counts: SessionChildren.Counts) -> [(bucket: StatusBucket, text: String, count: String)] {
         var out: [(bucket: StatusBucket, text: String, count: String)] = []
         if counts.needsInput > 0 { out.append((.needsInput, String(localized: "\(counts.needsInput) 个需要输入", bundle: AppBuild.resources), "\(counts.needsInput)")) }
         if counts.failed > 0 { out.append((.failed, String(localized: "\(counts.failed) 个失败", bundle: AppBuild.resources), "\(counts.failed)")) }
         if counts.working > 0 { out.append((.running, String(localized: "\(counts.working) 个运行中", bundle: AppBuild.resources), "\(counts.working)")) }
-        if counts.review > 0 { out.append((.attention, String(localized: "\(counts.review) 个待查看", bundle: AppBuild.resources), "\(counts.review)")) }
         return out
     }
 

@@ -4,6 +4,7 @@ import Testing
 @testable import PaseoUI
 
 /// The sidebar row's second line: which rows get one, what it counts, and how a collapsed workspace sums.
+/// The row counts running and waiting workers only, and an inbox seat's row counts none.
 @Suite struct SessionActivityTests {
     static func session(_ id: String, _ extra: [String: JSONValue] = [:]) -> Agent {
         var raw: [String: JSONValue] = ["id": .string(id), "status": "idle"]
@@ -37,7 +38,8 @@ import Testing
                                           pendingArchive: []),
         ]
         let index = SessionChildren.countsByParent(hosts)
-        #expect(index["a|engine"] == SessionChildren.Counts(working: 3, failed: 1, needsInput: 1, review: 1, total: 7))
+        // The finished workers, read or not, count only in the total.
+        #expect(index["a|engine"] == SessionChildren.Counts(working: 3, failed: 1, needsInput: 1, total: 7))
         #expect(index["a|tooling"] == SessionChildren.Counts(working: 1, total: 1))
         #expect(index["b|engine"] == nil)
     }
@@ -47,6 +49,12 @@ import Testing
         #expect(Self.activity(Self.session("quiet"), workers).isEmpty)
         #expect(!Self.activity(Self.session("engine"), workers).isEmpty)
         #expect(!Self.activity(Self.session("tasks"), workers, tasks: 2).isEmpty)
+        // The row shows running and waiting workers only: failed and finished ones leave it without a line.
+        #expect(Self.activity(Self.session("engine"), workers).workers == SessionChildren.Counts(working: 8, total: 8))
+        let settled = ["a|app": SessionChildren.Counts(failed: 2, total: 19)]
+        #expect(Self.activity(Self.session("app"), settled).isEmpty)
+        let asking = ["a|app": SessionChildren.Counts(needsInput: 1, total: 4)]
+        #expect(Self.activity(Self.session("app"), asking).workers == SessionChildren.Counts(needsInput: 1, total: 1))
 
         let waiting = Self.activity(Self.session("ustad", ["status": "running",
             "pendingPermissions": [["id": "p", "name": "Bash", "title": "allow merge?"]]]), workers)
@@ -62,26 +70,28 @@ import Testing
         let failed = try #require(ProviderSubagent(["id": "s2", "parentAgentId": "engine", "status": "failed"]))
         let activity = SessionActivity.of(Self.session("engine"), serverId: "a", workerCounts: [:],
                                           providerSubagents: [running, failed], backgroundTasks: 0)
-        #expect(activity.workers == SessionChildren.Counts(working: 1, failed: 1, total: 2))
+        #expect(activity.workers == SessionChildren.Counts(working: 1, total: 1))
     }
 
     @Test func collapsedWorkspaceSumsItsSessions() {
         let workers = ["a|s1": SessionChildren.Counts(working: 2, total: 2),
-                       "a|s2": SessionChildren.Counts(failed: 1, review: 3, total: 4)]
+                       "a|s2": SessionChildren.Counts(failed: 1, needsInput: 1, total: 4)]
         let s1 = Self.activity(Self.session("s1"), workers, tasks: 1)
         let s2 = Self.activity(Self.session("s2", ["status": "running", "pendingPermissions": [["id": "p", "title": "deploy?"]]]),
                                workers, tasks: 3)
         let sum = SessionActivity.sum([s1, s2, Self.activity(Self.session("s3"), workers)])
-        #expect(sum.workers == SessionChildren.Counts(working: 2, failed: 1, review: 3, total: 6))
+        #expect(sum.workers == SessionChildren.Counts(working: 2, needsInput: 1, total: 3))
         #expect(sum.backgroundTasks == 4)
         #expect(sum.question == "deploy?")
         #expect(SessionActivity.sum([Self.activity(Self.session("x"), workers)]).isEmpty)
     }
 
-    /// The labels on the line, in the sidebar's status order, and the total when no state has a count.
+    /// The labels in the sidebar's status order, and the total when no state has a count. The row's counts carry
+    /// only needs input and working; the Seats page and the composer pill still name failed workers.
     @Test func workerLabelNamesEachStateOrTheTotal() {
-        let segments = WorkerCountsLabel.segments(SessionChildren.Counts(working: 8, failed: 1, review: 3, total: 12))
-        #expect(segments.map(\.bucket) == [.failed, .running, .attention])
+        let counts = SessionChildren.Counts(working: 8, failed: 1, needsInput: 2, total: 12)
+        #expect(WorkerCountsLabel.segments(counts).map(\.bucket) == [.needsInput, .failed, .running])
+        #expect(WorkerCountsLabel.segments(counts.runningAndWaiting).map(\.bucket) == [.needsInput, .running])
         #expect(WorkerCountsLabel.segments(SessionChildren.Counts(total: 4)).isEmpty)
     }
 
@@ -96,9 +106,38 @@ import Testing
         let model = AppModel(testHosts: [host])
         model.hostFilter = nil
         let index = model.sidebarActivityIndex()
-        #expect(index["a|engine"]?.workers == SessionChildren.Counts(working: 1, failed: 1, total: 2))
+        #expect(index["a|engine"]?.workers == SessionChildren.Counts(working: 1, total: 1))
         // A session with nothing underneath has no entry, so its row has one line.
         #expect(index["a|quiet"] == nil)
+    }
+
+    /// A session the inbox lists as a seat shows no worker line, only its own question; other sessions keep theirs.
+    @Test @MainActor func inboxSeatsShowNoWorkerLine() async throws {
+        let host = HostStore(offer: .direct(serverId: "a", endpoint: "localhost:1", useTls: false, password: nil),
+                             label: "测试", clientId: "test", appVersion: "test")
+        host.agents["engine"] = Self.session("engine")
+        host.agents["ustad"] = Self.session("ustad", ["status": "running",
+            "pendingPermissions": [["id": "p", "name": "Bash", "title": "allow merge?"]]])
+        host.agents["zed"] = Self.session("zed")
+        for (id, parent) in [("e1", "engine"), ("u1", "ustad"), ("z1", "zed")] {
+            host.childSummaries[id] = Self.child(id, of: parent, .running, .running)
+        }
+        let model = AppModel(testHosts: [host])
+        model.hostFilter = nil
+        let plugin = FakeInboxPlugin(["list": ["conversations": [],
+                                               "seats": [["name": "Engine", "agentId": "engine"], ["name": "Ustad", "agentId": "ustad"]]]])
+        await model.inbox.refresh(target: "a", client: InboxClient(transport: plugin))
+        let index = model.sidebarActivityIndex()
+        // A seat with only workers has no second line at all.
+        #expect(index["a|engine"] == nil)
+        // A seat waiting on a question keeps that question and nothing else.
+        #expect(index["a|ustad"] == SessionActivity(question: "allow merge?"))
+        // Any other session keeps its running workers.
+        #expect(index["a|zed"]?.workers == SessionChildren.Counts(working: 1, total: 1))
+
+        // The same seats on another host than the inbox's are ordinary sessions.
+        await model.inbox.refresh(target: "elsewhere", client: InboxClient(transport: plugin))
+        #expect(model.sidebarActivityIndex()["a|engine"]?.workers == SessionChildren.Counts(working: 1, total: 1))
     }
 
     /// The composer keeps its pills only for a session the sidebar gives no row, and counts it from the same summaries.
@@ -116,6 +155,6 @@ import Testing
         // A worker lives in a background workspace, outside the directory.
         #expect(!model.sidebarListsSession("worker", on: host))
         #expect(model.workerCounts(of: "worker", on: host) == SessionChildren.Counts(failed: 1, total: 1))
-        #expect(model.workerCounts(of: "seat", on: host) == model.sidebarActivityIndex()["a|seat"]?.workers)
+        #expect(model.workerCounts(of: "seat", on: host).runningAndWaiting == model.sidebarActivityIndex()["a|seat"]?.workers)
     }
 }

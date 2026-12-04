@@ -520,19 +520,21 @@ final class AppModel {
         sessions.map(\.bucket).min() ?? .done
     }
 
-    /// The second line of every session that has one, keyed `serverId|agentId`: its workers, background tasks and
-    /// question. Built once per sidebar update, so a row with nothing underneath costs one lookup when it scrolls in.
+    /// The second line of every session that has one, keyed `serverId|agentId`: its running and waiting workers,
+    /// background tasks and question. An inbox seat's line carries only its question. Built once per sidebar update,
+    /// so a row with nothing underneath costs one lookup when it scrolls in.
     func sidebarActivityIndex() -> [String: SessionActivity] {
         let workers = SessionChildren.countsByParent(hosts.map {
             SessionChildren.HostSummaries(serverId: $0.id, summaries: Array($0.childSummaries.values), pendingArchive: $0.pendingArchive)
         })
         var out: [String: SessionActivity] = [:]
         for h in visibleHosts {
+            let seats = inbox.hostId == h.id ? inbox.seatAgentIds : []
             for a in h.agents.values where a.archivedAt == nil {
                 let key = h.id + "|" + a.id
                 let providerSubagents = h.providerSubagents[a.id] == nil ? [] : h.providerSubagents(of: a.id)
                 let activity = SessionActivity.of(a, serverId: h.id, workerCounts: workers, providerSubagents: providerSubagents,
-                                                  backgroundTasks: h.backgroundWorkCount(of: a.id))
+                                                  backgroundTasks: h.backgroundWorkCount(of: a.id), isInboxSeat: seats.contains(a.id))
                 if !activity.isEmpty { out[key] = activity }
             }
         }

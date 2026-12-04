@@ -45,22 +45,21 @@ enum SessionChildren {
         return out
     }
 
-    /// What a session's workers are doing, by state: its direct children and its provider subagents.
+    /// What a session's workers are doing, by state: its direct children and its provider subagents. A finished
+    /// worker counts only in the total.
     struct Counts: Equatable {
         var working = 0
         var failed = 0
         var needsInput = 0
-        var review = 0
         var total = 0
 
         /// A child is working while its latest turn runs and failed when it errored. A child waiting on a permission
-        /// needs input. A finished child nobody has opened yet is ready to review.
+        /// needs input.
         mutating func add(status: AgentStatus, bucket: StatusBucket) {
             total += 1
             if status == .error { failed += 1 }
             else if bucket == .needsInput { needsInput += 1 }
             else if status == .running { working += 1 }
-            else if bucket == .attention { review += 1 }
         }
 
         mutating func add(_ sub: ProviderSubagent) {
@@ -69,22 +68,24 @@ enum SessionChildren {
             else if !sub.isFinished { working += 1 }
         }
 
+        /// Only the running and waiting workers, as the sidebar row counts them.
+        var runningAndWaiting: Counts { Counts(working: working, needsInput: needsInput, total: working + needsInput) }
+
         init(children: [Agent] = [], providerSubagents: [ProviderSubagent] = []) {
             for child in children { add(status: child.status, bucket: child.bucket) }
             for sub in providerSubagents { add(sub) }
         }
 
-        init(working: Int = 0, failed: Int = 0, needsInput: Int = 0, review: Int = 0, total: Int) {
+        init(working: Int = 0, failed: Int = 0, needsInput: Int = 0, total: Int) {
             self.working = working
             self.failed = failed
             self.needsInput = needsInput
-            self.review = review
             self.total = total
         }
 
         static func + (a: Counts, b: Counts) -> Counts {
             Counts(working: a.working + b.working, failed: a.failed + b.failed, needsInput: a.needsInput + b.needsInput,
-                   review: a.review + b.review, total: a.total + b.total)
+                   total: a.total + b.total)
         }
     }
 
@@ -108,23 +109,26 @@ enum SessionChildren {
     }
 }
 
-/// What runs underneath a session, shown on the sidebar row's second line: its workers by state, its background
-/// tasks, and the question or permission it is waiting on.
+/// What runs underneath a session, shown on the sidebar row's second line: its running and waiting workers, its
+/// background tasks, and the question or permission it is waiting on.
 struct SessionActivity: Equatable {
+    /// Only the running and waiting workers; the row leaves finished and failed ones out.
     var workers = SessionChildren.Counts()
     var backgroundTasks = 0
     /// What the session is waiting on the owner for; nil while it is not waiting.
     var question: String?
 
-    /// No workers, no background tasks and no question: the row has no second line.
+    /// No running or waiting workers, no background tasks and no question: the row has no second line.
     var isEmpty: Bool { workers.total == 0 && backgroundTasks == 0 && question == nil }
 
-    /// One session's activity. `workerCounts` is the sidebar's index from `SessionChildren.countsByParent`.
+    /// One session's activity. `workerCounts` is the sidebar's index from `SessionChildren.countsByParent`. An inbox
+    /// seat's workers and tasks are the seat's business, so its line carries only its own question.
     static func of(_ session: Agent, serverId: String, workerCounts: [String: SessionChildren.Counts],
-                   providerSubagents: [ProviderSubagent], backgroundTasks: Int) -> SessionActivity {
+                   providerSubagents: [ProviderSubagent], backgroundTasks: Int, isInboxSeat: Bool = false) -> SessionActivity {
+        if isInboxSeat { return SessionActivity(question: question(of: session)) }
         var workers = workerCounts[serverId + "|" + session.id] ?? SessionChildren.Counts()
         for sub in providerSubagents { workers.add(sub) }
-        return SessionActivity(workers: workers, backgroundTasks: backgroundTasks, question: question(of: session))
+        return SessionActivity(workers: workers.runningAndWaiting, backgroundTasks: backgroundTasks, question: question(of: session))
     }
 
     /// A collapsed workspace's line: its sessions' workers and tasks summed, and the first question waiting.
