@@ -12698,86 +12698,6 @@
         }
       }
     },
-    "Send now": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Send now"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "立即发送"
-          }
-        }
-      }
-    },
-    "Interrupt and send": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Interrupt and send"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "中断并发送"
-          }
-        }
-      }
-    },
-    "Send when its turn ends": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Send when its turn ends"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "等它的回合结束后发送"
-          }
-        }
-      }
-    },
-    "Send now: joins the running turn, cancels nothing": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Send now: joins the running turn, cancels nothing"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "立即发送：进入正在进行的回合，不取消任何内容"
-          }
-        }
-      }
-    },
-    "Interrupt: stops the running turn and starts on this": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Interrupt: stops the running turn and starts on this"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "中断：停止正在进行的回合，从这条开始"
-          }
-        }
-      }
-    },
     "queued": {
       "localizations": {
         "en": {
@@ -12790,22 +12710,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "已排队"
-          }
-        }
-      }
-    },
-    "sent into the turn": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "sent into the turn"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "已送入回合"
           }
         }
       }
@@ -13702,6 +13606,166 @@
           "stringUnit": {
             "state": "translated",
             "value": "新消息"
+          }
+        }
+      }
+    },
+    "Send when it's free": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Send when it's free"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "等它空闲时发送"
+          }
+        }
+      }
+    },
+    "Interrupt": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Interrupt"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "中断"
+          }
+        }
+      }
+    },
+    "The seat sees it within seconds and keeps working": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The seat sees it within seconds and keeps working"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "席位几秒内就能看到，并继续工作"
+          }
+        }
+      }
+    },
+    "Held until the seat's turn ends": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Held until the seat's turn ends"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "等席位的回合结束后送达"
+          }
+        }
+      }
+    },
+    "Stops the seat's work and starts on this": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stops the seat's work and starts on this"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "停下席位手上的工作，从这条开始"
+          }
+        }
+      }
+    },
+    "Close after sending": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Close after sending"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "发送后关闭"
+          }
+        }
+      }
+    },
+    "Also close the conversation; the seat is told to reply only if something is unfinished": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Also close the conversation; the seat is told to reply only if something is unfinished"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "同时关闭对话；会告诉席位只在事情没做完时才回复"
+          }
+        }
+      }
+    },
+    "draft": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "draft"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "草稿"
+          }
+        }
+      }
+    },
+    "waiting": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "waiting"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "等待送达"
+          }
+        }
+      }
+    },
+    "seen": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "seen"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已送达"
           }
         }
       }

@@ -76,8 +76,11 @@ import Testing
     }
 
     func newMessage() async throws {
-        // The new message form: To, subject, text box, delivery, Discuss, round again; ⌘N returns to To.
+        // The new message form: To, subject, text box, delivery, "Close after sending", Discuss, round again; ⌘N
+        // returns to To.
         let model = AppModel(testHosts: [])
+        // Drafts outlive a run: start from an empty form.
+        model.inbox.drafts.setNewMessage(InboxNewMessageDraft())
         let (window, view) = await Self.show(InboxWriteView().environment(model))
         defer { window.contentView = nil }
         let editor = try #require(Self.find(NSTextView.self, in: view))
@@ -94,18 +97,16 @@ import Testing
         await Self.press(window, "m", keyCode: 46)
         #expect(await Self.until { editor.string == "m" })
 
-        // Tab leaves the text box without typing a tab: delivery, Discuss (Send is disabled without a seat), To,
-        // and round to the subject again.
+        // Tab leaves the text box without typing a tab: delivery, "Close after sending", Discuss (Send is disabled
+        // without a seat), To, and round to the subject again.
         await Self.tab(window)
         #expect(await Self.until { window.firstResponder === view })
         #expect(editor.string == "m")
-        await Self.tab(window)
-        await Self.tab(window)
-        await Self.tab(window)
+        for _ in 0..<4 { await Self.tab(window) }
         #expect(await Self.until(inSubject))
 
-        // Shift+Tab walks back: To, Discuss, delivery, the text box.
-        for _ in 0..<4 { await Self.tab(window, backward: true) }
+        // Shift+Tab walks back: To, Discuss, "Close after sending", delivery, the text box.
+        for _ in 0..<5 { await Self.tab(window, backward: true) }
         #expect(await Self.until { window.firstResponder === editor })
         #expect(editor.string == "m")
 
@@ -117,6 +118,7 @@ import Testing
     /// A card: its answers, the text box, and the delivery menu that Space and the arrows move.
     func card() async throws {
         let model = AppModel(testHosts: [])
+        model.inbox.drafts.setReply("", for: "w-7")
         let plugin = FakeInboxPlugin(["get": try JSONValue.parse(InboxRecordTests.card), "list": InboxModelTests.listJSON([])])
         await model.inbox.refresh(target: "winbox", client: InboxClient(transport: plugin))
         await model.inbox.select("w-7", client: InboxClient(transport: plugin))
@@ -132,15 +134,24 @@ import Testing
         // Tab to the delivery menu (Send is disabled with no text): Space and the arrows move its choice.
         await Self.tab(window)
         #expect(await Self.until { window.firstResponder === view })
-        #expect(model.inbox.delivery == .queue)
+        #expect(model.inbox.delivery == .steer)
         await Self.press(window, " ", keyCode: 49)
-        #expect(await Self.until { model.inbox.delivery == .steer })
+        #expect(await Self.until { model.inbox.delivery == .queue })
         await Self.press(window, String(Character(UnicodeScalar(NSDownArrowFunctionKey)!)), keyCode: 125, function: true)
         #expect(await Self.until { model.inbox.delivery == .interrupt })
         await Self.press(window, String(Character(UnicodeScalar(NSUpArrowFunctionKey)!)), keyCode: 126, function: true)
-        #expect(await Self.until { model.inbox.delivery == .steer })
+        #expect(await Self.until { model.inbox.delivery == .queue })
 
-        // Shift+Tab from the delivery menu returns to the text box, with no tab typed into it.
+        // Tab to "Close after sending": Space ticks it and ticks it off.
+        await Self.tab(window)
+        #expect(!model.inbox.closeAfterSending)
+        await Self.press(window, " ", keyCode: 49)
+        #expect(await Self.until { model.inbox.closeAfterSending })
+        await Self.press(window, " ", keyCode: 49)
+        #expect(await Self.until { !model.inbox.closeAfterSending })
+
+        // Shift+Tab back past the delivery menu returns to the text box, with no tab typed into it.
+        await Self.tab(window, backward: true)
         await Self.tab(window, backward: true)
         #expect(await Self.until { window.firstResponder === editor })
         #expect(editor.string.isEmpty)

@@ -2,8 +2,8 @@ import Foundation
 import Observation
 import PaseoKit
 
-// The inbox's state: which host carries the `sa-inbox` plugin, the conversations it lists, the one open, and
-// the delivery he picked for the next send. The grouping and the card rules are plain functions so they are
+// The inbox's state: which host carries the `sa-inbox` plugin, the conversations it lists, the one open, his
+// unsent drafts, and the delivery and closing he picked for the next send. The grouping and the card rules are plain functions so they are
 // tested without a daemon; the calls go through `InboxClient`, which tests drive with a fake plugin.
 
 /// A session waiting on him for a permission or an answer, which the client already holds.
@@ -105,11 +105,30 @@ struct InboxGroups: Equatable {
     }
 }
 
-/// The card question he can still answer: the latest message with options that no later answer of his follows.
+/// The card question he can still answer: the latest message with options, while no message of his follows it.
+/// An answer closes the question, and so does a plain reply of his: from then on the conversation is mail. A later
+/// seat message with new options opens a question again.
 func openCardQuestion(_ conversation: InboxConversation) -> InboxMessage? {
     guard let index = conversation.messages.lastIndex(where: { !$0.options.isEmpty }) else { return nil }
-    let answered = conversation.messages[(index + 1)...].contains { $0.isFromOwner && $0.answer != nil }
-    return answered ? nil : conversation.messages[index]
+    let replied = conversation.messages[(index + 1)...].contains { $0.isFromOwner }
+    return replied ? nil : conversation.messages[index]
+}
+
+/// The option an answering message of his chose, from the newest question before it.
+func answeredOption(_ message: InboxMessage, in conversation: InboxConversation) -> InboxOption? {
+    guard let answer = message.answer, let index = conversation.messages.firstIndex(where: { $0.id == message.id }) else { return nil }
+    let question = conversation.messages[..<index].last { !$0.options.isEmpty }
+    return question?.options.first { $0.n == answer }
+}
+
+/// Each message's text with its inline Markdown (code, emphasis, links) parsed and its own line breaks kept.
+nonisolated func inboxMessageText(_ messages: [InboxMessage]) -> [String: AttributedString] {
+    var text: [String: AttributedString] = [:]
+    for m in messages where !m.text.isEmpty {
+        text[m.id] = (try? AttributedString(markdown: m.text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)))
+            ?? AttributedString(m.text)
+    }
+    return text
 }
 
 /// The option a number key or button picks, if the open question has it.
@@ -191,7 +210,7 @@ enum DiscussSource: Equatable, Identifiable {
 
 /// A control in the inbox's detail pane that the keyboard can reach.
 enum InboxFocus: Hashable {
-    case to, subject, text, send, delivery, discuss, done
+    case to, subject, text, send, delivery, closeAfterSending, discuss, done
     case option(Int)
     /// The conversation's message pane, where number keys answer an open card. It is not in the Tab order.
     case messages
@@ -200,21 +219,23 @@ enum InboxFocus: Hashable {
 /// The order Tab walks the detail pane's controls in: visual order, left to right and top to bottom, skipping
 /// controls that are disabled or absent, as AppKit's own Tab order skips them.
 enum InboxTabOrder {
-    /// The new message form: To, subject, text, then the Send button, its delivery menu and Discuss.
+    /// The new message form: To, subject, text, then the Send button, its delivery menu, "Close after sending"
+    /// and Discuss.
     static func write(canSend: Bool, canDiscuss: Bool) -> [InboxFocus] {
         var order: [InboxFocus] = [.to, .subject, .text]
         if canSend { order.append(.send) }
-        order.append(.delivery)
+        order.append(contentsOf: [.delivery, .closeAfterSending])
         if canDiscuss { order.append(.discuss) }
         return order
     }
 
-    /// A conversation: a card's answer buttons above the reply box, then Send, its delivery menu, Discuss and Done.
+    /// A conversation: a card's answer buttons above the reply box, then Send, its delivery menu, "Close after
+    /// sending", Discuss and Done.
     static func conversation(options: [Int], canAnswer: Bool, canSend: Bool, canClose: Bool) -> [InboxFocus] {
         var order: [InboxFocus] = canAnswer ? options.map { .option($0) } : []
         order.append(.text)
         if canSend { order.append(.send) }
-        order.append(contentsOf: [.delivery, .discuss])
+        order.append(contentsOf: [.delivery, .closeAfterSending, .discuss])
         if canClose { order.append(.done) }
         return order
     }
@@ -250,14 +271,38 @@ final class InboxModel {
     var selection: InboxSelection?
     /// The open conversation with its messages.
     private(set) var open: InboxConversation?
-    /// The delivery for the next send. Every successful send puts it back to `.queue`.
-    var delivery: InboxDelivery = .queue
+    /// The open conversation's message text with its inline Markdown parsed, by message id. Set with `open`.
+    private(set) var openText: [String: AttributedString] = [:]
+    /// The delivery for the next send. Every successful send puts it back to the default.
+    var delivery: InboxDelivery = InboxModel.defaultDelivery
+    /// "Close after sending": the next send also closes its conversation. Every successful send turns it off.
+    var closeAfterSending = false
+    /// Unsent text, kept across switching, leaving the inbox and relaunching.
+    let drafts: InboxDrafts
     var showClosed = false
     private(set) var busy = false
     /// Counts ⌘N presses, so the new message form takes the keyboard even when it is already shown.
     private(set) var newMessageRequests = 0
 
     @ObservationIgnored private var lastPoll: Date?
+
+    init(drafts: InboxDrafts = InboxDrafts()) {
+        self.drafts = drafts
+    }
+
+    /// Send joins the seat's running turn: it sees the message within seconds and keeps working.
+    static let defaultDelivery: InboxDelivery = .steer
+
+    /// The last line of a message sent with "Close after sending", so the seat knows not to answer it.
+    static let closingLine = "Ryaan has closed this conversation with this message. Reply only if it is not finished or you need a follow-up."
+
+    /// The text the plugin receives: his text, and the closing line after it when the send closes the conversation.
+    static func outgoingText(_ text: String, closing: Bool) -> String {
+        guard closing else { return text }
+        var body = text
+        while let last = body.last, last.isWhitespace { body.removeLast() }
+        return body.isEmpty ? closingLine : body + "\n\n" + closingLine
+    }
 
     var isShown: Bool { hostId != nil }
 
@@ -285,26 +330,47 @@ final class InboxModel {
     func refresh(target: String?, client: InboxClient?, now: Date = Date()) async {
         guard let target, let client else {
             // No call is made, so the first host to list the plugin is read at once.
-            hostId = nil
-            list = InboxList()
-            open = nil
+            clear()
             return
         }
         lastPoll = now
         do {
             let fresh = try await client.list()
-            if hostId != target { open = nil }
-            hostId = target
-            list = fresh
-            lastError = nil
+            // Each poll assigns only what changed: an equal assignment still redraws every view that reads it.
+            if hostId != target {
+                hide()
+                hostId = target
+            }
+            if list != fresh { list = fresh }
+            if lastError != nil { lastError = nil }
             await reloadOpenIfChanged(client: client)
         } catch {
-            if hostId != target {
-                hostId = nil
-                list = InboxList()
-            }
-            lastError = "\(error)"
+            if hostId != target { clear() }
+            let message = "\(error)"
+            if lastError != message { lastError = message }
         }
+    }
+
+    private func clear() {
+        if hostId != nil { hostId = nil }
+        if list != InboxList() { list = InboxList() }
+        hide()
+    }
+
+    private func hide() {
+        if open != nil { open = nil }
+        if !openText.isEmpty { openText = [:] }
+    }
+
+    /// Shows a conversation the plugin returned, if it is still the one selected and it changed. Its Markdown is
+    /// parsed off the main actor first, so the views only draw.
+    private func show(_ conversation: InboxConversation) async {
+        guard conversation != open else { return }
+        let messages = conversation.messages
+        let text = await Task.detached(priority: .userInitiated) { inboxMessageText(messages) }.value
+        guard selection == .conversation(conversation.id) else { return }
+        open = conversation
+        openText = text
     }
 
     /// ⌘N in the inbox: shows the new message form with the keyboard in its first field.
@@ -322,7 +388,7 @@ final class InboxModel {
         guard let client else { return }
         do {
             let conversation = try await client.get(id)
-            if selection == .conversation(id) { open = conversation }
+            await show(conversation)
             lastError = nil
         } catch {
             lastError = "\(error)"
@@ -334,43 +400,67 @@ final class InboxModel {
         guard case .conversation(let id) = selection else { return }
         let listed = list.conversations.first { $0.id == id }
         guard open?.id != id || listed?.updatedAt != open?.updatedAt || listed?.state != open?.state else { return }
-        if let conversation = try? await client.get(id), selection == .conversation(id) { open = conversation }
+        if let conversation = try? await client.get(id) { await show(conversation) }
     }
 
-    /// Replies in the open conversation with the picked delivery. Returns true when the plugin took it.
-    func reply(_ text: String, client: InboxClient) async -> Bool {
+    /// Sends the open conversation's reply box with the picked delivery, then closes the conversation when "Close
+    /// after sending" is on. Returns true when the plugin took the message, even if the close then failed: the
+    /// conversation stays open with the error shown, and the message is not sent again.
+    func reply(client: InboxClient) async -> Bool {
         guard let id = open?.id else { return false }
-        return await perform { try await client.send(id, text: text, delivery: self.delivery) }
+        let closing = closeAfterSending
+        let text = Self.outgoingText(drafts.reply(id), closing: closing)
+        guard await perform({ try await client.send(id, text: text, delivery: self.delivery) }) else { return false }
+        drafts.setReply("", for: id)
+        if closing { _ = await perform(resetsChoices: false) { try await client.close(id) } }
+        return true
     }
 
-    /// Starts a conversation with a seat. Returns true when the plugin took it.
-    func write(seat: String, subject: String, text: String, client: InboxClient) async -> Bool {
-        await perform { try await client.write(seat: seat, subject: subject, text: text, delivery: self.delivery) }
+    /// Starts a conversation from the new message form, closing it at once when "Close after sending" is on.
+    /// Returns true when the plugin took the message.
+    func write(client: InboxClient) async -> Bool {
+        let draft = drafts.newMessage
+        let closing = closeAfterSending
+        let subject = draft.subject.trimmingCharacters(in: .whitespacesAndNewlines)
+        let text = Self.outgoingText(draft.text, closing: closing)
+        guard await perform({ try await client.write(seat: draft.seat, subject: subject, text: text, delivery: self.delivery) })
+        else { return false }
+        drafts.setNewMessage(InboxNewMessageDraft())
+        // The send opened the new conversation.
+        if closing, let started = open?.id { _ = await perform(resetsChoices: false) { try await client.close(started) } }
+        return true
     }
 
-    /// Answers the open card with an option and an optional note.
-    func answer(_ option: Int, note: String, client: InboxClient) async -> Bool {
+    /// Answers the open card with an option, and the reply box as an optional note.
+    func answer(_ option: Int, client: InboxClient) async -> Bool {
         guard let open, cardOption(option, in: open) != nil else { return false }
-        let note = note.trimmingCharacters(in: .whitespacesAndNewlines)
-        return await perform { try await client.answer(open.id, option: option, note: note.isEmpty ? nil : note, delivery: self.delivery) }
+        let note = drafts.reply(open.id).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard await perform({ try await client.answer(open.id, option: option, note: note.isEmpty ? nil : note, delivery: self.delivery) })
+        else { return false }
+        drafts.setReply("", for: open.id)
+        return true
     }
 
     /// Done: closes the open conversation.
     func close(client: InboxClient) async -> Bool {
         guard let id = open?.id else { return false }
-        return await perform(resetsDelivery: false) { try await client.close(id) }
+        return await perform(resetsChoices: false) { try await client.close(id) }
     }
 
-    /// Runs one call that returns the changed conversation, shows it and puts it at the top of the list.
-    private func perform(resetsDelivery: Bool = true, _ call: () async throws -> InboxConversation) async -> Bool {
+    /// Runs one call that returns the changed conversation, shows it and puts it at the top of the list. A send
+    /// puts the delivery and "Close after sending" back to their defaults; a failed call keeps them for the retry.
+    private func perform(resetsChoices: Bool = true, _ call: () async throws -> InboxConversation) async -> Bool {
         busy = true
         defer { busy = false }
         do {
             let conversation = try await call()
-            open = conversation
             selection = .conversation(conversation.id)
+            await show(conversation)
             upsert(conversation)
-            if resetsDelivery { delivery = .queue }
+            if resetsChoices {
+                delivery = Self.defaultDelivery
+                closeAfterSending = false
+            }
             lastError = nil
             return true
         } catch {

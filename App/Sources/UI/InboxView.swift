@@ -128,6 +128,9 @@ private struct InboxListPane: View {
                                 .background(Theme.surface2, in: RoundedRectangle(cornerRadius: 4))
                         }
                         Spacer(minLength: 4)
+                        if model.inbox.drafts.conversationsWithDrafts.contains(c.id) {
+                            Text("draft").font(.ui(size: 11)).foregroundStyle(Theme.accent)
+                        }
                         if let at = c.updatedAt { InboxTime(date: at).font(.ui(size: 11)).foregroundStyle(Theme.muted) }
                     }
                     Text(c.subject).font(.ui(size: 13)).lineLimit(1)
@@ -221,8 +224,12 @@ private struct InboxConversationView: View {
     let conversation: InboxConversation
     @Environment(AppModel.self) private var model
     @Environment(\.inboxDiscuss) private var discuss
-    @State private var text = ""
     @FocusState private var focus: InboxFocus?
+    /// Opens at the newest message. While he is at the bottom, messages the poll brings keep it there; once he
+    /// scrolls up, they leave his place alone. `TimelineBottomFollow` keeps `following`.
+    @State private var position = ScrollPosition(idType: String.self, edge: .bottom)
+    @State private var following = true
+    private static let bottomID = "inbox-bottom"
 
     var body: some View {
         let question = openCardQuestion(conversation)
@@ -243,21 +250,30 @@ private struct InboxConversationView: View {
             Rectangle().fill(Theme.borderAccent).frame(height: 1)
 
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 18) {
+                LazyVStack(alignment: .leading, spacing: 14) {
+                    Color.clear.frame(height: 6)
                     ForEach(conversation.messages) { m in
-                        InboxMessageView(message: m, conversation: conversation, open: m.id == question?.id)
+                        InboxMessageView(message: m, conversation: conversation, open: m.id == question?.id,
+                                         text: model.inbox.openText[m.id])
+                            .modifier(InboxColumn())
                     }
+                    Color.clear.frame(height: 6).id(Self.bottomID)
                 }
-                .padding(20)
-                .frame(maxWidth: Theme.chatMaxWidth, alignment: .leading)
-                .frame(maxWidth: .infinity)
+                .scrollTargetLayout()
             }
-            .defaultScrollAnchor(.bottom)
+            .scrollPosition($position)
+            .defaultScrollAnchor(.bottom, for: .initialOffset)
+            .defaultScrollAnchor(.bottom, for: .alignment)
+            .modifier(TimelineBottomFollow(following: $following, position: $position, enabled: true, bottomID: Self.bottomID))
             // The message pane takes the keyboard when a card question is open, so its number keys answer it.
             .focusable()
             .focused($focus, equals: .messages)
             .focusEffectDisabled()
-            .onAppear { if question != nil { focus = .messages } }
+            .onAppear {
+                if question != nil { focus = .messages }
+                // Opening a conversation shows its newest message: one scroll, from the opening.
+                scrollToNewest()
+            }
 
             Rectangle().fill(Theme.borderAccent).frame(height: 1)
             composer(question: question)
@@ -271,19 +287,29 @@ private struct InboxConversationView: View {
         .inboxKeyboard($focus, focused: focused, order: tabOrder(question: question), press: press, step: step)
     }
 
-    private var canSend: Bool { !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !model.inbox.busy }
+    /// The reply box, kept as this conversation's draft in the store.
+    private var text: Binding<String> {
+        let drafts = model.inbox.drafts
+        let id = conversation.id
+        return Binding(get: { drafts.reply(id) }, set: { drafts.setReply($0, for: id) })
+    }
+
+    private var canSend: Bool {
+        !model.inbox.drafts.reply(conversation.id).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !model.inbox.busy
+    }
 
     private func tabOrder(question: InboxMessage?) -> [InboxFocus] {
         InboxTabOrder.conversation(options: question?.options.map(\.n) ?? [], canAnswer: !model.inbox.busy, canSend: canSend,
                                    canClose: conversation.state != .closed && !model.inbox.busy)
     }
 
-    /// Space on a focused control: presses a button, or moves the delivery menu to its next choice.
+    /// Space on a focused control: presses a button or the checkbox, or moves the delivery menu to its next choice.
     private func press(_ target: InboxFocus) -> Bool {
         switch target {
         case .option(let n): answer(n)
         case .send: if canSend { reply() } else { return false }
         case .delivery: model.inbox.delivery = cycledChoice(InboxDelivery.allCases, from: model.inbox.delivery, by: 1)
+        case .closeAfterSending: model.inbox.closeAfterSending.toggle()
         case .discuss: discuss(.conversation(id: conversation.id, subject: conversation.subject))
         case .done: close()
         case .to, .subject, .text, .messages: return false
@@ -316,13 +342,13 @@ private struct InboxConversationView: View {
                         .font(.ui(size: 11)).foregroundStyle(Theme.extraMuted).lineLimit(1)
                 }
             }
-            InboxTextBox(text: $text, placeholder: question == nil
+            InboxTextBox(text: text, placeholder: question == nil
                 ? String(localized: "Reply to \(conversation.seat)…", bundle: AppBuild.resources)
                 : String(localized: "Reply to \(conversation.seat), or a note for your answer…", bundle: AppBuild.resources),
                 focus: $focus)
             HStack(spacing: 10) {
-                InboxSendControl(delivery: $inbox.delivery, enabled: !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-                                 busy: model.inbox.busy, focus: $focus) { reply() }
+                InboxSendControl(delivery: $inbox.delivery, closeAfterSending: $inbox.closeAfterSending,
+                                 enabled: canSend, busy: model.inbox.busy, focus: $focus) { reply() }
                 Button("Discuss…") { discuss(.conversation(id: conversation.id, subject: conversation.subject)) }
                     .help("Start a separate session about this; the seat is not interrupted")
                     .focusable()
@@ -342,16 +368,21 @@ private struct InboxConversationView: View {
 
     private var client: InboxClient? { model.inboxClient() }
 
+    /// The conversation's one programmatic scroll, to the bottom marker. It is issued from an event (the opening,
+    /// a send), never from a layout or geometry callback.
+    private func scrollToNewest() {
+        following = true
+        position.scrollTo(id: Self.bottomID, anchor: .bottom)
+    }
+
     private func reply() {
         guard let client else { return }
-        let sent = text
-        Task { if await model.inbox.reply(sent, client: client) { text = "" } }
+        Task { if await model.inbox.reply(client: client) { scrollToNewest() } }
     }
 
     private func answer(_ n: Int) {
         guard let client else { return }
-        let note = text
-        Task { if await model.inbox.answer(n, note: note, client: client) { text = "" } }
+        Task { if await model.inbox.answer(n, client: client) { scrollToNewest() } }
     }
 
     private func close() {
@@ -360,25 +391,60 @@ private struct InboxConversationView: View {
     }
 }
 
+/// The reading column, applied per row so the scroll targets span the full width, as `ReadingColumn` does for the
+/// session timeline.
+private struct InboxColumn: ViewModifier {
+    func body(content: Content) -> some View {
+        content
+            .frame(maxWidth: Theme.chatMaxWidth, alignment: .leading)
+            .padding(.horizontal, 20)
+            .frame(maxWidth: .infinity)
+    }
+}
+
+/// One message. His sit on the right and everyone else's on the left, each side in its own tint, as in a messaging
+/// app; a sender that is not a seat, such as a health read, sits left too. A card's question keeps its full-width
+/// layout.
 private struct InboxMessageView: View {
     let message: InboxMessage
     let conversation: InboxConversation
     /// The card question still waiting for his answer.
     let open: Bool
+    /// The message's text with its Markdown parsed, from the store.
+    let text: AttributedString?
     @Environment(AppModel.self) private var model
 
     var body: some View {
+        if !message.options.isEmpty {
+            content.frame(maxWidth: .infinity, alignment: .leading)
+        } else {
+            let mine = message.isFromOwner
+            VStack(alignment: mine ? .trailing : .leading, spacing: 3) {
+                HStack(spacing: 0) {
+                    if mine { Spacer(minLength: 80) }
+                    content
+                        .padding(.horizontal, 12).padding(.vertical, 9)
+                        .background(mine ? Theme.surface2 : Theme.surface1, in: RoundedRectangle(cornerRadius: 12))
+                    if !mine { Spacer(minLength: 80) }
+                }
+                if mine, let receipt = message.receipt { InboxReceiptMark(receipt: receipt) }
+            }
+            .frame(maxWidth: .infinity, alignment: mine ? .trailing : .leading)
+        }
+    }
+
+    private var content: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 6) {
                 Text(message.isFromOwner ? String(localized: "You", bundle: AppBuild.resources) : message.from)
                     .font(.ui(size: 13, weight: .medium))
                 if let at = message.at { InboxTime(date: at).font(.ui(size: 11)).foregroundStyle(Theme.muted) }
-                if let d = message.delivery, d != .queue {
-                    Text(d.sentLabel).font(.ui(size: 11)).foregroundStyle(Theme.muted)
+                if let label = message.delivery?.sentLabel {
+                    Text(label).font(.ui(size: 11)).foregroundStyle(Theme.muted)
                 }
             }
             if !message.text.isEmpty {
-                Text(inlineMarkdown(message.text)).font(.ui(size: Theme.content)).textSelection(.enabled)
+                Text(text ?? AttributedString(message.text)).font(.ui(size: Theme.content)).textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
             }
             if !message.options.isEmpty {
@@ -399,8 +465,7 @@ private struct InboxMessageView: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             if let a = message.answer {
-                let option = conversation.messages.last { !$0.options.isEmpty }?.options.first { $0.n == a }
-                Text(option.map { String(localized: "Answered \(a): \($0.text)", bundle: AppBuild.resources) }
+                Text(answeredOption(message, in: conversation).map { String(localized: "Answered \(a): \($0.text)", bundle: AppBuild.resources) }
                      ?? String(localized: "Answered \(a)", bundle: AppBuild.resources))
                     .font(.ui(size: 12, weight: .medium)).foregroundStyle(Theme.accent)
             }
@@ -412,47 +477,62 @@ private struct InboxMessageView: View {
                 .help("Open as a file tab")
             }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
-/// Inline Markdown (code, emphasis, links) with the text's own line breaks kept.
-private func inlineMarkdown(_ text: String) -> AttributedString {
-    (try? AttributedString(markdown: text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(text)
+/// Under a message of his: "waiting" while the daemon holds it for the seat's turn to end, "seen" and the time
+/// once it entered the seat's session. A message without the field has no mark.
+private struct InboxReceiptMark: View {
+    let receipt: InboxReceipt
+
+    var body: some View {
+        HStack(spacing: 4) {
+            switch receipt {
+            case .waiting:
+                Text("waiting")
+            case .seen(let at):
+                Text("seen")
+                InboxTime(date: at)
+            }
+        }
+        .font(.ui(size: 11)).foregroundStyle(Theme.muted)
+        .padding(.horizontal, 4)
+    }
 }
 
 extension InboxDelivery {
-    /// The Send button's title for this delivery.
+    /// The Send button's title, and the delivery menu's item, for this delivery.
     var buttonTitle: String {
         switch self {
-        case .queue: String(localized: "Send", bundle: AppBuild.resources)
-        case .steer: String(localized: "Send now", bundle: AppBuild.resources)
-        case .interrupt: String(localized: "Interrupt and send", bundle: AppBuild.resources)
+        case .steer: String(localized: "Send", bundle: AppBuild.resources)
+        case .queue: String(localized: "Send when it's free", bundle: AppBuild.resources)
+        case .interrupt: String(localized: "Interrupt", bundle: AppBuild.resources)
         }
     }
 
-    /// The choice in the delivery menu, in plain words.
-    var menuTitle: String {
+    /// What the delivery does, in the Send button's tooltip.
+    var explanation: String {
         switch self {
-        case .queue: String(localized: "Send when its turn ends", bundle: AppBuild.resources)
-        case .steer: String(localized: "Send now: joins the running turn, cancels nothing", bundle: AppBuild.resources)
-        case .interrupt: String(localized: "Interrupt: stops the running turn and starts on this", bundle: AppBuild.resources)
+        case .steer: String(localized: "The seat sees it within seconds and keeps working", bundle: AppBuild.resources)
+        case .queue: String(localized: "Held until the seat's turn ends", bundle: AppBuild.resources)
+        case .interrupt: String(localized: "Stops the seat's work and starts on this", bundle: AppBuild.resources)
         }
     }
 
-    /// How a sent message of his went, beside its time.
-    var sentLabel: String {
+    /// How a sent message of his went, beside its time; nothing for the default.
+    var sentLabel: String? {
         switch self {
+        case .steer: nil
         case .queue: String(localized: "queued", bundle: AppBuild.resources)
-        case .steer: String(localized: "sent into the turn", bundle: AppBuild.resources)
         case .interrupt: String(localized: "interrupted the turn", bundle: AppBuild.resources)
         }
     }
 }
 
-/// The Send button with the delivery picked beside it. ⌘↵ sends.
+/// The Send button with the delivery picked beside it, then "Close after sending". ⌘↵ sends.
 private struct InboxSendControl: View {
     @Binding var delivery: InboxDelivery
+    @Binding var closeAfterSending: Bool
     let enabled: Bool
     let busy: Bool
     var focus: FocusState<InboxFocus?>.Binding
@@ -464,13 +544,13 @@ private struct InboxSendControl: View {
                 .keyboardShortcut(.return, modifiers: .command)
                 .buttonStyle(.borderedProminent).tint(delivery == .interrupt ? Theme.destructive : Theme.accent)
                 .disabled(!enabled || busy)
-                .help(delivery.menuTitle + " (⌘↩)")
+                .help(delivery.explanation + " (⌘↩)")
                 .focusable()
                 .focused(focus, equals: .send)
             Menu {
                 ForEach(InboxDelivery.allCases, id: \.self) { d in
                     Button { delivery = d } label: {
-                        if d == delivery { Label(d.menuTitle, systemImage: "checkmark") } else { Text(d.menuTitle) }
+                        if d == delivery { Label(d.buttonTitle, systemImage: "checkmark") } else { Text(d.buttonTitle) }
                     }
                 }
             } label: {
@@ -481,6 +561,12 @@ private struct InboxSendControl: View {
             .accessibilityLabel("Delivery")
             .focusable()
             .focused(focus, equals: .delivery)
+            Toggle("Close after sending", isOn: $closeAfterSending)
+                .toggleStyle(.checkbox)
+                .help("Also close the conversation; the seat is told to reply only if something is unfinished")
+                .padding(.leading, 8)
+                .focusable()
+                .focused(focus, equals: .closeAfterSending)
         }
     }
 }
@@ -544,9 +630,6 @@ extension View {
 struct InboxWriteView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.inboxDiscuss) private var discuss
-    @State private var seat = ""
-    @State private var subject = ""
-    @State private var text = ""
     @FocusState private var focus: InboxFocus?
 
     var body: some View {
@@ -556,17 +639,18 @@ struct InboxWriteView: View {
         VStack(alignment: .leading, spacing: 12) {
             Text("New message").font(.ui(size: 17, weight: .medium))
             // The pop-up keeps its own width; a wider frame around it would centre it and leave space before "To".
-            Picker("To", selection: $seat) {
+            Picker("To", selection: field(\.seat)) {
                 Text("Choose a seat").tag("")
                 ForEach(model.inbox.list.seats) { s in Text(s.name).tag(s.name) }
             }
             .focusable()
             .focused($focus, equals: .to)
-            TextField("Subject", text: $subject).textFieldStyle(.roundedBorder).font(.ui(size: Theme.base))
+            TextField("Subject", text: field(\.subject)).textFieldStyle(.roundedBorder).font(.ui(size: Theme.base))
                 .focused($focus, equals: .subject)
-            InboxTextBox(text: $text, placeholder: String(localized: "Message", bundle: AppBuild.resources), focus: $focus, minHeight: 160)
+            InboxTextBox(text: field(\.text), placeholder: String(localized: "Message", bundle: AppBuild.resources), focus: $focus, minHeight: 160)
             HStack(spacing: 10) {
-                InboxSendControl(delivery: $inbox.delivery, enabled: hasMessage, busy: model.inbox.busy, focus: $focus) { send() }
+                InboxSendControl(delivery: $inbox.delivery, closeAfterSending: $inbox.closeAfterSending,
+                                 enabled: hasMessage, busy: model.inbox.busy, focus: $focus) { send() }
                 Button("Discuss…") { startDiscussion() }
                     .disabled(trimmedSubject.isEmpty)
                     .help("Start a discussion about this subject without writing to a seat")
@@ -587,23 +671,36 @@ struct InboxWriteView: View {
         .onChange(of: model.inbox.newMessageRequests) { focus = .to }
     }
 
-    private var trimmedSubject: String { subject.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var draft: InboxNewMessageDraft { model.inbox.drafts.newMessage }
+
+    /// One field of the form, kept as the new message draft.
+    private func field(_ key: WritableKeyPath<InboxNewMessageDraft, String>) -> Binding<String> {
+        let drafts = model.inbox.drafts
+        return Binding(get: { drafts.newMessage[keyPath: key] }, set: { value in
+            var changed = drafts.newMessage
+            changed[keyPath: key] = value
+            drafts.setNewMessage(changed)
+        })
+    }
+
+    private var trimmedSubject: String { draft.subject.trimmingCharacters(in: .whitespacesAndNewlines) }
 
     private var hasMessage: Bool {
-        !seat.isEmpty && !trimmedSubject.isEmpty && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        !draft.seat.isEmpty && !trimmedSubject.isEmpty && !draft.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     private var seatChoices: [String] { [""] + model.inbox.list.seats.map(\.name) }
 
     private func startDiscussion() {
-        discuss(.subject(trimmedSubject, seat: seat.isEmpty ? nil : seat))
+        discuss(.subject(trimmedSubject, seat: draft.seat.isEmpty ? nil : draft.seat))
     }
 
-    /// Space on a focused control: presses a button, or moves a pop-up to its next choice.
+    /// Space on a focused control: presses a button or the checkbox, or moves a pop-up to its next choice.
     private func press(_ target: InboxFocus) -> Bool {
         switch target {
-        case .to: seat = cycledChoice(seatChoices, from: seat, by: 1)
+        case .to: field(\.seat).wrappedValue = cycledChoice(seatChoices, from: draft.seat, by: 1)
         case .delivery: model.inbox.delivery = cycledChoice(InboxDelivery.allCases, from: model.inbox.delivery, by: 1)
+        case .closeAfterSending: model.inbox.closeAfterSending.toggle()
         case .send: if hasMessage && !model.inbox.busy { send() } else { return false }
         case .discuss: if trimmedSubject.isEmpty { return false } else { startDiscussion() }
         case .subject, .text, .done, .option, .messages: return false
@@ -614,7 +711,7 @@ struct InboxWriteView: View {
     /// The arrow keys on a focused pop-up move its choice.
     private func step(_ target: InboxFocus, by offset: Int) -> Bool {
         switch target {
-        case .to: seat = cycledChoice(seatChoices, from: seat, by: offset)
+        case .to: field(\.seat).wrappedValue = cycledChoice(seatChoices, from: draft.seat, by: offset)
         case .delivery: model.inbox.delivery = cycledChoice(InboxDelivery.allCases, from: model.inbox.delivery, by: offset)
         default: return false
         }
@@ -623,12 +720,7 @@ struct InboxWriteView: View {
 
     private func send() {
         guard let client = model.inboxClient() else { return }
-        let (to, about, body) = (seat, subject.trimmingCharacters(in: .whitespacesAndNewlines), text)
-        Task {
-            if await model.inbox.write(seat: to, subject: about, text: body, client: client) {
-                seat = ""; subject = ""; text = ""
-            }
-        }
+        Task { _ = await model.inbox.write(client: client) }
     }
 }
 

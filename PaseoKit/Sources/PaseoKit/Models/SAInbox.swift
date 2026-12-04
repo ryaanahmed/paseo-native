@@ -34,14 +34,22 @@ public enum SAInbox {
     public static let ownerSender = "ryaan"
 }
 
-/// How a message reaches a seat that may be mid-turn.
+/// How a message reaches a seat that may be mid-turn. The cases are in the order the delivery menu lists them.
 public enum InboxDelivery: String, Sendable, CaseIterable {
-    /// Held until the seat's turn ends. The default.
-    case queue
-    /// Enters the running turn at its next step; cancels nothing.
+    /// Enters the running turn at its next step; cancels nothing. The client's default.
     case steer
+    /// Held until the seat's turn ends.
+    case queue
     /// Cuts the running turn and starts one with the message.
     case interrupt
+}
+
+/// Whether a message of his has reached the seat's session, from the message's `deliveredAt`.
+public enum InboxReceipt: Sendable, Equatable {
+    /// `deliveredAt` is null: the daemon holds the message until the seat's turn ends.
+    case waiting
+    /// The message entered the seat's session at this time.
+    case seen(Date)
 }
 
 public struct InboxOption: Sendable, Equatable {
@@ -63,6 +71,8 @@ public struct InboxMessage: Sendable, Identifiable, Equatable {
     public let recommendation: String?
     /// The option number on his answering message.
     public let answer: Int?
+    /// On his messages; nil when the plugin sent no `deliveredAt`, as for a message stored before the field existed.
+    public let receipt: InboxReceipt?
 
     public var isFromOwner: Bool { from == SAInbox.ownerSender }
 
@@ -80,6 +90,12 @@ public struct InboxMessage: Sendable, Identifiable, Equatable {
         }
         recommendation = v["recommendation"]?.stringValue
         answer = v["answer"]?.doubleValue.flatMap { Int(exactly: $0) }
+        // Absent, null and a time are three different marks.
+        switch v["deliveredAt"] {
+        case .none: receipt = nil
+        case .some(.null): receipt = .waiting
+        case .some(let value): receipt = value.dateValue.map(InboxReceipt.seen)
+        }
     }
 }
 
