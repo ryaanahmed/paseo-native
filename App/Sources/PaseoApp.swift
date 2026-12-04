@@ -118,7 +118,43 @@ struct AppCommands: Commands {
         #endif
     }
 
+    #if os(macOS)
+    /// View menu: the pages and filters the sidebar's filter row held before it moved here.
+    private func sidebar(_ command: SidebarCommand) {
+        command.run(model, sheets: .init(settings: { post(.openSettings) }, addMachine: {}))
+    }
+
+    @ViewBuilder private var sidebarViewItems: some View {
+        Button("会话历史") { sidebar(.open(.history)) }.keyboardShortcut("y", modifiers: .command)
+        Button("计划任务") { sidebar(.open(.schedules)) }
+        Button("会话总览") { sidebar(.open(.overview)) }
+        Menu("Hosts") {
+            Toggle("全部主机", isOn: Binding(get: { model.hostFilter == nil }, set: { _ in sidebar(.showHost(nil)) }))
+            Divider()
+            ForEach(model.hosts) { h in
+                Toggle(h.label, isOn: Binding(get: { model.hostFilter == h.id }, set: { _ in sidebar(.showHost(h.id)) }))
+            }
+        }
+        // Its own view: it reads the sidebar's content, which changes far more often than the rest of the menu bar.
+        SidebarProjectsMenu(model: model)
+        let labels = model.allLabels
+        if !labels.isEmpty {
+            Menu("按标签筛选") {
+                ForEach(labels) { l in
+                    Toggle(l.name, isOn: Binding(get: { model.labelFilter.contains(l.id) }, set: { _ in sidebar(.toggleLabel(l.id)) }))
+                }
+                Toggle("无标签", isOn: Binding(get: { model.labelFilter.contains("") }, set: { _ in sidebar(.toggleLabel("")) }))
+                Divider()
+                Button("清除筛选") { sidebar(.clearLabels) }.disabled(model.labelFilter.isEmpty)
+            }
+        }
+    }
+    #endif
+
     var body: some Commands {
+        #if DEBUG
+        let _ = SidebarLayoutCounters.commandsCount += 1
+        #endif
         CommandGroup(replacing: .newItem) {
             // In the inbox ⌘N writes a new message; everywhere else it starts a new chat.
             if model.newItemAction == .newMessage {
@@ -134,11 +170,17 @@ struct AppCommands: Commands {
             Button("显示/隐藏侧栏") { post(.toggleSidebar) }.keyboardShortcut("b", modifiers: .command)
             Button("显示/隐藏右栏") { tab(.toggleExplorer) }.keyboardShortcut("e", modifiers: .command)
             Button("切换主题（跟随系统 / 浅色 / 深色）") { post(.cycleAppearance) }.keyboardShortcut("t", modifiers: [.command, .option])
+            #if os(macOS)
+            Divider()
+            sidebarViewItems
+            #endif
         }
         CommandMenu("前往") {
             Button("命令面板…") { post(.openCommandPalette) }.keyboardShortcut("k", modifiers: .command)
             Button("搜索文件…") { post(.searchFiles) }.keyboardShortcut("p", modifiers: .command)
+            #if os(iOS)
             Button("会话历史") { model.destination = .history }.keyboardShortcut("y", modifiers: .command)
+            #endif
             Button("项目") { model.destination = .projects }.keyboardShortcut("p", modifiers: [.command, .option])
             #if os(macOS)
             Button("Inbox") { model.openInbox() }.keyboardShortcut("i", modifiers: .command).disabled(!model.inbox.isShown)
@@ -162,6 +204,9 @@ struct AppCommands: Commands {
         }
         CommandGroup(replacing: .help) {
             Button("键盘快捷键") { post(.showShortcuts) }.keyboardShortcut("/", modifiers: .command)
+            #if os(macOS)
+            Link("Paseo 官网", destination: URL(string: "https://paseo.sh")!)
+            #endif
         }
         CommandMenu("标签") {
             Button("新会话标签") { tab(.newAgent) }.keyboardShortcut("a", modifiers: [.command, .shift])

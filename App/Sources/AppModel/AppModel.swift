@@ -157,6 +157,23 @@ struct SidebarContent: Equatable {
     var newSessionTargets: [String: [NewSessionTarget]] = [:]
     /// Each machine's project that a project group's 「Edit project」 names, by group id.
     var editableProjects: [String: [EditableProject]] = [:]
+    /// What the hidden projects took out of the groups, for the line that says so.
+    var hidden = Hidden()
+    /// Every project the sidebar can show, hidden or not, by name: the Projects menus list these.
+    var projects: [ProjectEntry] = []
+
+    struct Hidden: Equatable {
+        /// Hidden projects that exist; an id stored for a project that has gone is not counted.
+        var projects = 0
+        /// Rows left out because their project is hidden whose sessions wait on him (`AppModel.isWaiting`).
+        var needsYou = 0
+    }
+
+    /// A project group by its id ("project:" + group name) and the name it shows.
+    struct ProjectEntry: Equatable, Identifiable {
+        let id: String
+        let name: String
+    }
 
     /// One machine's place to start a session in a project group: its most recent workspace of the group, else its
     /// project of the same name, whose main directory gets a workspace.
@@ -259,6 +276,9 @@ final class AppModel {
     @ObservationIgnored let waitingCountLoop = WindowLoop()
     /// The sidebar's content while a sidebar keeps it; nil while none does. A view reads it through `sidebar`.
     private(set) var sidebarContent: SidebarContent?
+    /// The content's project list, kept apart so the Projects menus read only it: a session's status changing gives
+    /// an equal list, which this skips, so the menus do not run again. Nil while no sidebar keeps the content.
+    private(set) var keptSidebarProjects: [SidebarContent.ProjectEntry]?
     @ObservationIgnored let sidebarLoop = WindowLoop()
     /// What the whole-table derivations cost the main thread, for the log.
     @ObservationIgnored let derivationCost = DerivationCost()
@@ -322,6 +342,11 @@ final class AppModel {
     /// 侧边栏里展开了子会话的行（顶层行用 rowKey，子会话行用 "serverId|agentId"），本机记住
     var expandedSessionRows: Set<String> = Set(AppDefaults.store.stringArray(forKey: "expandedSessionRows") ?? []) {
         didSet { AppDefaults.store.set(Array(expandedSessionRows), forKey: "expandedSessionRows") }
+    }
+    /// Project groups (`SessionGroup.id`) the sidebar leaves out; nothing in them is removed or archived, and every
+    /// other list still shows them. Kept on this Mac only.
+    var hiddenProjects: Set<String> = Set(AppDefaults.store.stringArray(forKey: "sidebar.hiddenProjects") ?? []) {
+        didSet { AppDefaults.store.set(hiddenProjects.sorted(), forKey: "sidebar.hiddenProjects") }
     }
     /// Messages waiting for the current turn to end, per agent (client-side, like the official queue track).
     var queue: [String: [QueuedMessage]] = [:]
@@ -536,8 +561,56 @@ final class AppModel {
     /// The sidebar's groups and the lookups its rows use, made in one pass over every visible host's sessions.
     func makeSidebar() -> SidebarContent {
         let auto = autoProjectAliases
-        var content = SidebarContent(groups: groups(auto: auto), autoAliases: auto, workspaceSessions: sidebarSessionIndex(),
+        let all = groups(auto: auto)
+
+        // Every project the groups could show, hidden or not: each visible machine's projects and each row's project.
+        var names = Set<String>()
+        for h in visibleHosts {
+            for project in h.projects.values { names.insert(groupName(h.id, project.displayName, auto: auto)) }
+        }
+        var rowProject: [String: String] = [:]
+        for group in all {
+            if case .project = group.kind { names.insert(group.name); continue }
+            for row in group.rows {
+                guard let h = host(row.serverId) else { continue }
+                let name = groupName(h.id, projectName(of: row.agent, in: h), auto: auto)
+                rowProject[row.serverId + "|" + row.agent.id] = name
+                names.insert(name)
+            }
+        }
+        let projects = names.sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+            .map { SidebarContent.ProjectEntry(id: "project:" + $0, name: $0) }
+
+        // Leave out hidden project groups, and hidden projects' rows in the pinned and status groups.
+        var shown: [SessionGroup] = []
+        var hidden = SidebarContent.Hidden()
+        hidden.projects = projects.filter { hiddenProjects.contains($0.id) }.count
+        for group in all {
+            if case .project = group.kind {
+                if hiddenProjects.contains(group.id) {
+                    hidden.needsYou += group.rows.filter { Self.isWaiting($0.bucket) }.count
+                } else {
+                    shown.append(group)
+                }
+                continue
+            }
+            var kept = group
+            kept.rows = []
+            for row in group.rows {
+                let project = rowProject[row.serverId + "|" + row.agent.id].map { "project:" + $0 }
+                if let project, hiddenProjects.contains(project) {
+                    if Self.isWaiting(row.bucket) { hidden.needsYou += 1 }
+                } else {
+                    kept.rows.append(row)
+                }
+            }
+            if !kept.rows.isEmpty { shown.append(kept) }
+        }
+
+        var content = SidebarContent(groups: shown, autoAliases: auto, workspaceSessions: sidebarSessionIndex(),
                                      activities: sidebarActivityIndex(), unread: sidebarUnreadIndex())
+        content.hidden = hidden
+        content.projects = projects
         addProjectActions(to: &content)
         return content
     }
@@ -585,12 +658,17 @@ final class AppModel {
             guard let self else { return }
             await followDerivation(self.makeSidebar, refresh: self.navigationRefresh, cost: self.derivationCost) { content in
                 self.sidebarContent = content
+                self.keptSidebarProjects = content.projects
                 // Writes only the unobserved remembered order, so it starts no derivation.
                 self.rememberManualOrder(content.groups)
             }
             self.sidebarContent = nil
+            self.keptSidebarProjects = nil
         }
     }
+
+    /// Every project the sidebar can show, for the Projects menus: kept by the sidebar on screen, else made now.
+    var sidebarProjects: [SidebarContent.ProjectEntry] { keptSidebarProjects ?? makeSidebar().projects }
 
     var visibleHosts: [HostStore] { hosts.filter { hostFilter == nil || $0.id == hostFilter } }
 
@@ -1423,9 +1501,10 @@ final class AppModel {
     var debugSheet: String?
     var debugHostTab: String?
 
-    /// Every top-level session in sidebar order (for ⌘1…9 and ⌘[ / ⌘]).
+    /// Every top-level session in sidebar order (for ⌘1…9 and ⌘[ / ⌘]). The sidebar's own content, so a session in a
+    /// hidden project is skipped as the sidebar skips it.
     var orderedSessions: [AgentRef] {
-        groups.flatMap { g in g.rows.map { AgentRef(serverId: $0.serverId, agentId: $0.agent.id) } }
+        sidebar.groups.flatMap { g in g.rows.map { AgentRef(serverId: $0.serverId, agentId: $0.agent.id) } }
     }
 
     func step(_ delta: Int) {

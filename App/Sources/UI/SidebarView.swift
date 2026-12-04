@@ -1,5 +1,5 @@
-// Sidebar: title, search, host filter with destination icons, sessions under light project headers,
-// floating Liquid Glass footer capsules.
+// Sidebar: sessions under light project headers. On the Mac, Inbox and Seats lead, a line says when a filter is on,
+// and one gear holds the rest. The phone and iPad keep the title, search, filter row and footer capsules.
 
 import PaseoKit
 import SwiftUI
@@ -69,6 +69,7 @@ struct SidebarView: View {
         let groups = content.groups
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
+                #if os(iOS)
                 if !titleInToolbar {
                     appTitle(size: 26)
                         .padding(.horizontal, 16)
@@ -81,6 +82,11 @@ struct SidebarView: View {
                     .padding(.bottom, 8)
 
                 filterBar.padding(.bottom, 2)
+                #else
+                // The title, search and filter row live in the menu bar and Settings; this says when a filter or a
+                // hidden project leaves rows out.
+                SidebarFilterLine(hidden: content.hidden)
+                #endif
 
                 #if os(macOS)
                 // The Inbox and Seats lead the Strength Architect project; above the projects while no group holds the seats.
@@ -219,6 +225,7 @@ struct SidebarView: View {
 
     // MARK: Filter bar
 
+    /// The phone and iPad's host filter, destination icons and grouping menu; the Mac has these in its menu bar.
     private var filterBar: some View {
         HStack(spacing: 4) {
             Menu {
@@ -241,11 +248,11 @@ struct SidebarView: View {
             if !hiddenNav.contains("schedules") { navIcon("calendar", String(localized: "计划任务", bundle: AppBuild.resources), .schedules) }
             navIcon("square.grid.2x2", String(localized: "会话总览", bundle: AppBuild.resources), .overview)
             Menu {
-                Picker("分组", selection: Binding(get: { model.grouping }, set: { model.grouping = $0 })) {
+                Picker("分组", selection: SidebarOrderSettings.grouping(model)) {
                     ForEach(SidebarGrouping.allCases, id: \.self) { Text($0.label).tag($0) }
                 }
                 .pickerStyle(.inline)
-                Picker("排序", selection: Binding(get: { model.sort }, set: { model.selectSort($0) })) {
+                Picker("排序", selection: SidebarOrderSettings.sort(model)) {
                     ForEach(SidebarSort.allCases, id: \.self) { Text($0.label).tag($0) }
                 }
                 .pickerStyle(.inline)
@@ -677,6 +684,16 @@ struct SidebarView: View {
             if model.projectAliases.values.contains(group.name) {
                 Button("取消合并", systemImage: "arrow.triangle.branch") { model.unmergeProject(group.name) }
             }
+            #if os(macOS)
+            // Hiding keeps the project and everything in it; the Projects menus and the filter line bring it back.
+            Divider()
+            Button("Hide project", systemImage: "eye.slash") {
+                SidebarCommand.hideProject(group.id).run(model, sheets: .none)
+            }
+            Button("Show only this project", systemImage: "eye") {
+                SidebarCommand.showOnlyProject(group.id).run(model, sheets: .none)
+            }
+            #endif
             if !editable.isEmpty {
                 Divider()
                 Button("从 Paseo 移除项目…", systemImage: "folder.badge.minus", role: .destructive) {
@@ -794,7 +811,18 @@ struct SidebarView: View {
 
     // MARK: Bottom bar
 
+    #if os(macOS)
+    private var bottomBar: some View {
+        HStack {
+            Spacer()
+            SidebarGearMenu(showSettings: $showSettings, showAddHost: $showAddHost)
+        }
+        .padding(.horizontal, 14)
+        .bottomBarPlacement()
+    }
+    #else
     private var bottomBar: some View { buttons }
+    #endif
 
     /// Footer actions as floating capsules (Liquid Glass on newer systems): add project / usage / machines on the left,
     /// help / settings on the right (same actions as the official footer, native look).
@@ -1355,12 +1383,24 @@ private struct HoverReader<Content: View>: View {
     var forced = false
     @ViewBuilder let content: (Bool) -> Content
     @State private var hovered = false
+    /// A menu opened from this block (its 「⋯」, 「+」 or context menu) keeps it in its hover state until it closes,
+    /// so the button the menu came from stays drawn under the menu.
+    /// Counts the menus and submenus open from here: a submenu closing leaves its parent open.
+    @State private var openMenus = 0
 
     var body: some View {
-        content(hovered || forced)
+        content(hovered || openMenus > 0 || forced)
             .onHover { on in
                 hovered = on
             }
+            #if os(macOS)
+            .onReceive(NotificationCenter.default.publisher(for: NSMenu.didBeginTrackingNotification)) { _ in
+                if hovered || openMenus > 0 { openMenus += 1 }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: NSMenu.didEndTrackingNotification)) { _ in
+                if openMenus > 0 { openMenus -= 1 }
+            }
+            #endif
     }
 }
 
