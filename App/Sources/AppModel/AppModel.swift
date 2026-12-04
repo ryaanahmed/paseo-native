@@ -169,7 +169,10 @@ final class AppModel {
     private(set) var hosts: [HostStore] = []
     var destination: Destination? {
         didSet {
-            AppDefaults.store.set(try? JSONEncoder().encode(destination), forKey: "destination")
+            // A poll loop reads faster while its page is in front: wake it to take the new period.
+            if (oldValue == .inbox) != (destination == .inbox) { inbox.wake.wake() }
+            if (oldValue == .seats) != (destination == .seats) { seats.wake.wake() }
+            scheduleNavigationSave()
             if let last = messageReturnPath.last, destination != .agent(last.target) { messageReturnPath.removeAll() }
         }
     }
@@ -182,6 +185,12 @@ final class AppModel {
     let seats = SeatsModel()
     /// The Seats page's blocks, derived by `followSeatsPage()` while the page is on screen.
     var seatsPage = SeatsPageContent()
+    /// The inbox loop is waiting for a host to list the plugin.
+    @ObservationIgnored var watchingInboxPlugins = false
+    /// The window-held loops: each runs once while any main window is open.
+    @ObservationIgnored let inboxLoop = WindowLoop()
+    @ObservationIgnored let seatsLoop = WindowLoop()
+    @ObservationIgnored let runningAgentLoop = WindowLoop()
 
     var zeroSubHosts: [HostStore] { hosts.filter(\.hasZeroSub) }
 
@@ -237,14 +246,11 @@ final class AppModel {
     @ObservationIgnored private(set) var composerDrafts: [String: String] = AppDefaults.store.dictionary(forKey: "composerDrafts") as? [String: String] ?? [:]
     @ObservationIgnored private var draftSaveTask: Task<Void, Never>?
     @ObservationIgnored private var draftsDirty = false
+    /// Each recently opened session's display caches and reading position, eight sessions at most.
     @ObservationIgnored let sessionDisplayCaches = SessionDisplayCaches()
-    @ObservationIgnored private var readingStates: [AgentRef: TimelineReadingState] = [:]
 
     func readingState(for ref: AgentRef) -> TimelineReadingState {
-        if let state = readingStates[ref] { return state }
-        let state = TimelineReadingState()
-        readingStates[ref] = state
-        return state
+        sessionDisplayCaches.readingState(for: ref)
     }
 
     func saveDraft(_ text: String, for agentId: String) {
@@ -265,6 +271,38 @@ final class AppModel {
         guard draftsDirty else { return }
         AppDefaults.store.set(composerDrafts, forKey: "composerDrafts")
         draftsDirty = false
+    }
+
+    @ObservationIgnored private var navigationSaveTask: Task<Void, Never>?
+    @ObservationIgnored private var navigationDirty = false
+    /// How many times the page and the tabs have been written to defaults.
+    @ObservationIgnored private(set) var navigationWrites = 0
+
+    /// The page in front and every workspace's tabs are encoded and written once changes stop for 350 ms, as
+    /// composer drafts are, instead of on every change.
+    private func scheduleNavigationSave() {
+        navigationDirty = true
+        navigationSaveTask?.cancel()
+        navigationSaveTask = Task { [weak self] in
+            do { try await Task.sleep(for: .milliseconds(350)) } catch { return }
+            self?.flushNavigation()
+        }
+    }
+
+    func flushNavigation() {
+        navigationSaveTask?.cancel()
+        navigationSaveTask = nil
+        guard navigationDirty else { return }
+        AppDefaults.store.set(try? JSONEncoder().encode(destination), forKey: "destination")
+        AppDefaults.store.set(try? JSONEncoder().encode(tabState), forKey: "workspaceTabs")
+        navigationDirty = false
+        navigationWrites += 1
+    }
+
+    /// Writes everything still waiting on a debounce: before the app quits or goes to the background.
+    func flushPendingWrites() {
+        flushDrafts()
+        flushNavigation()
     }
     /// Which settings page opens next (0 通用, 1 机器).
     var settingsTab = 0
@@ -335,6 +373,7 @@ final class AppModel {
     init(testHosts: [HostStore]) {
         clientId = "sidebar-performance-test"
         hosts = testHosts
+        for host in testHosts { followSessions(of: host) }
     }
     #endif
 
@@ -343,6 +382,7 @@ final class AppModel {
         if let replay = DebugStreamReplay.loadIfRequested() {
             clientId = "isolated-replay"
             hosts = [replay.host]
+            followSessions(of: replay.host)
             sort = .manual
             grouping = .project
             projectOrder = ["project:对照项目", "project:回放项目"]
@@ -916,7 +956,7 @@ final class AppModel {
 
     /// Per workspace ("serverId:workspaceId"), remembered across launches.
     var tabState: [String: WorkspaceTabState] = [:] {
-        didSet { AppDefaults.store.set(try? JSONEncoder().encode(tabState), forKey: "workspaceTabs") }
+        didSet { scheduleNavigationSave() }
     }
 
     private func key(_ ws: WorkspaceRef) -> String { ws.serverId + ":" + ws.workspaceId }
@@ -1055,6 +1095,25 @@ final class AppModel {
     }
     #endif
 
+    /// The main window's `.task` holds this for the window's life. Every main window shares one loop.
+    func runRunningAgentRefresh() async {
+        await runningAgentLoop.hold { [weak self] in await self?.refreshRunningAgentsUntilCancelled() }
+    }
+
+    /// The daemon pushes a running session only when its state changes, so its "last active" time is read again
+    /// once a minute: one `fetch_agent_request` per running session per connected host.
+    private func refreshRunningAgentsUntilCancelled() async {
+        while !Task.isCancelled {
+            try? await Task.sleep(for: .seconds(60))
+            guard !Task.isCancelled else { return }
+            // iOS 后台状态由推送接管，不为不可见的活动时间刷新发起逐会话请求。
+            #if os(iOS)
+            guard appActive else { continue }
+            #endif
+            hosts.forEach { $0.refreshRunningAgents() }
+        }
+    }
+
     /// 只跑一次：iOS 上实时活动的推送令牌可能在后台把 App 唤醒，那时窗口还没出来就要先连上机器。
     func start() {
         guard !started else { return }
@@ -1074,17 +1133,6 @@ final class AppModel {
             return event
         }
         #endif
-        Task { [weak self] in
-            while true {
-                try? await Task.sleep(for: .seconds(60))
-                guard let self else { return }
-                // iOS 后台状态由推送接管，不为不可见的活动时间刷新发起逐会话请求。
-                #if os(iOS)
-                guard self.appActive else { continue }
-                #endif
-                self.hosts.forEach { $0.refreshRunningAgents() }
-            }
-        }
         #if DEBUG
         // Development: PASEO_OPEN=<agent id prefix>[:subagents|:host[:files|changes|terminal|scripts]] opens a screen for screenshots.
         if let spec = ProcessInfo.processInfo.environment["PASEO_OPEN"], !spec.isEmpty {
@@ -1271,7 +1319,7 @@ final class AppModel {
     }
 
     func setAppVisible(_ visible: Bool) {
-        if !visible { flushDrafts() }
+        if !visible { flushPendingWrites() }
         appActive = visible
         hosts.forEach { $0.setAppVisible(visible) }
     }
@@ -1337,6 +1385,11 @@ final class AppModel {
         }
     }
 
+    /// Hears of each session the host adds, so worker sessions are named without a scan of every session.
+    private func followSessions(of store: HostStore) {
+        store.onSessionArrived = { [weak self] agent in self?.noteSessionArrived(agent) }
+    }
+
     private func makeStore(_ offer: PairingOffer, label: String) -> HostStore {
         let progress = AppDefaults.store.data(forKey: "hostReconnectProgress." + offer.serverId)
             .flatMap { try? JSONDecoder().decode(HostReconnectProgress.self, from: $0) }
@@ -1349,6 +1402,7 @@ final class AppModel {
         #if os(macOS)
         store.setFrontmost(NSApp?.isActive ?? true)
         #endif
+        followSessions(of: store)
         store.onAttention = { [weak self, weak store] e in
             Task { [weak self, weak store] in
                 guard let self, let store else { return }

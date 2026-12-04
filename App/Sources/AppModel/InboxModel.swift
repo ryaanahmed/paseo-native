@@ -322,6 +322,9 @@ final class InboxModel {
     private(set) var newMessageRequests = 0
 
     @ObservationIgnored private var lastPoll: Date?
+    /// Wakes the poll loop before its due time: the inbox came to the front or left it, or a host began to list
+    /// the plugin.
+    @ObservationIgnored let wake = LoopWake()
 
     init(drafts: InboxDrafts = InboxDrafts()) {
         self.drafts = drafts
@@ -356,10 +359,16 @@ final class InboxModel {
         return hosts.first { $0.listsPlugin }?.id
     }
 
-    /// Whether a poll is due now.
+    /// Whether a poll is due now. Compares two dates; scans and allocates nothing.
     func isDue(now: Date, frontmost: Bool) -> Bool {
-        guard let lastPoll else { return true }
-        return now.timeIntervalSince(lastPoll) >= Self.pollInterval(frontmost: frontmost)
+        guard let next = nextPoll(frontmost: frontmost) else { return true }
+        return now >= next
+    }
+
+    /// When the next poll is due: the last poll plus the interval for the page in front. Nil before the first
+    /// poll, and while no host lists the plugin, when only a wake starts the next one.
+    func nextPoll(frontmost: Bool) -> Date? {
+        lastPoll.map { $0.addingTimeInterval(Self.pollInterval(frontmost: frontmost)) }
     }
 
     /// Reads the list from `target` with `client`. No target clears the inbox and makes no call. A failure keeps
@@ -368,6 +377,7 @@ final class InboxModel {
         guard let target, let client else {
             // No call is made, so the first host to list the plugin is read at once.
             clear()
+            lastPoll = nil
             return
         }
         lastPoll = now

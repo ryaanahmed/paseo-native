@@ -304,6 +304,18 @@ actor FakeInboxPlugin: InboxTransport {
         #expect(inbox.isDue(now: start.addingTimeInterval(30), frontmost: false))
     }
 
+    /// The loop sleeps until this time. No host listing the plugin leaves no due time: a wake starts the next poll.
+    @Test func theNextPollIsTheLastPlusThePagesInterval() async {
+        let inbox = Self.makeInbox()
+        let start = Date(timeIntervalSince1970: 1_000)
+        #expect(inbox.nextPoll(frontmost: true) == nil)
+        await inbox.refresh(target: "winbox", client: InboxClient(transport: FakeInboxPlugin(["list": Self.listJSON([])])), now: start)
+        #expect(inbox.nextPoll(frontmost: true) == start.addingTimeInterval(4))
+        #expect(inbox.nextPoll(frontmost: false) == start.addingTimeInterval(30))
+        await inbox.refresh(target: nil, client: nil, now: start.addingTimeInterval(30))
+        #expect(inbox.nextPoll(frontmost: false) == nil)
+    }
+
     @Test func sendJoinsTheTurnByDefaultAndEverySendResetsTheChoice() async throws {
         let conversation = try JSONValue.parse(InboxRecordTests.card)
         let plugin = FakeInboxPlugin(["get": conversation, "send": conversation])

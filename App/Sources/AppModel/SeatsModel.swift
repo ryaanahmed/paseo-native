@@ -288,11 +288,16 @@ final class SeatsModel {
     private(set) var workerRuns: [String: SeatRun] = [:]
 
     @ObservationIgnored private var lastPoll: Date?
+    /// Worker sessions the lookup lacks that no read has been made for yet, noted as each session arrives.
+    @ObservationIgnored private(set) var unknownWorkers: Set<String> = []
     /// Worker sessions a read has already been made for because the lookup lacked them.
     @ObservationIgnored private var askedForWorkers: Set<String> = []
     @ObservationIgnored private var lastWorkerRead: Date?
     /// When the earliest running check passes its bound; nil while none runs.
     @ObservationIgnored private var nextCheckExpiry: Date?
+    /// Wakes the poll loop before its due time: the page came to the front or left it, a worker the lookup lacks
+    /// arrived, a check started, or the inbox found its host.
+    @ObservationIgnored let wake = LoopWake()
 
     /// Seconds between `seat_state` calls: a minute while the page is in front, two minutes otherwise, so the
     /// worker names stay fresh while a host has the plugin.
@@ -309,13 +314,34 @@ final class SeatsModel {
         return now.timeIntervalSince(lastPoll) >= Self.pollInterval(frontmost: frontmost)
     }
 
-    /// Whether to read now for workers the lookup lacks: once per worker, at most once every 15 seconds. A worker
-    /// held back by the 15 seconds is read for on a later call.
-    func readsForUnknownWorkers(_ unknown: Set<String>, now: Date) -> Bool {
-        let fresh = unknown.subtracting(askedForWorkers)
-        guard !fresh.isEmpty else { return false }
+    /// When the poll loop next has work: the earliest of the next regular read, the next read for an unknown
+    /// worker, and the end of a running check. With no host to read (`reachable` false) only the check's end
+    /// remains, and a wake starts reading again. `.distantPast` means now. Compares dates; scans nothing.
+    func nextDue(frontmost: Bool, reachable: Bool) -> Date? {
+        var next = nextCheckExpiry
+        guard reachable else { return next }
+        let poll = lastPoll.map { $0.addingTimeInterval(Self.pollInterval(frontmost: frontmost)) } ?? .distantPast
+        next = min(next ?? poll, poll)
+        if !unknownWorkers.isEmpty {
+            let workerRead = lastWorkerRead.map { $0.addingTimeInterval(Self.newWorkerInterval) } ?? .distantPast
+            next = min(next ?? workerRead, workerRead)
+        }
+        return next
+    }
+
+    /// Notes a worker session the lookup lacks. A worker a read was already made for is not noted again.
+    func noteUnknownWorker(_ agentId: String) {
+        guard workerRuns[agentId] == nil, !askedForWorkers.contains(agentId) else { return }
+        if unknownWorkers.insert(agentId).inserted { wake.wake() }
+    }
+
+    /// Whether to read now for the workers noted as unknown: once per worker, at most once every 15 seconds. A
+    /// worker held back by the 15 seconds is read for on a later call. Compares one date; scans nothing.
+    func readsForUnknownWorkers(now: Date) -> Bool {
+        guard !unknownWorkers.isEmpty else { return false }
         if let lastWorkerRead, now.timeIntervalSince(lastWorkerRead) < Self.newWorkerInterval { return false }
-        askedForWorkers.formUnion(fresh)
+        askedForWorkers.formUnion(unknownWorkers)
+        unknownWorkers.removeAll()
         lastWorkerRead = now
         return true
     }
@@ -341,6 +367,8 @@ final class SeatsModel {
             if fresh != state { state = fresh }
             let runs = WorkerNaming.runs(fresh)
             if runs != workerRuns { workerRuns = runs }
+            // A worker the readout now names needs no read of its own.
+            if !unknownWorkers.isEmpty { unknownWorkers = unknownWorkers.filter { runs[$0] == nil } }
             stateError = nil
             readAt = now
         } catch {
@@ -372,6 +400,8 @@ final class SeatsModel {
         guard let client, !isChecking(seat) else { return }
         checks[seat] = .running(since: now)
         nextCheckExpiry = min(nextCheckExpiry ?? .distantFuture, now.addingTimeInterval(Self.checkBound))
+        // The loop may be asleep past the new bound.
+        wake.wake()
         do {
             _ = try await client.seatHealth(seat: seat)
         } catch {
@@ -379,8 +409,8 @@ final class SeatsModel {
         }
     }
 
-    /// Ends every check that has passed its bound. Runs every second from the poll loop; until a bound passes it
-    /// compares one date and touches nothing else.
+    /// Ends every check that has passed its bound. Runs on each wake of the poll loop, which wakes at the earliest
+    /// bound; until a bound passes it compares one date and touches nothing else.
     func expireChecks(now: Date) {
         guard let next = nextCheckExpiry, now >= next else { return }
         var earliest: Date?

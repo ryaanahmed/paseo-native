@@ -105,11 +105,20 @@ public actor DaemonConnection {
     private var readLoop: Task<Void, Never>?
     private var pingLoop: Task<Void, Never>?
 
-    init(channel: any FrameTransport, binaryCiphertext: Bool = false) {
+    /// Put in `events` after the stream dropped pushes because its reader fell behind. Wire pushes are objects with
+    /// a daemon message type; this type is the client's own. The reader acknowledges it with
+    /// `acknowledgeDroppedPushes()`.
+    public static let droppedPushesMarker: JSONValue = ["type": "client.pushes_dropped"]
+    /// A marker is in the stream and not yet acknowledged, so a further drop adds no second one.
+    private var droppedPushesMarkerQueued = false
+
+    /// `eventBufferLimit` is how many pushes `events` holds for a reader that has fallen behind; beyond it the
+    /// oldest are dropped.
+    init(channel: any FrameTransport, binaryCiphertext: Bool = false, eventBufferLimit: Int = 10_000) {
         self.binaryCiphertext = binaryCiphertext
         // Reassembles `binary_chunking_v1` messages; plain frames pass straight through.
         self.channel = ChunkedReceiver(channel)
-        (events, eventSink) = AsyncStream.makeStream(of: JSONValue.self, bufferingPolicy: .bufferingNewest(10_000))
+        (events, eventSink) = AsyncStream.makeStream(of: JSONValue.self, bufferingPolicy: .bufferingNewest(eventBufferLimit))
     }
 
     // HostStore opts in. Direct connection readers still receive individual pushes.
@@ -130,10 +139,25 @@ public actor DaemonConnection {
         timelineBarriers.removeValue(forKey: id)?.resume()
     }
 
+    /// After a drop, one marker goes in at the newest end, so the reader learns of the loss once it has caught up
+    /// with what is still queued. A flood of drops queues one marker until the reader acknowledges it.
+    private func queueDroppedPushesMarker() {
+        guard !droppedPushesMarkerQueued else { return }
+        droppedPushesMarkerQueued = true
+        yieldEvent(Self.droppedPushesMarker)
+    }
+
+    /// The reader has taken the marker: a later drop queues a new one.
+    func acknowledgeDroppedPushes() {
+        droppedPushesMarkerQueued = false
+    }
+
     private func yieldEvent(_ value: JSONValue) {
         switch eventSink.yield(value) {
         case .dropped(let dropped):
             if let id = dropped.stringValue { acknowledgeTimelineBarrier(id) }
+            if dropped == Self.droppedPushesMarker { droppedPushesMarkerQueued = false }
+            queueDroppedPushesMarker()
         case .terminated:
             if let id = value.stringValue { acknowledgeTimelineBarrier(id) }
         default: break

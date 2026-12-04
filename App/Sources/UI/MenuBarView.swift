@@ -149,7 +149,7 @@ enum MainWindow {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
-        model?.flushDrafts()
+        model?.flushPendingWrites()
     }
 
     // 窗口退到别的 App 后面时场景仍是 active；daemon 要知道你其实没在看，才会让这台 Mac 弹通知。

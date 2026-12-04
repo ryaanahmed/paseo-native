@@ -176,17 +176,62 @@ import SwiftUI
         #expect(seats.isDue(now: start.addingTimeInterval(120), frontmost: false))
     }
 
+    /// The loop sleeps until this time: the earliest of the next read, the next read for an unknown worker and a
+    /// check's bound. With no host only the bound is left.
+    @Test func theNextDueTimeIsTheEarliestWorkLeft() async throws {
+        let seats = SeatsModel()
+        let start = Date(timeIntervalSince1970: 1000)
+        #expect(seats.nextDue(frontmost: false, reachable: false) == nil)
+        #expect(seats.nextDue(frontmost: false, reachable: true) == .distantPast)
+        let plugin = FakeInboxPlugin(["seat_state": try JSONValue.parse(SeatStateRecordTests.readout), "seat_health": ["started": true]])
+        await seats.refresh(client: InboxClient(transport: plugin), now: start)
+        #expect(seats.nextDue(frontmost: true, reachable: true) == start.addingTimeInterval(60))
+        #expect(seats.nextDue(frontmost: false, reachable: true) == start.addingTimeInterval(120))
+
+        // A worker the lookup lacks: due at once the first time, then 15 seconds after the last such read.
+        seats.noteUnknownWorker("w8")
+        #expect(seats.nextDue(frontmost: false, reachable: true) == .distantPast)
+        #expect(seats.readsForUnknownWorkers(now: start.addingTimeInterval(5)))
+        seats.noteUnknownWorker("w9")
+        #expect(seats.nextDue(frontmost: false, reachable: true) == start.addingTimeInterval(20))
+        _ = seats.readsForUnknownWorkers(now: start.addingTimeInterval(20))
+
+        // A check due to end before the next read wakes the loop at its bound, with or without a host.
+        let checkStart = start.addingTimeInterval(30)
+        await seats.startCheck(seat: "Engine", client: InboxClient(transport: plugin), now: checkStart)
+        let bound = checkStart.addingTimeInterval(SeatsModel.checkBound)
+        #expect(seats.nextDue(frontmost: false, reachable: false) == bound)
+        #expect(seats.nextDue(frontmost: false, reachable: true) == start.addingTimeInterval(120))
+        seats.expireChecks(now: bound)
+        #expect(seats.nextDue(frontmost: false, reachable: false) == nil)
+    }
+
     @Test func readsOnceForEachUnknownWorkerAtMostEveryFifteenSeconds() {
         let seats = SeatsModel()
         let start = Date(timeIntervalSince1970: 1000)
-        #expect(!seats.readsForUnknownWorkers([], now: start))
-        #expect(seats.readsForUnknownWorkers(["w1"], now: start))
-        // The same worker is not read for again.
-        #expect(!seats.readsForUnknownWorkers(["w1"], now: start.addingTimeInterval(60)))
+        #expect(!seats.readsForUnknownWorkers(now: start))
+        seats.noteUnknownWorker("w1")
+        #expect(seats.readsForUnknownWorkers(now: start))
+        #expect(seats.unknownWorkers.isEmpty)
+        // The same worker is not noted or read for again.
+        seats.noteUnknownWorker("w1")
+        #expect(!seats.readsForUnknownWorkers(now: start.addingTimeInterval(60)))
         // A new one within 15 seconds waits, and is read for once they have passed.
-        #expect(!seats.readsForUnknownWorkers(["w1", "w2"], now: start.addingTimeInterval(14)))
-        #expect(seats.readsForUnknownWorkers(["w1", "w2"], now: start.addingTimeInterval(15)))
-        #expect(!seats.readsForUnknownWorkers(["w2"], now: start.addingTimeInterval(40)))
+        seats.noteUnknownWorker("w2")
+        #expect(!seats.readsForUnknownWorkers(now: start.addingTimeInterval(14)))
+        #expect(seats.readsForUnknownWorkers(now: start.addingTimeInterval(15)))
+        #expect(!seats.readsForUnknownWorkers(now: start.addingTimeInterval(40)))
+    }
+
+    @Test func aReadoutThatNamesANotedWorkerDropsIt() async throws {
+        let seats = SeatsModel()
+        seats.noteUnknownWorker("w1")
+        seats.noteUnknownWorker("w8")
+        await seats.refresh(client: InboxClient(transport: FakeInboxPlugin(["seat_state": try JSONValue.parse(WorkerNamingTests.readout)])))
+        #expect(seats.unknownWorkers == ["w8"])
+        // A worker the readout names is never noted.
+        seats.noteUnknownWorker("w2")
+        #expect(seats.unknownWorkers == ["w8"])
     }
 
     /// The button reads "Run plan check now", asks once, then is disabled with "running since" until the bound
@@ -502,16 +547,31 @@ import SwiftUI
         #expect(WorkerNaming.title(of: Self.worker("w1", title: "Engine"), runs: runs) == "Engine")
     }
 
-    @Test func findsWorkerSessionsTheLookupLacks() throws {
-        let runs = WorkerNaming.runs(SeatState(try JSONValue.parse(Self.readout)))
-        let unknown = WorkerNaming.unknownWorkers([
+    @Test func notesWorkerSessionsTheLookupLacksAsTheyArrive() async throws {
+        let model = AppModel(testHosts: [])
+        await model.seats.refresh(client: InboxClient(transport: FakeInboxPlugin(["seat_state": try JSONValue.parse(Self.readout)])))
+        for agent in [
             Self.worker("w1", title: "sa-worker:1"),
             Self.worker("w8", title: "sa-worker:8"),
             Self.worker("w9", title: "bl-worker:9"),
             Self.worker("s1", title: "Engine"),
             InboxModelTests.session("w7", ["title": "sa-worker:7", "archivedAt": "2026-12-03T10:00:00Z"]),
-        ], runs: runs)
-        #expect(unknown == ["w8", "w9"])
+        ] { model.noteSessionArrived(agent) }
+        #expect(model.seats.unknownWorkers == ["w8", "w9"])
+    }
+
+    /// The host passes on a session that is new to it or whose title changed, and nothing else.
+    @Test func theHostPassesOnNewSessionsAndChangedTitles() {
+        let host = HostStore(offer: .direct(serverId: "worker-test", endpoint: "localhost:1", useTls: false, password: nil),
+                             label: "worker-test", clientId: "test", appVersion: "test")
+        let model = AppModel(testHosts: [host])
+        host.agents["w8"] = Self.worker("w8", title: "Untitled")
+        // The same title again: not passed on.
+        host.acceptAgentSnapshot(Self.worker("w8", title: "Untitled"))
+        #expect(model.seats.unknownWorkers.isEmpty)
+        // Renamed to a worker's title: passed on and noted.
+        host.acceptAgentSnapshot(Self.worker("w8", title: "sa-worker:8"))
+        #expect(model.seats.unknownWorkers == ["w8"])
     }
 
     @Test func aReadSetsTheLookupAndNoHostClearsIt() async throws {

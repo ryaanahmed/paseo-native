@@ -245,6 +245,9 @@ public final class HostStore: Identifiable {
     /// Called for `agent_attention_required`; the app decides whether to show a local notification.
     @ObservationIgnored public var onAttention: (@MainActor (AttentionEvent) -> Void)?
     @ObservationIgnored public var onReconnectStateChange: (@MainActor (Bool, HostReconnectProgress?) -> Void)?
+    /// Called with a session the store did not hold before, or whose title changed, in its directory or a parent's
+    /// child list. The app names worker sessions from it without scanning every session.
+    @ObservationIgnored public var onSessionArrived: (@MainActor (Agent) -> Void)?
 
     @ObservationIgnored private let clientId: String
     @ObservationIgnored private let appVersion: String
@@ -260,6 +263,10 @@ public final class HostStore: Identifiable {
         try await Task.sleep(for: .seconds($0))
     }
     @ObservationIgnored private var heartbeatTask: Task<Void, Never>?
+    /// The session directory being read again after the connection dropped pushes; cancelled with the connection.
+    @ObservationIgnored private var directoryRereadTask: Task<Void, Never>?
+    /// A drop arrived while a re-read was in flight, so one more read follows it.
+    @ObservationIgnored private var directoryRereadAgain = false
     @ObservationIgnored private var companionConnectionTask: Task<Void, Error>?
     /// Round trip of a session `ping` RPC to this daemon (relay included), measured every heartbeat (15 s).
     /// nil while not connected or before the first answer.
@@ -318,6 +325,7 @@ public final class HostStore: Identifiable {
         runTask = nil
         heartbeatTask?.cancel()
         binaryTask?.cancel()
+        cancelDirectoryReread()
         latencyMs = nil
         let c = connection
         connection = nil
@@ -482,6 +490,10 @@ public final class HostStore: Identifiable {
                         await handleTimelineEvents(payloads)
                     } else if let barrier = message.stringValue {
                         await c.acknowledgeTimelineBarrier(barrier)
+                    } else if message == DaemonConnection.droppedPushesMarker {
+                        // Acknowledged before the read, so a drop after this point queues another marker.
+                        await c.acknowledgeDroppedPushes()
+                        rereadDirectoryAfterDrop(c)
                     } else {
                         await handle(message, connection: c)
                     }
@@ -492,6 +504,7 @@ public final class HostStore: Identifiable {
             if let c = opened {
                 if connection === c {
                     heartbeatTask?.cancel()
+                    cancelDirectoryReread()
                     timelineSyncTask?.cancel()
                     timelineSyncTask = nil
                     binaryTask?.cancel()
@@ -583,7 +596,7 @@ public final class HostStore: Identifiable {
 
         let workspacePages = try await directoryPages(c, request: "fetch_workspaces_request", sort: "activity_at")
         let agentPages = try await directoryPages(c, request: "fetch_agents_request", sort: "updated_at",
-                                                  filter: ["includeArchived": false, "includeBackground": false], activeOnly: true)
+                                                  filter: Self.agentDirectoryFilter, activeOnly: true)
         let projectList = try? await c.request("project.list.request")
         guard connection === c, !Task.isCancelled else { throw CancellationError() }
 
@@ -603,15 +616,10 @@ public final class HostStore: Identifiable {
             if let project = Project(entry), projects[project.id] != nil { projects[project.id] = project }
         }
 
-        var nextAgents: [String: Agent] = [:]
-        for page in agentPages {
-            for entry in page["entries"]?.arrayValue ?? [] {
-                if let agent = Agent(entry["agent"] ?? entry), !agent.isBackground, agent.archivedAt == nil {
-                    nextAgents[agent.id] = agent
-                }
-            }
-        }
+        let nextAgents = Self.directoryAgents(agentPages)
+        let previousAgents = agents
         agents = nextAgents
+        for agent in nextAgents.values { noteSessionArrived(agent, previous: previousAgents[agent.id]) }
         Task { await loadRecentIdleProviderSubagents() }
         Task { await loadChildSummaries(c) }
 
@@ -626,14 +634,17 @@ public final class HostStore: Identifiable {
         // 时间线在进入 connected 后独立补齐，不阻塞全局状态和通知的事件消费。
     }
 
+    /// Every page of a directory. `subscribe` asks for its pushes with the first page, as the connect does; a
+    /// re-read already holds the subscription and passes false.
     private func directoryPages(_ c: DaemonConnection, request: String, sort: String,
-                                filter: [String: JSONValue] = ["includeBackground": false], activeOnly: Bool = false) async throws -> [JSONValue] {
+                                filter: [String: JSONValue] = ["includeBackground": false], activeOnly: Bool = false,
+                                subscribe: Bool = true) async throws -> [JSONValue] {
         var params: [String: JSONValue] = [
             "filter": .object(filter),
             "sort": [["key": .string(sort), "direction": "desc"]],
             "page": ["limit": 200],
-            "subscribe": [:],
         ]
+        if subscribe { params["subscribe"] = [:] }
         if activeOnly { params["scope"] = "active" }
         var pages: [JSONValue] = []
         var cursors: Set<String> = []
@@ -641,7 +652,7 @@ public final class HostStore: Identifiable {
             let response = try await c.request(request, params)
             guard connection === c, !Task.isCancelled else { throw CancellationError() }
             try check(response)
-            track(response)
+            if subscribe { track(response) }
             let payload = response["payload"] ?? [:]
             pages.append(payload)
             let pageInfo = payload["pageInfo"]
@@ -652,6 +663,71 @@ public final class HostStore: Identifiable {
             params["page"] = ["limit": 200, "cursor": .string(cursor)]
             params["subscribe"] = nil
         }
+    }
+
+    static let agentDirectoryFilter: [String: JSONValue] = ["includeArchived": false, "includeBackground": false]
+
+    /// The foreground, unarchived sessions in the directory's pages, by id.
+    static func directoryAgents(_ pages: [JSONValue]) -> [String: Agent] {
+        var agents: [String: Agent] = [:]
+        for page in pages {
+            for entry in page["entries"]?.arrayValue ?? [] {
+                if let agent = Agent(entry["agent"] ?? entry), !agent.isBackground, agent.archivedAt == nil {
+                    agents[agent.id] = agent
+                }
+            }
+        }
+        return agents
+    }
+
+    /// The connection dropped pushes while this store fell behind, and an `agent_update` among them would leave its
+    /// session stale until its next push. The session directory is read again once; a drop noted while that read
+    /// runs makes one more read after it. Workspaces and child lists are not read again.
+    private func rereadDirectoryAfterDrop(_ c: DaemonConnection) {
+        guard directoryRereadTask == nil else {
+            directoryRereadAgain = true
+            return
+        }
+        directoryRereadTask = Task { [weak self] in
+            guard let self else { return }
+            repeat {
+                directoryRereadAgain = false
+                await rereadDirectory(c)
+            } while directoryRereadAgain && connection === c && !Task.isCancelled
+            // A cancelled read was already cleared, and a newer one may have replaced it.
+            if !Task.isCancelled { directoryRereadTask = nil }
+        }
+    }
+
+    private func cancelDirectoryReread() {
+        directoryRereadTask?.cancel()
+        directoryRereadTask = nil
+        directoryRereadAgain = false
+    }
+
+    private func rereadDirectory(_ c: DaemonConnection) async {
+        let heldBeforeRead = Set(agents.keys)
+        guard let pages = try? await directoryPages(c, request: "fetch_agents_request", sort: "updated_at",
+                                                    filter: Self.agentDirectoryFilter, activeOnly: true, subscribe: false),
+              connection === c, !Task.isCancelled else { return }
+        let fetched = Self.directoryAgents(pages)
+        let previous = agents
+        agents = Self.directoryAfterReread(current: previous, fetched: fetched, heldBeforeRead: heldBeforeRead)
+        for agent in fetched.values { noteSessionArrived(agent, previous: previous[agent.id]) }
+    }
+
+    /// The directory after a re-read. Each fetched session replaces the held one unless the held one is newer (a
+    /// push handled while the read was in flight). A session held before the read that the daemon no longer
+    /// lists is removed; one that arrived during the read stays.
+    static func directoryAfterReread(current: [String: Agent], fetched: [String: Agent],
+                                     heldBeforeRead: Set<String>) -> [String: Agent] {
+        var next = current
+        for (id, agent) in fetched {
+            if let heldAt = current[id]?.updatedAt, let fetchedAt = agent.updatedAt, heldAt > fetchedAt { continue }
+            next[id] = agent
+        }
+        for id in heldBeforeRead where fetched[id] == nil { next[id] = nil }
+        return next
     }
 
     private func acceptWorkspace(_ workspace: Workspace) {
@@ -672,8 +748,17 @@ public final class HostStore: Identifiable {
     func acceptAgentSnapshot(_ agent: Agent) {
         guard !agent.isBackground, agent.archivedAt == nil else { return }
         if agents[agent.id] != nil || agent.workspaceId.flatMap({ workspaces[$0] }) != nil {
+            let previous = agents[agent.id]
             agents[agent.id] = agent
+            noteSessionArrived(agent, previous: previous)
         }
+    }
+
+    /// Passes a session to `onSessionArrived` when it is new to the store or its title changed. One comparison per
+    /// update; nothing is scanned.
+    func noteSessionArrived(_ agent: Agent, previous: Agent?) {
+        if let previous, previous.title == agent.title { return }
+        onSessionArrived?(agent)
     }
 
     func track(_ response: JSONValue) {
@@ -706,8 +791,11 @@ public final class HostStore: Identifiable {
             if p["kind"]?.stringValue == "remove" {
                 if let id = p["agentId"]?.stringValue { agents[id] = nil }
             } else if let a = p["agent"].flatMap(Agent.init) {
-                let wasRunning = agents[a.id]?.status == .running
-                agents[a.id] = a.isBackground || a.archivedAt != nil ? nil : a
+                let previous = agents[a.id]
+                let wasRunning = previous?.status == .running
+                let kept = !a.isBackground && a.archivedAt == nil
+                agents[a.id] = kept ? a : nil
+                if kept { noteSessionArrived(a, previous: previous) }
                 if wasRunning, a.status != .running { providerSubagentTurnEnded(a.id) }
             }
         case "workspace_update":
@@ -1554,6 +1642,7 @@ public final class HostStore: Identifiable {
         if let e = r["payload"]?["error"], e != .null { throw ActionError.rejected(e.stringValue ?? e["message"]?.stringValue ?? String(localized: "创建失败", bundle: .module)) }
         guard let a = r["payload"]?["agent"].flatMap(Agent.init) else { throw ActionError.rejected(String(localized: "创建失败", bundle: .module)) }
         agents[a.id] = a
+        noteSessionArrived(a, previous: nil)
         return a.id
     }
 

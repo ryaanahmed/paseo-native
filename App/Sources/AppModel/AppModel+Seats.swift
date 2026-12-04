@@ -54,19 +54,24 @@ extension AppModel {
     /// 15 seconds. With no host the page and the lookup are cleared and nothing is called. Plan checks past their
     /// bound end here.
     func pollSeats(force: Bool = false) async {
-        let client = inboxClient()
         let now = Date()
         seats.expireChecks(now: now)
-        if client != nil, !force, !seats.isDue(now: now, frontmost: destination == .seats) {
-            guard seats.readsForUnknownWorkers(WorkerNaming.unknownWorkers(allSessions, runs: seats.workerRuns), now: now) else { return }
+        if seatsHostReachable, !force, !seats.isDue(now: now, frontmost: destination == .seats) {
+            guard seats.readsForUnknownWorkers(now: now) else { return }
         }
-        await seats.refresh(client: client, now: now)
+        await seats.refresh(client: inboxClient(), now: now)
     }
 
-    /// Every session the client holds on every host: each host's directory and the children it read for the
-    /// worker lists, which include workers in background workspaces.
-    private var allSessions: [Agent] {
-        hosts.flatMap { Array($0.agents.values) + $0.childSessions.values.flatMap(\.values) }
+    /// Whether a `seat_state` call can be made: exactly when `inboxClient()` would return a client, so a poll that
+    /// finds the host reachable always records a read and the loop never comes round due at once again. A lookup
+    /// in the host list; no client is built.
+    private var seatsHostReachable: Bool { inboxHost?.canMakeInboxClient ?? false }
+
+    /// A session a host did not hold before, or whose title changed, in its directory or a parent's child list:
+    /// a worker the readout does not name is noted for the next poll. One title check per session that arrives.
+    func noteSessionArrived(_ agent: Agent) {
+        guard agent.archivedAt == nil, WorkerNaming.isWorkerTitle(agent.title) else { return }
+        seats.noteUnknownWorker(agent.id)
     }
 
     /// How a worker session is named, or nil to show its title as it is.
@@ -79,11 +84,17 @@ extension AppModel {
         WorkerNaming.title(of: agent, runs: seats.workerRuns)
     }
 
-    /// Runs for the life of the main window.
+    /// The main window's `.task` holds this for the window's life. Every main window shares one loop.
     func runSeatsPolling() async {
+        await seatsLoop.hold { [weak self] in await self?.pollSeatsUntilCancelled() }
+    }
+
+    /// Sleeps until the next read or check bound is due, or until the page comes to the front or leaves it, a
+    /// worker the lookup lacks arrives, a check starts, or the inbox finds or loses its host.
+    private func pollSeatsUntilCancelled() async {
         while !Task.isCancelled {
             await pollSeats()
-            try? await Task.sleep(for: .seconds(1))
+            await seats.wake.sleep(until: seats.nextDue(frontmost: destination == .seats, reachable: seatsHostReachable))
         }
     }
 

@@ -61,13 +61,4 @@ enum WorkerNaming {
     static func title(of agent: Agent, runs: [String: SeatRun]) -> String {
         name(agentId: agent.id, title: agent.title, runs: runs)?.title ?? agent.displayTitle
     }
-
-    /// Worker-titled sessions the readout does not know, by agent id.
-    static func unknownWorkers(_ agents: [Agent], runs: [String: SeatRun]) -> Set<String> {
-        var out: Set<String> = []
-        for agent in agents where agent.archivedAt == nil && runs[agent.id] == nil && isWorkerTitle(agent.title) {
-            out.insert(agent.id)
-        }
-        return out
-    }
 }

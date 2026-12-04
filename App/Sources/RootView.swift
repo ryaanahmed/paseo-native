@@ -84,6 +84,7 @@ struct RootView: View {
         .onReceive(NotificationCenter.default.publisher(for: .showShortcuts)) { _ in showShortcuts = true }
         .sheet(isPresented: $showShortcuts) { ShortcutsHelpView() }
         .task { await runStartupHooks() }
+        .task { await model.runRunningAgentRefresh() }
         #if os(macOS)
         .task { await model.runInboxPolling() }
         .task { await model.runSeatsPolling() }
