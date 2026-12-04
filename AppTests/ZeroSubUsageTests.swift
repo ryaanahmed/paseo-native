@@ -91,6 +91,21 @@ extension ZeroSubUsageTests {
         ]))
     }
 
+    @Test func fableWindowIsTheFableScopedWeeklyWindow() throws {
+        let reset = now.addingTimeInterval(3_600)
+        let result = try usage([
+            account("with", family: "claude", windows: [
+                window("seven_day", 50, reset: reset), window("weekly_fable", 80, reset: reset, label: "Weekly · Fable"),
+            ], at: now),
+            account("without", family: "claude", windows: [window("seven_day", 50, reset: reset)], at: now),
+        ], family: "claude")
+        let with = try #require(result.accounts.first { $0.id == "with" })
+        let without = try #require(result.accounts.first { $0.id == "without" })
+        #expect(with.fableWindow?.usedPercent == 80)
+        #expect(with.weeklyWindow?.usedPercent == 50)
+        #expect(without.fableWindow == nil)
+    }
+
     @Test func fableLimitLeavesOpusReadyAndKeepsBankedResets() throws {
         let reset = now.addingTimeInterval(3_600)
         let limits: JSONValue = ["fable": ["until": date(reset)]]
