@@ -3,10 +3,11 @@ import SwiftUI
 struct TimelineFollowGeometry: Equatable {
     var offset: CGFloat
     var height: CGFloat
+    /// The container's height. SwiftUI already leaves the composer's bottom inset out of it: at the bottom,
+    /// `height - offset == viewport` whatever the inset.
     var viewport: CGFloat
-    var bottomInset: CGFloat = 0
 
-    var nearBottom: Bool { height + bottomInset - offset - viewport < 32 }
+    var nearBottom: Bool { height - offset - viewport < 32 }
 
     func following(after old: Self, wasFollowing: Bool, userDriven: Bool) -> Bool {
         // 内容增高不是离开底部的用户意图；只有实际向上移动才取消跟随。
@@ -16,14 +17,13 @@ struct TimelineFollowGeometry: Equatable {
         return wasFollowing
     }
 
-    init(offset: CGFloat, height: CGFloat, viewport: CGFloat, bottomInset: CGFloat = 0) {
+    init(offset: CGFloat, height: CGFloat, viewport: CGFloat) {
         self.offset = offset; self.height = height; self.viewport = viewport
-        self.bottomInset = bottomInset
     }
 
     init(_ geometry: ScrollGeometry) {
         self.init(offset: geometry.contentOffset.y, height: geometry.contentSize.height,
-                  viewport: geometry.containerSize.height, bottomInset: geometry.contentInsets.bottom)
+                  viewport: geometry.containerSize.height)
     }
 }
 
@@ -50,10 +50,9 @@ struct TimelineBottomFollow: ViewModifier {
                     (position.isPositionedByUser && old.height == new.height && old.viewport == new.viewport)
                 let next = new.following(after: old, wasFollowing: following, userDriven: userDriven)
                 if next != following { following = next }
-                if following, phase == .idle, !new.nearBottom,
-                   old.height != new.height || old.viewport != new.viewport {
-                    scrollToBottom()
-                }
+                // No scroll from here: this runs inside the update pass. Over the lazy timeline a scroll to the
+                // bottom marker makes rows measure, the content height changes, this runs again, and the pass never
+                // ends (the hang of 4 December). The `.sizeChanges` anchor above keeps a following view at the bottom.
             }
             .onScrollPhaseChange { _, next, context in
                 phase = next
