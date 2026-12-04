@@ -342,8 +342,10 @@ enum ReplyDocumentBuilder {
     }
 }
 
+#if os(macOS)
 /// TextKit 1 lays out attributed text the way a reply's text view does: no line fragment padding,
 /// unlimited height. A text storage and layout manager that no view uses can run on any thread.
+/// macOS only: the iOS reply text measures itself.
 final class ReplyTextLayout {
     private let storage = NSTextStorage()
     private let layout = NSLayoutManager()
@@ -363,6 +365,7 @@ final class ReplyTextLayout {
         return CGSize(width: width, height: ceil(layout.usedRect(for: container).height))
     }
 }
+#endif
 
 /// 选中期间暂存最新内容，避免未闭合 Markdown 或服务端定稿改变选区对应的文字。
 @MainActor final class ReplyTextCoordinator: NSObject {
