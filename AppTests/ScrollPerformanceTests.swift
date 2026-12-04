@@ -371,28 +371,55 @@ import Testing
         #expect(restored)
     }
 
+    /// An older page lands above the mounted window, which is keyed by its first item: the mounted
+    /// ids do not change, no scroll is issued, and the reply being read does not move. Once with the
+    /// window in the middle of the loaded rows and once with it at the first loaded row.
     @Test func lazyTimelineKeepsItsVisibleReplyWhenOlderRowsArrive() async throws {
         let session = try TimelineScrollFixture(timeline: navigationHistory())
         defer { session.close() }
         #expect(await session.settle { session.visibleReply("Anchor reply 299.") != nil })
+
+        func olderPage(_ seqs: Range<Int>) {
+            let older: [JSONValue] = seqs.map { i in
+                ["seqStart": .number(Double(i)), "seqEnd": .number(Double(i)),
+                 "item": ["type": "assistant_message", "text": .string(String(repeating: "Earlier paragraph.\n\n", count: i % 20 + 1))]]
+            }
+            session.host.timelines[session.agent.id]?.applyPage([
+                "direction": "before", "epoch": "fixture", "entries": .array(older), "hasOlder": true,
+                "startCursor": ["seq": .number(Double(seqs.lowerBound))], "endCursor": ["seq": .number(Double(seqs.upperBound - 1))]
+            ])
+        }
+
+        func pageKeepsTheWindow(reading marker: String, page: Range<Int>) async throws {
+            let before = try #require(session.top(of: marker))
+            let mounted = session.display.mounted(session.reading.window).map(\.id)
+            let lower = session.display.mountedRange.lowerBound
+            TimelineFollowCounters.scrolls = 0
+            olderPage(page)
+            await session.pump(.milliseconds(300))
+            #expect(session.display.mounted(session.reading.window).map(\.id) == mounted, "\(marker): the mounted rows")
+            #expect(session.display.mountedRange.lowerBound == lower + page.count)
+            #expect(TimelineFollowCounters.scrolls == 0, "\(marker): \(TimelineFollowCounters.log)")
+            #expect(abs((session.top(of: marker) ?? 10_000) - before) < 2, "\(marker) moved from \(before) to \(String(describing: session.top(of: marker)))")
+        }
+
+        // The window in the middle of the loaded rows.
         session.jump(to: "seq-1044")
         #expect(await session.settle { session.visibleReply("Anchor reply 44.") != nil })
-        let before = try #require(session.top(of: "Anchor reply 44."))
-        let older: [JSONValue] = (960..<1000).map { i in
-            ["seqStart": .number(Double(i)), "seqEnd": .number(Double(i)),
-             "item": ["type": "assistant_message", "text": .string(String(repeating: "Earlier paragraph.\n\n", count: i % 20 + 1))]]
-        }
-        session.host.timelines[session.agent.id]?.applyPage([
-            "direction": "before", "epoch": "fixture", "entries": .array(older),
-            "startCursor": ["seq": 960], "endCursor": ["seq": 999]
-        ])
-        #expect(await session.settle {
-            guard let top = session.top(of: "Anchor reply 44.") else { return false }
-            return abs(top - before) < 8
-        })
-        try await Task.sleep(for: .milliseconds(230))
-        session.view.layoutSubtreeIfNeeded()
-        #expect(abs((session.top(of: "Anchor reply 44.") ?? 10_000) - before) < 8)
+        await session.pump(.milliseconds(300))
+        #expect(session.display.mountedRange.lowerBound > 0)
+        try await pageKeepsTheWindow(reading: "Anchor reply 44.", page: 960..<1000)
+
+        // The window at the first loaded row.
+        session.jump(to: "seq-962")
+        #expect(await session.settle { session.visibleReply("Earlier paragraph.") != nil })
+        await session.pump(.milliseconds(300))
+        #expect(session.display.mountedRange.lowerBound == 0)
+        session.jump(to: "seq-1004")
+        #expect(await session.settle { session.visibleReply("Anchor reply 4.") != nil })
+        await session.pump(.milliseconds(300))
+        #expect(session.display.mountedRange.lowerBound == 0)
+        try await pageKeepsTheWindow(reading: "Anchor reply 4.", page: 920..<960)
     }
 
     @Test func lazyTimelineMeasuresVariableHeightAndCopiesSelectedReplyText() async throws {

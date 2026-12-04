@@ -136,6 +136,43 @@ import Testing
                         scrolls: TimelineFollowCounters.scrolls, mounted: max(fixture.display.mostMounted, mounted))
         }
 
+        /// One wheel step and the 400 ms after it, in which the rest check may extend the window.
+        struct Rest {
+            var before: Range<Int>
+            var after: Range<Int>
+            /// The reply read on the last pass before the window changed, and its top after the hold.
+            var read: (text: String, top: CGFloat)?
+            var readAfter: CGFloat?
+            var scrolls: Int
+            var hold: Duration
+            var extended: Bool { before != after }
+            /// How far the read reply moved across the extension; nil when it left the screen.
+            var moved: CGFloat? {
+                guard let read, let readAfter else { return nil }
+                return abs(readAfter - read.top)
+            }
+        }
+
+        func wheelToRest(_ points: Int32) async -> Rest {
+            watchdog.expectNoStall()
+            watchdog.enter("wheel \(points)")
+            let before = fixture.display.mountedRange
+            let first = window
+            TimelineFollowCounters.scrolls = 0
+            fixture.resetHold()
+            fixture.wheel(points)
+            var read = readReply()
+            // One pass per iteration; the read is taken only while the window is the one the wheel
+            // step started in, so it is the position before any extension.
+            for _ in 0..<40 {
+                await fixture.pump(.milliseconds(10))
+                if window == first { read = readReply() }
+            }
+            return Rest(before: before, after: fixture.display.mountedRange, read: read,
+                        readAfter: read.flatMap { top(ofExactly: $0.text) },
+                        scrolls: TimelineFollowCounters.scrolls, hold: fixture.longestHold)
+        }
+
         func close() {
             watchdog.expectNoStall()
             fixture.close()
@@ -295,6 +332,73 @@ import Testing
             let back = await s.measure("return", { s.send() }, until: { s.gap < 32 })
             #expect(back.done && s.window.attached)
             #expect(s.fixture.visibleReply("Arrival 149 while reading.") != nil || s.fixture.visibleReply("Sent 1.") != nil)
+        }
+    }
+
+    /// Case 6: after a far jump, wheel steps up. Each rest within `edgeMargin` items of the window's
+    /// top adds `page` items above it, and the reply being read stays within 2 points of where it was;
+    /// at most `cap` items are mounted.
+    @Test func wheelingUpExtendsTheWindowAtRest() async throws {
+        try await withTimelineDetail(.full) {
+            let s = try await Session(turns: 6_000)
+            defer { s.close() }
+            let target = s.target(back: 2_500)
+            #expect(await s.measure("jump", { s.fixture.jump(to: target.id) }, until: { s.landed(target.marker) }).done)
+
+            var extensions = 0
+            var steps = 0
+            while extensions < 6 && steps < 80 {
+                steps += 1
+                let rest = await s.wheelToRest(600)
+                #expect(rest.after.count <= TimelineWindow.cap)
+                guard rest.extended else { continue }
+                extensions += 1
+                let moved = rest.moved
+                print("FARJUMP extend up step=\(steps) \(rest.before)->\(rest.after) scrolls=\(rest.scrolls) hold=\(rest.hold) read=\(rest.read.map { Int($0.top) } ?? -1) moved=\(moved.map { String(format: "%.1f", $0) } ?? "gone")")
+                #expect(rest.after.lowerBound == max(0, rest.before.lowerBound - TimelineWindow.page), "step \(steps)")
+                #expect(rest.after.upperBound <= rest.before.upperBound, "step \(steps)")
+                #expect(moved.map { $0 < 2 } ?? false, "step \(steps): the read reply moved")
+            }
+            #expect(extensions == 6, "\(extensions) extensions in \(steps) wheel steps")
+            #expect(!s.window.attached)
+        }
+    }
+
+    /// Case 7: after a jump some way above the newest, wheel steps down extend the window below until
+    /// it attaches; a wheel to the bottom then resumes follow, so new output stays in view.
+    @Test func wheelingDownAttachesAndResumesFollow() async throws {
+        try await withTimelineDetail(.full) {
+            let s = try await Session(turns: 6_000)
+            defer { s.close() }
+            let target = s.target(back: 60)
+            #expect(await s.measure("jump", { s.fixture.jump(to: target.id) }, until: { s.landed(target.marker) }).done)
+            #expect(!s.window.attached)
+
+            var extensions = 0
+            var steps = 0
+            while !s.window.attached && steps < 200 {
+                steps += 1
+                let rest = await s.wheelToRest(-1_200)
+                #expect(rest.after.count <= TimelineWindow.cap)
+                guard rest.extended else { continue }
+                extensions += 1
+                let moved = rest.moved
+                print("FARJUMP extend down step=\(steps) \(rest.before)->\(rest.after) scrolls=\(rest.scrolls) hold=\(rest.hold) moved=\(moved.map { String(format: "%.1f", $0) } ?? "gone")")
+                #expect(rest.after.upperBound == rest.before.upperBound + TimelineWindow.page || s.window.attached, "step \(steps)")
+                #expect(moved.map { $0 < 2 } ?? false, "step \(steps): the read reply moved")
+            }
+            #expect(s.window.attached, "attached after \(extensions) extensions in \(steps) wheel steps")
+
+            var down = 0
+            while s.gap >= 32 && down < 40 {
+                down += 1
+                _ = await s.wheelToRest(-1_200)
+            }
+            #expect(s.gap < 32, "at the bottom after \(down) more wheel steps: \(s.fixture.geometrySummary)")
+            s.text(String(repeating: "Follow resumed after wheeling down.\n\n", count: 8))
+            #expect(await s.fixture.settle { s.gap < 32 }, "new output stays in view: \(s.fixture.geometrySummary)")
+            await s.fixture.pump(.milliseconds(300))
+            #expect(s.gap < 32)
         }
     }
 

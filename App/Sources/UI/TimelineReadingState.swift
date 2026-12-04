@@ -79,6 +79,8 @@ struct TimelineHold: Equatable {
     var offset: CGFloat = 0
     var height: CGFloat = 0
     var contentHeight: CGFloat = 0
+    /// The edge check a scroll's rest schedules; one at a time, cancelled when the view goes.
+    var restCheck: Task<Void, Never>?
     /// The anchor as the mounted rows last stood, for saving a position after the rows have gone:
     /// a closing session's rows may drop their frames before the session saves its position.
     private(set) var lastAnchor: TimelineReadingAnchor?

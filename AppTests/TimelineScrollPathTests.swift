@@ -19,6 +19,8 @@ import Testing
         var textLayout = 0
         var displayRows = 0
         var rows = 0
+        /// The rest check changed the mounted window during the step.
+        var extended = false
 
         @MainActor init(_ metrics: TimelineScrollMetrics) {
             sessionBody = metrics.count(of: "sessionBody")
@@ -36,7 +38,7 @@ import Testing
         var textWork: Int { markdown + inline + document + highlight + textLayout }
 
         var description: String {
-            "body=\(sessionBody) scroller=\(scrollerBody) md=\(markdown) inline=\(inline) doc=\(document) hl=\(highlight) layout=\(textLayout) display=\(displayRows) rowBodies=\(rows)"
+            "\(extended ? "extended " : "")body=\(sessionBody) scroller=\(scrollerBody) md=\(markdown) inline=\(inline) doc=\(document) hl=\(highlight) layout=\(textLayout) display=\(displayRows) rowBodies=\(rows)"
         }
     }
 
@@ -102,10 +104,12 @@ import Testing
             watchdog.enter("wheel up")
             var up: [Step] = []
             for i in 0..<40 {
+                let window = fixture.display.mountedRange
                 up.append(await measure {
                     fixture.wheel(500)
                     await fixture.pump(.milliseconds(100))
                 })
+                up[i].extended = fixture.display.mountedRange != window
                 print("SCROLLPATH up \(i) \(up[i]) \(fixture.geometrySummary)")
             }
             #expect(fixture.distanceFromBottom > 15_000)
@@ -113,10 +117,12 @@ import Testing
             watchdog.enter("wheel back down")
             var down: [Step] = []
             for i in 0..<40 {
+                let window = fixture.display.mountedRange
                 down.append(await measure {
                     fixture.wheel(-500)
                     await fixture.pump(.milliseconds(100))
                 })
+                down[i].extended = fixture.display.mountedRange != window
                 print("SCROLLPATH down \(i) \(down[i]) \(fixture.geometrySummary)")
             }
             watchdog.expectNoStall()
@@ -132,10 +138,15 @@ import Testing
             #expect((up + down).allSatisfy { $0.rows <= 30 }, "row bodies per step \((up + down).map(\.rows))")
             // Follow turns off once, on the step where the wheel comes to rest away from the bottom,
             // and the session view draws that (the chip). Which step that is depends on when the rest
-            // check runs, so the expectation is on the count: one step, no other.
-            #expect(up.filter { $0.sessionBody > 0 }.count <= 1 && up.allSatisfy { $0.sessionBody <= 2 },
+            // check runs, so the expectation is on the count: one step, no other. A step whose rest
+            // extends the mounted window draws the session view for the new slice, at most three times
+            // (the slice, and the hold that keeps the read row in place).
+            let plainUp = up.filter { !$0.extended }, plainDown = down.filter { !$0.extended }
+            #expect(plainUp.filter { $0.sessionBody > 0 }.count <= 1 && plainUp.allSatisfy { $0.sessionBody <= 2 },
                     "session bodies per step up \(up.map(\.sessionBody))")
-            #expect(down.allSatisfy { $0.sessionBody == 0 }, "session bodies per step down \(down.map(\.sessionBody))")
+            #expect(plainDown.allSatisfy { $0.sessionBody == 0 }, "session bodies per step down \(down.map(\.sessionBody))")
+            #expect((up + down).filter(\.extended).allSatisfy { $0.sessionBody <= 3 },
+                    "session bodies per extending step \((up + down).filter(\.extended).map(\.sessionBody))")
             // Replies are parsed, built and measured off the main actor when they arrive, and kept by
             // the session's render cache: a row coming into view, for the first time or again, parses
             // and measures nothing on the main thread.

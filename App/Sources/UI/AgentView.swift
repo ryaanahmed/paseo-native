@@ -29,10 +29,8 @@ struct AgentView: View {
     @State private var historyTask: Task<Void, Never>?
     @State private var matches: [String] = []
     @State private var reading: TimelineReadingState
-    @State private var userScrolled = false
     @State private var restoreOffset: CGFloat?
     @State private var viewport = TimelineViewport()
-    @State private var prependAnchor: TimelineReadingAnchor?
     /// A row the scroller is bringing to a distance from the top; follow waits while it is set.
     @State private var pendingHold: TimelineHold?
     /// Where the scroller starts; the scroller owns the position after that.
@@ -81,15 +79,14 @@ struct AgentView: View {
         if let anchor { pendingHold = TimelineHold(anchor: anchor, reason: .windowChange) }
     }
 
-    /// 60 more items above the mounted window; at the first item, an older page from the daemon.
+    /// 60 more items above the mounted window. Within a page of the first loaded item, the daemon
+    /// is also asked for the page before it.
     private func extendEarlier() {
         guard reading.historyWindow == nil, pendingHold == nil else { return }
         liveItems()
-        guard let next = reading.window.extendedEarlier(in: displayCache.list()) else {
-            loadEarlier()
-            return
-        }
-        changeWindow(to: next)
+        let list = displayCache.list()
+        if let next = reading.window.extendedEarlier(in: list) { changeWindow(to: next) }
+        if reading.window.range(in: list).lowerBound < TimelineWindow.page { loadOlderPage() }
     }
 
     /// 60 more items below the mounted window; it attaches when it reaches the newest item.
@@ -100,16 +97,42 @@ struct AgentView: View {
         changeWindow(to: next)
     }
 
-    private func loadEarlier() {
-        guard reading.historyWindow == nil, !loadingOlder, pendingHold == nil,
-              restoreOffset == nil, let timeline, timeline.hasOlder else { return }
-        let start = timeline.startSeq
-        prependAnchor = viewport.anchor
+    /// One older page at a time. It lands above the mounted window, which is keyed by its first
+    /// item, so nothing on screen moves; the rest check then runs once, in case the reader still
+    /// sits at the window's top.
+    private func loadOlderPage() {
+        guard !loadingOlder, restoreOffset == nil, let timeline, timeline.hasOlder else { return }
         loadingOlder = true
         Task {
             await host.loadOlder(agentId)
-            if self.timeline?.startSeq == start { prependAnchor = nil }
             loadingOlder = false
+            edgeCheck()
+        }
+    }
+
+    /// A scroll came to rest: within `edgeMargin` items of the mounted window's top or bottom, the
+    /// window extends on that side. By item count, not offset, so the stack's height estimates do not
+    /// enter it; it walks at most the mounted items.
+    private func edgeCheck() {
+        guard reading.historyWindow == nil, pendingHold == nil else { return }
+        liveItems()
+        let mounted = displayCache.mounted(reading.window)
+        guard !mounted.isEmpty else { return }
+        if let top = viewport.anchor?.id, let index = mounted.firstIndex(where: { $0.id == top }),
+           index < TimelineWindow.edgeMargin {
+            extendEarlier()
+        } else if let bottom = viewport.lastVisible, let index = mounted.lastIndex(where: { $0.id == bottom }),
+                  index >= mounted.count - TimelineWindow.edgeMargin {
+            extendLater()
+        }
+    }
+
+    /// Runs the edge check 64 ms after a scroll the person made comes to rest; a new scroll cancels it.
+    private func scheduleEdgeCheck() {
+        viewport.restCheck?.cancel()
+        viewport.restCheck = Task {
+            do { try await Task.sleep(for: .milliseconds(64)) } catch { return }
+            edgeCheck()
         }
     }
 
@@ -627,20 +650,17 @@ struct AgentView: View {
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
                 if abs(height - viewportHeight) > 1 { viewportHeight = height }
             }
-            .onScrollPhaseChange { _, phase in
+            .onScrollPhaseChange { old, phase in
                 if phase == .interacting {
-                    userScrolled = true
                     // A jump or a restore gives way to the person's scroll. A window change runs to its
                     // end (a few ticks): stopping it would leave the read row where the new rows put it.
                     if let hold = pendingHold, hold.reason != .windowChange { pendingHold = nil }
                 }
-            }
-            // Initial bottom-anchor layout can briefly report offset zero. Only user scrolling loads older pages.
-            .onScrollGeometryChange(for: Bool.self) { g in
-                g.contentSize.height > g.containerSize.height && g.contentOffset.y + g.contentInsets.top < 400
-            } action: { _, nearTop in
-                guard nearTop, userScrolled, displayCache.mountedRange.lowerBound == 0 else { return }
-                loadEarlier()
+                switch TimelineUserScroll(from: old, to: phase) {
+                case .began: viewport.restCheck?.cancel()
+                case .ended: scheduleEdgeCheck()
+                case .neither: break
+                }
             }
             // Records where the list is for the scroller's tasks; writes no view state and issues no scroll.
             .onScrollGeometryChange(for: TimelineFollowGeometry.self) { TimelineFollowGeometry($0) } action: { _, geometry in
@@ -715,7 +735,6 @@ struct AgentView: View {
             SessionSwitchTrace.mark(agentId, "appear")
             if (!restoreSessionReadingPosition && !reading.restoreOnNextAppearance) || (pendingHold == nil && restoreOffset == nil) {
                 restoreOffset = nil
-                userScrolled = false
                 returnToLatest()
             } else if let hold = pendingHold, reading.historyWindow == nil {
                 // The saved window holds its anchor; if the rows were regrouped meanwhile, mount the
@@ -744,6 +763,7 @@ struct AgentView: View {
                 reading.window = TimelineWindow(firstID: first, count: displayCache.mountedRange.count)
             }
             historyTask?.cancel()
+            viewport.restCheck?.cancel()
             host.closeTimeline(agentId)
         }
         // The session being watched finished or failed.
@@ -765,12 +785,6 @@ struct AgentView: View {
         .onChange(of: timeline?.epoch) { _, epoch in
             if let window = reading.historyWindow, let epoch, window.epoch != epoch { returnToLatest(); history = nil }
             if reading.historyWindow != nil, history == nil { ensureFullHistory() }
-        }
-        .onChange(of: timeline?.startSeq) { old, new in
-            defer { prependAnchor = nil }
-            guard reading.historyWindow == nil, !atBottom, let old, let new, new < old,
-                  let anchor = prependAnchor ?? viewport.anchor else { return }
-            pendingHold = TimelineHold(anchor: anchor, reason: .windowChange)
         }
         .onChange(of: agent?.requiresAttention) { _, needs in if needs == true { host.clearAttention(agentId) } }
     }
