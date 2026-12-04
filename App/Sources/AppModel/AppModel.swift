@@ -259,6 +259,8 @@ final class AppModel {
     /// The sidebar's content while a sidebar keeps it; nil while none does. A view reads it through `sidebar`.
     private(set) var sidebarContent: SidebarContent?
     @ObservationIgnored let sidebarLoop = WindowLoop()
+    /// What the whole-table derivations cost the main thread, for the log.
+    @ObservationIgnored let derivationCost = DerivationCost()
 
     var zeroSubHosts: [HostStore] { hosts.filter(\.hasZeroSub) }
 
@@ -523,7 +525,7 @@ final class AppModel {
     func runWaitingCount() async {
         await waitingCountLoop.hold { [weak self] in
             guard let self else { return }
-            await followDerivation(self.makeWaitingCount) { self.waitingCount = $0 }
+            await followDerivation(self.makeWaitingCount, cost: self.derivationCost) { self.waitingCount = $0 }
             self.waitingCount = nil
         }
     }
@@ -580,7 +582,7 @@ final class AppModel {
     func runSidebar() async {
         await sidebarLoop.hold { [weak self] in
             guard let self else { return }
-            await followDerivation(self.makeSidebar, refresh: self.navigationRefresh) { content in
+            await followDerivation(self.makeSidebar, refresh: self.navigationRefresh, cost: self.derivationCost) { content in
                 self.sidebarContent = content
                 // Writes only the unobserved remembered order, so it starts no derivation.
                 self.rememberManualOrder(content.groups)
@@ -1202,7 +1204,7 @@ final class AppModel {
     /// as it was redraws nothing. The last view to stop showing the workspace drops its strip.
     func followTabStrip(_ ws: WorkspaceRef) async {
         tabStripFollowers[ws, default: 0] += 1
-        await followDerivation({ self.makeTabStrip(ws) }, refresh: navigationRefresh) { strip in
+        await followDerivation({ self.makeTabStrip(ws) }, refresh: navigationRefresh, cost: derivationCost) { strip in
             if self.tabStrips[ws] != strip { self.tabStrips[ws] = strip }
         }
         let remaining = (tabStripFollowers[ws] ?? 1) - 1
@@ -1623,6 +1625,7 @@ final class AppModel {
         store.setFrontmost(NSApp?.isActive ?? true)
         #endif
         followSessions(of: store)
+        store.onConnected = { [weak self] in self?.derivationCost.noteConnected() }
         store.onAttention = { [weak self, weak store] e in
             Task { [weak self, weak store] in
                 guard let self, let store else { return }

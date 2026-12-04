@@ -262,6 +262,9 @@ public final class HostStore: Identifiable {
     @ObservationIgnored var heartbeatTicks = 0
     /// Server pushes handled since start, by message type (paseo-probe PASEO_PUSH measures traffic with it).
     @ObservationIgnored public private(set) var pushCounts: [String: Int] = [:]
+    /// Sessions that arrived, changed or left in any host's table since launch; an equal record is not a change.
+    /// The app's derivation cost log reports it.
+    public static private(set) var sessionChangesSinceLaunch = 0
 
     /// Called for `agent_attention_required`; the app decides whether to show a local notification.
     @ObservationIgnored public var onAttention: (@MainActor (AttentionEvent) -> Void)?
@@ -269,6 +272,8 @@ public final class HostStore: Identifiable {
     /// Called with a session the store did not hold before, or whose title changed, in its directory or a parent's
     /// child list. The app names worker sessions from it without scanning every session.
     @ObservationIgnored public var onSessionArrived: (@MainActor (Agent) -> Void)?
+    /// Called each time the connection is up and the directory has been read.
+    @ObservationIgnored public var onConnected: (@MainActor () -> Void)?
 
     @ObservationIgnored private let clientId: String
     @ObservationIgnored private let appVersion: String
@@ -503,6 +508,7 @@ public final class HostStore: Identifiable {
                 updateReconnectProgress(nil)
                 failureStartedAt = nil
                 state = .connected
+                onConnected?()
                 scheduleTimelineSync()
                 startHeartbeat()
                 for await message in c.events {
@@ -815,6 +821,7 @@ public final class HostStore: Identifiable {
     /// Stores a session's record. An equal record writes nothing, so it notifies no view.
     func setAgent(_ agent: Agent) {
         if agentTable[agent.id] == agent { return }
+        Self.sessionChangesSinceLaunch += 1
         agentTable[agent.id] = agent
         if let observed = observedAgents[agent.id] {
             observed.value = agent
@@ -827,6 +834,7 @@ public final class HostStore: Identifiable {
     /// Drops a session. Its observed value reads nil first, so a view that drew it reads again.
     func removeAgent(_ id: String) {
         guard agentTable[id] != nil else { return }
+        Self.sessionChangesSinceLaunch += 1
         agentTable[id] = nil
         observedAgents.removeValue(forKey: id)?.value = nil
         agentIds.remove(id)
@@ -846,6 +854,7 @@ public final class HostStore: Identifiable {
         // Sessions that left.
         for id in agentTable.keys where next[id] == nil {
             changed = true
+            Self.sessionChangesSinceLaunch += 1
             table[id] = nil
             ids.remove(id)
             observedAgents.removeValue(forKey: id)?.value = nil
@@ -854,6 +863,7 @@ public final class HostStore: Identifiable {
         // Sessions that arrived or changed.
         for agent in next.values where agentTable[agent.id] != agent {
             changed = true
+            Self.sessionChangesSinceLaunch += 1
             table[agent.id] = agent
             if let observed = observedAgents[agent.id] {
                 observed.value = agent

@@ -41,9 +41,11 @@ let derivationInterval: Duration = .milliseconds(100)
 /// again on the follower's turn: each derivation has a generation, and a change reported for an older one is
 /// dropped.
 ///
+/// `cost`, when given, is told how long each derivation took, `make` and `publish` together.
+///
 /// `publish` must not write anything `make` reads, or each derivation would start the next.
 @MainActor func followDerivation<Value>(_ make: @escaping () -> Value, refresh: DerivationRefresh? = nil,
-                                        interval: Duration = derivationInterval,
+                                        cost: DerivationCost? = nil, interval: Duration = derivationInterval,
                                         publish: @escaping (Value) -> Void) async {
     let clock = ContinuousClock()
     let (changes, continuation) = AsyncStream<Int>.makeStream(bufferingPolicy: .bufferingNewest(1))
@@ -55,6 +57,7 @@ let derivationInterval: Duration = .milliseconds(100)
         lastStart = clock.now
         let value = withObservationTracking { make() } onChange: { continuation.yield(derived) }
         publish(value)
+        cost?.record(lastStart.duration(to: clock.now))
     }
     let token = refresh?.add(derive)
     derive()

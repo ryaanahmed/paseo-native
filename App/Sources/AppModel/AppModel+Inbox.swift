@@ -60,7 +60,7 @@ extension AppModel {
     /// read, at most ten times a second, not in the list's `body` on every pass. An equal result assigns nothing a
     /// view sees.
     func followInboxGroups() async {
-        await followDerivation(makeInboxGroups) { self.inboxGroups = $0 }
+        await followDerivation(makeInboxGroups, cost: derivationCost) { self.inboxGroups = $0 }
     }
 
     func openInbox() {
