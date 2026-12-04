@@ -5,8 +5,8 @@ import Testing
 @testable import PaseoKit
 @testable import PaseoUI
 
-/// What the sidebar's Mac controls and the menu bar's commands cost per sidebar change, mounted in offscreen windows
-/// that never show.
+/// What the sidebar's Mac controls and the menu bar's commands cost per sidebar change, and that each control draws,
+/// mounted in offscreen windows that never show.
 @Suite(.serialized) @MainActor struct SidebarControlsCostTests {
     func model() throws -> AppModel {
         let model = try SidebarTestFixture.model(projects: 6)
@@ -105,5 +105,43 @@ import Testing
         #expect(SidebarLayoutCounters.filterLineCount > 0 && SidebarLayoutCounters.filterLineCount <= 4)
         #expect(projectsMenu.count - invalidatedBefore == 1)
         model.hiddenProjects = []
+    }
+
+    /// Each control mounted alone at the sidebar's width, in light and dark: it lays out at a nonzero size and draws
+    /// into an offscreen bitmap. The filter line has no height with nothing left out, and has one with a project hidden.
+    @Test func eachControlDrawsInLightAndDark() throws {
+        let model = try model()
+        defer { model.hiddenProjects = [] }
+        let shown = model.makeSidebar().hidden
+        model.hiddenProjects = ["project:project-0"]
+        let oneHidden = model.makeSidebar().hidden
+        #expect(oneHidden.projects == 1)
+
+        func draw(_ content: some View, _ scheme: ColorScheme) throws -> NSSize {
+            let window = offscreenWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: 200), styleMask: [.borderless])
+            window.isReleasedWhenClosed = false
+            defer { window.contentView = nil; window.close() }
+            let view = NSHostingView(rootView: content.frame(width: 300).environment(model).environment(\.colorScheme, scheme))
+            window.contentView = view
+            view.layoutSubtreeIfNeeded()
+            let size = view.fittingSize
+            view.frame = NSRect(origin: .zero, size: NSSize(width: 300, height: max(size.height, 1)))
+            view.layoutSubtreeIfNeeded()
+            let bitmap = try #require(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+            view.cacheDisplay(in: view.bounds, to: bitmap)
+            return size
+        }
+
+        for scheme in [ColorScheme.light, .dark] {
+            let gear = try draw(SidebarGearMenu(showSettings: .constant(false), showAddHost: .constant(false)), scheme)
+            let projects = try draw(SidebarProjectsMenu(model: model), scheme)
+            let lineHidden = try draw(SidebarFilterLine(hidden: oneHidden), scheme)
+            let lineNone = try draw(SidebarFilterLine(hidden: shown), scheme)
+            print("SIDEBAR-CONTROLS draw scheme=\(scheme) gear=\(gear) projects=\(projects) filterLineHidden=\(lineHidden) filterLineNone=\(lineNone)")
+            #expect(gear.width > 0 && gear.height > 0)
+            #expect(projects.width > 0 && projects.height > 0)
+            #expect(lineHidden.width > 0 && lineHidden.height > 0)
+            #expect(lineNone.height == 0)
+        }
     }
 }
