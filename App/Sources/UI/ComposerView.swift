@@ -1074,9 +1074,17 @@ struct ThinkingMenu: View {
     }
 }
 
+/// Presses of the composer's 「⌄」 chip, for the session view that owns the timeline. Made once per
+/// session view, so the environment value carrying it keeps its identity: the composer's chips row
+/// changes when the chip appears or disappears, not on every pass of the session's body.
+@Observable @MainActor final class ScrollToBottomRequests {
+    private(set) var count = 0
+    func request() { count += 1 }
+}
+
 extension EnvironmentValues {
     /// Set while the timeline is scrolled up: the composer shows a 「⌄」 chip at the right of its chips row.
-    @Entry var scrollToBottom: (() -> Void)? = nil
+    @Entry var scrollToBottom: ScrollToBottomRequests? = nil
 }
 
 /// True inside the iPhone「会话设置」sheet: the composer controls render as settings rows instead of capsules.
@@ -1291,7 +1299,7 @@ struct ComposerShell<Chips: View, Controls: View, Trailing: View>: View {
                 HStack(spacing: 8) {
                     ScrollView(.horizontal, showsIndicators: false) { HStack(spacing: 8) { chips }.padding(.vertical, 2) }
                     if let scrollToBottom {
-                        Button(action: scrollToBottom) { Chip { Image(systemName: "chevron.down") } }
+                        Button { scrollToBottom.request() } label: { Chip { Image(systemName: "chevron.down") } }
                             .buttonStyle(.plain)
                             .help("滚动到底部")
                             .accessibilityLabel("滚动到底部")
