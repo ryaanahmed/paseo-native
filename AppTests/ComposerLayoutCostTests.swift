@@ -38,12 +38,13 @@ import Testing
         }
         print("COMPOSER calls per step \(calls) layouts per step \(layouts) \(fixture.geometrySummary)")
         #expect(fixture.distanceFromBottom > 2_000)
-        // The first step turns follow off and shows the scroll-to-bottom chip; after it, nothing the
-        // composer is built from changes. A step without output does not measure the composer; one
-        // with output asks again (cache hits) and lays out nothing. Before: 8 and 16 calls per step,
-        // 2 and 4 layouts of the draft.
-        #expect(layouts.dropFirst().allSatisfy { $0 == 0 }, "layouts per step \(layouts)")
-        #expect(calls.dropFirst().allSatisfy { $0 <= 4 }, "calls per step \(calls)")
+        // One step turns follow off and shows the scroll-to-bottom chip, which changes what the
+        // composer is built from. Which step that is depends on when the wheel's rest check runs (the
+        // first on one run, the sixth on another), so the counts allow it on one step. On every other
+        // step a step without output does not measure the composer; one with output asks again (cache
+        // hits) and lays out nothing. Before: 8 and 16 calls per step, 2 and 4 layouts of the draft.
+        #expect(layouts.filter { $0 > 0 }.count <= 1, "layouts per step \(layouts)")
+        #expect(calls.filter { $0 > 4 }.count <= 1 && calls.allSatisfy { $0 <= 8 }, "calls per step \(calls)")
     }
 
     /// Typing into a draft of several thousand characters, in a 30,000-row session at the bottom.
@@ -100,6 +101,7 @@ import Testing
             TimelineScrollMetrics.active = nil
             DailyUseBodyCounters.counts = nil
         }
+        watchdog.expectNoStall()
         for (i, key) in keystrokes.enumerated() { print("TYPING key \(i) \(key)") }
         print("TYPING \(fixture.geometrySummary)")
 
