@@ -42,13 +42,22 @@ performance and stability outrank everything else a change brings. Read this fil
 - Do not animate a change that arrives from the network. Animate what the person did. A programmatic scroll
   across a long lazy list is the exception: do not animate it even when the person asked for it, because each
   frame of the animation lays out rows the list has not measured.
+- A row's recorded frame positions the list only when it agrees with the scroll offset it is read with: the
+  row's top must fall inside the document, and must move when the offset moves. A row can leave the lazy stack
+  without clearing its frame, and a correction computed from a frame that no longer updates moves the list by
+  the same distance on every attempt.
 
 ## Long lists
 
 - A list that can be long lays out only what is on screen: a `LazyVStack`, as the timeline uses, or a `List`,
   never a growing collection in a plain `VStack` or an eager `ForEach` inside a `ScrollView`. SwiftUI owns a
   lazy stack's row heights and estimates the ones it has not measured; do not write code that needs the content
-  height to be exact.
+  height to be exact. Those estimates are only safe over a short list: `scrollTo(id:)` to a row far from the
+  mounted ones can lay out every row between in one pass, and whether it does depends on earlier scrolling the
+  app cannot see. So a lazy stack whose data grows without limit is given a bounded window of it. The timeline
+  mounts at most 240 display items (`TimelineWindow`), and a jump to an item outside the window replaces the
+  window instead of scrolling to it. The window changes only from an event (a jump, a scroll coming to rest,
+  items arriving), never from `body` or a geometry callback.
 - What a row computes to draw itself (parsed Markdown, attributed text, measured text size) is cached by row id,
   content revision and width, in a cache with a size limit that outlives the row's view. A row scrolling back
   into view parses and measures nothing. Markdown parsing, image decoding and file reads never run on the scroll
