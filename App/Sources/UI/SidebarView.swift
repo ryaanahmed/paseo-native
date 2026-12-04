@@ -64,7 +64,9 @@ struct SidebarView: View {
     /// The session list with its toolbar and the macOS key and debug hooks.
     @ViewBuilder private var sidebarContent: some View {
         @Bindable var model = model
-        let groups = model.groups
+        // Derived in the store once per change of the sessions; this body only looks things up in it.
+        let content = model.sidebar
+        let groups = content.groups
         let manualOrder = model.sort == .manual && model.grouping == .project
             ? groups.map { [$0.id] + $0.rows.map { AppModel.rowKey(serverId: $0.serverId, agent: $0.agent) } }
             : nil
@@ -94,13 +96,10 @@ struct SidebarView: View {
                 if model.hosts.isEmpty {
                     emptyState
                 }
-                // 自动合并表算一次给整个侧栏用：每个分组的菜单都要按它找项目，现算的话滚动时悬停一次就重算几十遍（掉帧）
-                let auto = model.autoProjectAliases
-                // 工作区子会话索引同理：整个侧栏算一次，每行查表
-                let kids = model.sidebarSessionIndex()
-                // Second lines likewise: one pass over every host's sessions and child summaries, then a lookup per row.
-                let activities = model.sidebarActivityIndex()
-                let unread = model.sidebarUnreadIndex()
+                let auto = content.autoAliases
+                let kids = content.workspaceSessions
+                let activities = content.activities
+                let unread = content.unread
                 let shortcuts = commandHeld ? Dictionary(groups.flatMap { $0.rows }.prefix(9).enumerated().map {
                     (AgentRef(serverId: $0.element.serverId, agentId: $0.element.agent.id), $0.offset + 1)
                 }, uniquingKeysWith: { first, _ in first }) : [:]
@@ -136,6 +135,7 @@ struct SidebarView: View {
             model.rememberManualOrder(groups)
         }
         .onChange(of: model.sort) { _, _ in model.rememberManualOrder(groups) }
+        .task { await model.runSidebar() }
         .scrollIndicators(.never)
         .overlay(alignment: .bottom) { bottomBar }
         #if os(iOS)
@@ -163,7 +163,7 @@ struct SidebarView: View {
             // PASEO_COLLAPSE_ALL=1 starts with every group collapsed.
             if ProcessInfo.processInfo.environment["PASEO_COLLAPSE_ALL"] == "1" {
                 try? await Task.sleep(for: .seconds(4))
-                collapsed = Set(model.groups.map(\.id))
+                collapsed = Set(model.sidebar.groups.map(\.id))
             }
             // PASEO_DIAGNOSTICS_OUT=<path> writes the 「导出诊断信息」 report there once the machines have connected.
             if let path = ProcessInfo.processInfo.environment["PASEO_DIAGNOSTICS_OUT"] {
@@ -172,7 +172,7 @@ struct SidebarView: View {
             }
             if ProcessInfo.processInfo.environment["PASEO_HOVER_GROUP"] == "1" {
                 try? await Task.sleep(for: .seconds(4))
-                forcedHoverGroup = model.groups.first?.id
+                forcedHoverGroup = model.sidebar.groups.first?.id
             }
             #endif
         }

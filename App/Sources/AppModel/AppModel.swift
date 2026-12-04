@@ -108,8 +108,14 @@ enum SidebarGrouping: String, CaseIterable, Codable {
 }
 
 /// One sidebar group: a project on one machine (or a status, or the pinned section), with its top-level sessions.
-struct SessionGroup: Identifiable {
-    enum Kind { case project, pinned, status(StatusBucket) }
+struct SessionGroup: Identifiable, Equatable {
+    enum Kind: Equatable { case project, pinned, status(StatusBucket) }
+    /// One workspace row: the session it opens, its machine, and the most urgent status among its sessions.
+    struct Row: Equatable {
+        let serverId: String
+        let agent: Agent
+        let bucket: StatusBucket
+    }
     let id: String
     let serverId: String
     let name: String
@@ -121,12 +127,26 @@ struct SessionGroup: Identifiable {
     var project: Project?
     /// One row per workspace (official sidebar): the session it opens, its machine (status/pinned groups mix machines),
     /// and the most urgent status among the workspace's sessions.
-    var rows: [(serverId: String, agent: Agent, bucket: StatusBucket)] = []
+    var rows: [Row] = []
     /// The Strength Architect project: the group the seats' sessions belong to, which carries the Inbox and Seats
     /// rows and lists only the sessions the owner started.
     var holdsSeats = false
     var agents: [Agent] { rows.map(\.agent) }
     var bucket: StatusBucket { rows.map(\.bucket).min() ?? .done }
+}
+
+/// What the sidebar draws, derived from every visible host's sessions. Each lookup is keyed so a row finds its own
+/// entry without a scan.
+struct SidebarContent: Equatable {
+    var groups: [SessionGroup] = []
+    /// The projectKey merge table, "serverId|project name" → group name.
+    var autoAliases: [String: String] = [:]
+    /// Each workspace's top-level sessions, oldest first, by "serverId|workspaceId".
+    var workspaceSessions: [String: [Agent]] = [:]
+    /// Each session's second line, by "serverId|agentId"; a session with nothing underneath has none.
+    var activities: [String: SessionActivity] = [:]
+    /// The sessions finished unread under each row, by row key.
+    var unread: [String: [AgentRef]] = [:]
 }
 
 /// What the sidebar leaves out of the Strength Architect project: the seats' own sessions, which open from the Seats
@@ -195,6 +215,9 @@ final class AppModel {
     /// one is open, nil while none is. A view reads it through `waitingSessionCount`.
     private(set) var waitingCount: Int?
     @ObservationIgnored let waitingCountLoop = WindowLoop()
+    /// The sidebar's content while a sidebar keeps it; nil while none does. A view reads it through `sidebar`.
+    private(set) var sidebarContent: SidebarContent?
+    @ObservationIgnored let sidebarLoop = WindowLoop()
 
     var zeroSubHosts: [HostStore] { hosts.filter(\.hasZeroSub) }
 
@@ -453,6 +476,28 @@ final class AppModel {
 
     // MARK: Sidebar
 
+    /// The sidebar's groups and the lookups its rows use, made in one pass over every visible host's sessions.
+    func makeSidebar() -> SidebarContent {
+        let auto = autoProjectAliases
+        return SidebarContent(groups: groups(auto: auto), autoAliases: auto, workspaceSessions: sidebarSessionIndex(),
+                              activities: sidebarActivityIndex(), unread: sidebarUnreadIndex())
+    }
+
+    /// What the sidebar draws: kept by the sidebar on screen, else made now. The sidebar's first pass, before its
+    /// task has run, makes it once in `body`.
+    var sidebar: SidebarContent { sidebarContent ?? makeSidebar() }
+
+    /// The sidebar's `.task` holds this while it is on screen; every window's sidebar shares one loop. The content
+    /// is derived once per change of anything it reads, and an equal result notifies nothing, so an update to a
+    /// session the sidebar does not show, a ⌘ press or a drag hover does not run the derivation in a `body`.
+    func runSidebar() async {
+        await sidebarLoop.hold { [weak self] in
+            guard let self else { return }
+            await followDerivation(self.makeSidebar) { self.sidebarContent = $0 }
+            self.sidebarContent = nil
+        }
+    }
+
     var visibleHosts: [HostStore] { hosts.filter { hostFilter == nil || $0.id == hostFilter } }
 
     /// Changes whenever a host connects or drops; pages use it to reload once connections are up.
@@ -461,7 +506,10 @@ final class AppModel {
     /// Workspaces grouped by (machine, project), most recently active group first; each workspace is one row
     /// and its sessions are tabs inside it, like the official sidebar.
     /// Pinned workspaces first (official "Pinned" section), then by project or by status.
-    var groups: [SessionGroup] {
+    var groups: [SessionGroup] { groups(auto: autoProjectAliases) }
+
+    /// `groups`, with the projectKey merge table already made.
+    func groups(auto: [String: String]) -> [SessionGroup] {
         let query = search.trimmingCharacters(in: .whitespaces).lowercased()
         let hosts = visibleHosts
         let seatFilter = seatSidebarFilter()
@@ -490,7 +538,7 @@ final class AppModel {
             collapsed.append((h, pick, Self.rowBucket(all), all.map { sortKey($0) }.max() ?? sortKey(pick)))
         }
         collapsed.sort { $0.key > $1.key }
-        let rowsOf = { (list: [Row]) in list.map { (serverId: $0.host.id, agent: $0.agent, bucket: $0.bucket) } }
+        let rowsOf = { (list: [Row]) in list.map { SessionGroup.Row(serverId: $0.host.id, agent: $0.agent, bucket: $0.bucket) } }
         let pinned = collapsed.filter { r in r.agent.workspaceId.flatMap { r.host.workspaces[$0]?.pinnedAt } != nil }
         let rest = collapsed.filter { r in r.agent.workspaceId.flatMap { r.host.workspaces[$0]?.pinnedAt } == nil }
         let multiHost = hosts.count > 1
@@ -499,7 +547,6 @@ final class AppModel {
         case .project:
             // Same-named projects on different machines are one group (official single list); rows keep their machine.
             // Insertion order follows `rest`, which is already newest first.
-            let auto = autoProjectAliases
             var order: [String] = []
             var byProject: [String: [Row]] = [:]
             for r in rest {
