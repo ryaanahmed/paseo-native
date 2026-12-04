@@ -78,7 +78,8 @@ struct TimelineWindow: Equatable {
     }
 
     /// The window after the items changed. `following`: the person follows the newest item.
-    /// `visible`: the id of the mounted row nearest the top of the viewport.
+    /// `visible`: the id of the mounted row nearest the top of the viewport, asked for only when the
+    /// first item is gone.
     ///
     /// - No first item yet: the tail.
     /// - The first item is gone (regrouped, folded or rewound): around the visible row if it is
@@ -87,10 +88,10 @@ struct TimelineWindow: Equatable {
     /// - Attached and within `cap`: unchanged; it takes in the new items.
     /// - Attached and over `cap`: back to the tail while following; otherwise it stops taking new
     ///   items, keeping its top, which detaches it.
-    func afterArrival(in list: TimelineWindowList, following: Bool, visible: String?) -> TimelineWindow {
+    func afterArrival(in list: TimelineWindowList, following: Bool, visible: @autoclosure () -> String?) -> TimelineWindow {
         guard let firstID else { return Self.tail(in: list) }
         guard let lower = list.index(firstID) else {
-            if let visible, let v = list.index(visible) { return Self.around(v, in: list) }
+            if let visible = visible(), let v = list.index(visible) { return Self.around(v, in: list) }
             return Self.tail(in: list)
         }
         guard attached else { return self }

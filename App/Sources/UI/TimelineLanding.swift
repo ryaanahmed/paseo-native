@@ -40,8 +40,13 @@ struct TimelineLanding: Equatable {
 
     struct Step: Equatable {
         var action: Action
-        /// The recorded frame disagreed with the offset; the caller forgets it.
+        /// The recorded frame disagreed with the offset and was not used this tick.
         var rejected = false
+        /// The frame stopped moving with the offset: the row left the stack without clearing it,
+        /// and the caller forgets it. A frame outside the document is kept: the offset or the
+        /// content height it was read with can be a pass behind, and a row that does not move never
+        /// reports its frame again.
+        var forget = false
     }
 
     /// The target's top, in points below the top of the viewport.
@@ -70,9 +75,10 @@ struct TimelineLanding: Equatable {
         guard seen.viewport > 0 else { return Step(action: .wait) }
 
         // 1. A frame outside the document, or one that did not move when the offset did after a
-        //    correction, belongs to another offset: forget it and treat it as missing.
+        //    correction, belongs to another offset: treat it as missing. Only the second is forgotten.
         var minY = seen.minY
         var rejected = false
+        var forget = false
         if let y = minY {
             let documentTop = seen.offset + y
             let outside = documentTop < -1 || documentTop > seen.contentHeight + 1
@@ -82,6 +88,7 @@ struct TimelineLanding: Equatable {
             }
             if outside || stale {
                 rejected = true
+                forget = stale
                 minY = nil
             }
         }
@@ -93,11 +100,11 @@ struct TimelineLanding: Equatable {
             correctionOffset = nil
             correctionMinY = nil
             missing += 1
-            guard missing >= 2 else { return Step(action: .wait, rejected: rejected) }
+            guard missing >= 2 else { return Step(action: .wait, rejected: rejected, forget: forget) }
             missing = 0
-            guard reissues < Self.maxReissues else { return Step(action: .done, rejected: rejected) }
+            guard reissues < Self.maxReissues else { return Step(action: .done, rejected: rejected, forget: forget) }
             reissues += 1
-            return Step(action: .reissue, rejected: rejected)
+            return Step(action: .reissue, rejected: rejected, forget: forget)
         }
         missing = 0
 

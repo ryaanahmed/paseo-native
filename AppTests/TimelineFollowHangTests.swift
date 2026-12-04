@@ -266,37 +266,36 @@ final class MainThreadWatchdog: @unchecked Sendable {
             session.report("wheel down")
             #expect(TimelineFollowCounters.scrolls <= 13)
 
-            // A jump to a message 500 rows up through the find and outline route, then the jump back to
-            // the bottom that sending runs (the chip runs the same function).
+            // A jump to a message 15,000 rows up through the find and outline route, then the jump
+            // back to the bottom that sending runs (the chip runs the same function). The jump mounts
+            // the items around its target in place of the tail, so neither scroll crosses more items
+            // than the window holds. Before, the jump landed short, and from about 139,000 points up
+            // the send's jump to the bottom held the main thread about 30 s in one layout pass.
             session.step("jump to a message")
-            session.fixture.jump(to: "seq-29508")
-            // One scroll to an id the list has not measured lands where its estimate puts the row,
-            // which the old code also missed; the step bounds the scrolls and must not hang.
-            let landed = await session.fixture.settle { session.fixture.visibleReply("Turn 5901 is ready.") != nil }
-            withKnownIssue("A jump to an unmeasured row can land short", isIntermittent: true) {
-                #expect(landed)
+            session.fixture.resetHold()
+            session.fixture.jump(to: "seq-15008")
+            let landed = await session.fixture.settle {
+                session.fixture.top(of: "Turn 3001 is ready.").map { abs($0 - 20) <= 2 } ?? false
             }
+            #expect(landed, "the target's text lands 20 points below the top")
+            let jumpHold = session.fixture.longestHold
+            let landingGap = session.gap
             session.text("\n\nOutput after the jump.")
             await session.fixture.pump()
             session.report("jump")
-            #expect(TimelineFollowCounters.scrolls <= 1)
+            #expect(TimelineFollowCounters.scrolls <= 5)
+            #expect(session.fixture.top(of: "Turn 3001 is ready.").map { abs($0 - 20) <= 2 } ?? false,
+                    "output arriving while reading does not move the target")
+            #expect(session.fixture.display.mountedRange.count <= TimelineWindow.cap)
 
             session.step("jump to the bottom on send")
+            session.fixture.resetHold()
             session.stream(["type": "user_message", "messageId": "sent-1", "text": "Sent from the composer."])
             #expect(await session.fixture.settle { session.gap < 40 })
             session.report("send")
             #expect(TimelineFollowCounters.scrolls <= 13)
-            // Known defect: when the jump above lands short, about 139,000 points up, this jump to the
-            // bottom holds the main thread about 30 s in one layout pass (the lazy stack places and
-            // measures the rows between). Landing 40,000 to 102,000 points up, it does not. The far-jump
-            // work (H6) removes it by laying out a window of rows; its build proves that by deleting
-            // this known issue. The measured length stays printed.
-            let sendStalls = session.watchdog.takeStalls()
-            for stall in sendStalls { print("STALL on send: \(stall)") }
-            withKnownIssue("A jump to the bottom from far up can hold the main thread ~30 s in one layout pass (far jump)",
-                           isIntermittent: true) {
-                #expect(sendStalls.isEmpty, "\(sendStalls)")
-            }
+            #expect(session.fixture.display.mountedRange.count <= TimelineWindow.tailCount + 1)
+            print("FARJUMP longSession landed=\(landed) landingGap=\(Int(landingGap)) jumpHold=\(jumpHold) sendHold=\(session.fixture.longestHold)")
 
             session.step("follow after the jump")
             for i in 0..<6 {

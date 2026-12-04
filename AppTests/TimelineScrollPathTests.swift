@@ -77,7 +77,9 @@ import Testing
             // Appended rows at the bottom while following: a finished tool row, then a reply.
             watchdog.enter("append")
             var appends: [Step] = []
+            var appendMounted: [Int] = []
             for i in 0..<8 {
+                fixture.display.resetMountedCounts()
                 appends.append(await measure {
                     if i.isMultiple(of: 2) {
                         stream(["type": "tool_call", "callId": .string("append-\(i)"), "name": "shell", "status": "completed",
@@ -87,8 +89,9 @@ import Testing
                     }
                     await fixture.pump(.milliseconds(120))
                 })
+                appendMounted.append(fixture.display.mostMounted)
             }
-            for (i, step) in appends.enumerated() { print("SCROLLPATH append \(i) \(step)") }
+            for (i, step) in appends.enumerated() { print("SCROLLPATH append \(i) \(step) mounted=\(appendMounted[i])") }
             let followed = await fixture.settle { fixture.distanceFromBottom - bottom < 40 }
             print("SCROLLPATH followed=\(followed) passes=\(fixture.settledPasses) \(fixture.geometrySummary)")
             #expect(followed, "the appended rows are followed to the bottom")
@@ -142,6 +145,8 @@ import Testing
             #expect(appends.allSatisfy { $0.textWork <= 3 }, "text work per append \(appends.map(\.textWork))")
             // The display items are updated from the appended row's group, not rebuilt from every row.
             #expect(appends.allSatisfy { $0.displayRows <= 20 }, "display rows walked per append \(appends.map(\.displayRows))")
+            // What `ForEach` compares per append is the mounted window, not the session.
+            #expect(appendMounted.allSatisfy { $0 <= TimelineWindow.cap }, "items mounted per append \(appendMounted)")
         }
     }
 }

@@ -13,10 +13,9 @@ struct TimelineScrollRequests {
     /// A saved offset to restore once, when the timeline is loaded.
     @Binding var restoreOffset: CGFloat?
     var loaded: Bool
-    /// A row to bring back to a saved distance from the top.
-    @Binding var pendingAnchor: TimelineReadingAnchor?
-    /// A row to centre, from find, the outline or a link.
-    @Binding var pendingJump: String?
+    /// A row to bring to a distance from the top: a jump's target, a saved position, or the row
+    /// being read when the mounted window changes.
+    @Binding var pendingHold: TimelineHold?
 }
 
 /// The session timeline's scroll view and the position it binds.
@@ -64,18 +63,10 @@ struct TimelineScroller<Content: View>: View {
                 #endif
                 position.scrollTo(y: min(offset, max(0, viewport.contentHeight - viewport.height)))
             }
-            .task(id: requests.pendingAnchor) {
-                guard let anchor = requests.pendingAnchor else { return }
-                guard await land(anchor) else { return }
-                requests.pendingAnchor = nil
-            }
-            .task(id: requests.pendingJump) {
-                guard let id = requests.pendingJump else { return }
-                #if DEBUG
-                TimelineFollowCounters.scrolls += 1
-                #endif
-                position.scrollTo(id: id, anchor: .center)
-                requests.pendingJump = nil
+            .task(id: requests.pendingHold) {
+                guard let hold = requests.pendingHold else { return }
+                guard await land(hold.anchor) else { return }
+                requests.pendingHold = nil
             }
     }
 }
@@ -90,15 +81,27 @@ extension TimelineScroller {
         var landing = TimelineLanding(top: anchor.top)
         while !landing.finished {
             do { try await Task.sleep(for: .milliseconds(16)) } catch { return false }
-            let step = landing.step(TimelineLanding.Observation(
-                offset: viewport.offset, contentHeight: viewport.contentHeight, viewport: viewport.height,
-                minY: viewport.frames[anchor.id]?.minY))
-            if step.rejected {
-                viewport.forget(anchor.id)
+            let minY = viewport.frames[anchor.id]?.minY
+            // The geometry callback's offset can be a pass behind the rows: right after the mounted
+            // window is replaced while a wheel scroll's phase is open, it still names the old
+            // document. When it puts the row outside the document, the row's own top in the
+            // content and in the viewport give the offset instead.
+            var offset = viewport.offset
+            if let minY, let documentTop = viewport.documentTops[anchor.id],
+               offset + minY < -1 || offset + minY > viewport.contentHeight + 1 {
                 #if DEBUG
-                TimelineFollowCounters.note("land rejected a frame")
+                TimelineFollowCounters.note("land offset \(Int(offset)) behind; from the row \(Int(documentTop - minY))")
                 #endif
+                offset = documentTop - minY
             }
+            let step = landing.step(TimelineLanding.Observation(
+                offset: offset, contentHeight: viewport.contentHeight, viewport: viewport.height, minY: minY))
+            if step.forget { viewport.forget(anchor.id) }
+            #if DEBUG
+            if step.rejected {
+                TimelineFollowCounters.note("land rejected minY=\(Int(viewport.frames[anchor.id]?.minY ?? -1)) offset=\(Int(viewport.offset)) content=\(Int(viewport.contentHeight)) forget=\(step.forget)")
+            }
+            #endif
             switch step.action {
             case .wait, .done:
                 break

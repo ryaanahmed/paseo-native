@@ -34,9 +34,13 @@ import Testing
         #expect(landing.step(seen(3_500, 120, content: 13_493)) == .init(action: .scroll(3_604)))
         #expect(landing.step(seen(3_604, 16, content: 13_493)) == .init(action: .wait))
         #expect(landing.step(seen(3_604, 16, content: 13_493)) == .init(action: .done))
-        // Above the document's top is outside too.
+        // Above the document's top is outside too. Neither is forgotten: the frame can be right and
+        // the offset a pass behind; it is read again on the next tick.
         var above = TimelineLanding(top: 16)
-        #expect(above.step(seen(100, -400)).rejected)
+        let outside = above.step(seen(100, -400))
+        #expect(outside.rejected && !outside.forget)
+        // The offset catches up: the same frame is accepted.
+        #expect(above.step(seen(500, -400)) == .init(action: .scroll(84)))
     }
 
     /// Traced: the row's minY stayed at 1,336 while the offset moved from 12,958 to 4,515. A hold
@@ -44,7 +48,7 @@ import Testing
     @Test func aFrameThatDoesNotMoveWithTheOffsetIsRejected() {
         var landing = TimelineLanding(top: 16)
         #expect(landing.step(seen(12_958, 1_336)) == .init(action: .scroll(14_278)))
-        #expect(landing.step(seen(4_515, 1_336)) == .init(action: .wait, rejected: true))
+        #expect(landing.step(seen(4_515, 1_336)) == .init(action: .wait, rejected: true, forget: true))
         #expect(landing.step(seen(4_515, nil)) == .init(action: .reissue))
         // A frame that moves with the offset is accepted again.
         #expect(landing.step(seen(3_400, 220)) == .init(action: .scroll(3_604)))

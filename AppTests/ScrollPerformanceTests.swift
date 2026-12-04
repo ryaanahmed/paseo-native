@@ -213,6 +213,8 @@ import Testing
         reading.restoreOnNextAppearance = true
         reading.firstRowID = timeline.rows.first?.id
         reading.offset = 750
+        // The window mounted around this row leaves the 2,400 points the steps below scroll.
+        reading.anchor = TimelineReadingAnchor(id: "prompt-\(turns / 2)", top: TimelineLanding.inset)
         let detailKey = "timelineDetail"
         let oldDetail = AppDefaults.store.object(forKey: detailKey)
         AppDefaults.store.set(TimelineDetail.full.rawValue, forKey: detailKey)
@@ -341,6 +343,9 @@ import Testing
         // Find and outline both route the selected match through AgentView.showMessage.
         session.jump(to: match)
         #expect(await session.settle { session.visibleReply("Anchor reply 99.") != nil })
+        // The landing runs a few ticks after the row shows. A reader's scroll would cancel it through
+        // the scroll phase; the move below reports none, so it waits for the landing to end.
+        await session.pump(.milliseconds(300))
         let scroll = try #require(session.scroll)
         session.move(to: scroll.contentView.bounds.minY + 83)
         #expect(await session.settle { session.visibleReply("Anchor reply 99.") != nil })
@@ -496,6 +501,8 @@ import Testing
     let host: HostStore
     let agent: Agent
     let reading = TimelineReadingState()
+    /// The session's display items, kept across mounts as `SessionDisplayCaches` keeps them.
+    let display = DisplayItemCache()
     let view = NSHostingView(rootView: AnyView(EmptyView()))
     private let window: NSWindow
     private let model: AppModel
@@ -564,6 +571,21 @@ import Testing
 
     /// The layout passes the last `settle` ran, counting the one where its condition held.
     private(set) var settledPasses = 0
+    /// The longest the main thread was held by one of `pump`'s or `settle`'s layout passes, or by the
+    /// tasks that ran between two of them (the gap less the 10 ms sleep). Reset by `resetHold()`.
+    private(set) var longestHold: Duration = .zero
+    private var lastPass: ContinuousClock.Instant?
+
+    func resetHold() { longestHold = .zero; lastPass = nil }
+
+    private func pass() {
+        let start = ContinuousClock.now
+        if let lastPass { longestHold = max(longestHold, lastPass.duration(to: start) - .milliseconds(10)) }
+        view.layoutSubtreeIfNeeded()
+        let end = ContinuousClock.now
+        longestHold = max(longestHold, start.duration(to: end))
+        lastPass = end
+    }
 
     /// Runs one layout pass per 10 ms of `duration`, sleeping 10 ms after each so queued updates,
     /// tasks and scroll requests run. The passes are counted, not timed: on a busy Mac each pass
@@ -571,7 +593,7 @@ import Testing
     func pump(_ duration: Duration = .milliseconds(150)) async {
         let passes = max(1, Int(duration / .milliseconds(10)))
         for _ in 0..<passes {
-            view.layoutSubtreeIfNeeded()
+            pass()
             try? await Task.sleep(for: .milliseconds(10))
         }
     }
@@ -585,7 +607,7 @@ import Testing
         let ceiling = ContinuousClock.now.advanced(by: .seconds(120))
         settledPasses = 0
         while settledPasses < passes && ContinuousClock.now < ceiling {
-            view.layoutSubtreeIfNeeded()
+            pass()
             settledPasses += 1
             if predicate() { return true }
             try? await Task.sleep(for: .milliseconds(10))
@@ -594,7 +616,8 @@ import Testing
     }
 
     func mount() {
-        view.rootView = AnyView(AgentView(host: host, agentId: agent.id, workspace: nil, reading: reading).environment(model))
+        view.rootView = AnyView(AgentView(host: host, agentId: agent.id, workspace: nil, reading: reading,
+                                          displayCache: display).environment(model))
     }
 
     func unmount() { view.rootView = AnyView(EmptyView()) }

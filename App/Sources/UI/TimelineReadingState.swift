@@ -6,6 +6,9 @@ import SwiftUI
     @ObservationIgnored var restoreOnNextAppearance = false
     var expanded: [String: Bool] = [:]
     var historyWindow: AgentTimeline?
+    /// Which of the live display items the timeline mounts. Changed only by the session view's
+    /// event handlers, through `TimelineWindow`'s functions.
+    var window = TimelineWindow()
     @ObservationIgnored var offset: CGFloat = 0
     @ObservationIgnored var atBottom = true
     @ObservationIgnored var hasPosition = false
@@ -51,10 +54,28 @@ struct TimelineReadingAnchor: Equatable {
     let top: CGFloat
 }
 
+/// A row to put at a distance from the top of the viewport, and why.
+struct TimelineHold: Equatable {
+    enum Reason {
+        /// Find, the outline or a link: the person's scroll cancels it.
+        case jump
+        /// A saved reading position: the person's scroll cancels it.
+        case restore
+        /// The mounted window changed under the reader: it runs to its end, or the read row is left
+        /// where the changed rows put it.
+        case windowChange
+    }
+    let anchor: TimelineReadingAnchor
+    let reason: Reason
+}
+
 /// Mounted rows report positions relative to the viewport. Reading offsets and
 /// SwiftUI's estimated content height can change as new rows are measured.
 @MainActor final class TimelineViewport {
     private(set) var frames: [String: CGRect] = [:]
+    /// Each mounted row's top in the scroll content, which a scroll does not change. With the row's
+    /// frame it gives the offset when the geometry callback's offset is a pass behind.
+    private(set) var documentTops: [String: CGFloat] = [:]
     var offset: CGFloat = 0
     var height: CGFloat = 0
     var contentHeight: CGFloat = 0
@@ -73,12 +94,19 @@ struct TimelineReadingAnchor: Equatable {
         anchorStale = true
     }
 
+    /// Called when a row's place in the content changes: when rows above it are measured or
+    /// change, not when the list scrolls.
+    func recordDocumentTop(_ top: CGFloat, for id: String) {
+        documentTops[id] = top
+    }
+
     /// A row left the list. Before the first removal after a change, the anchor of the rows as they
     /// stood is kept in `lastAnchor`; that is at most once per row that leaves, not per scroll step.
     func forget(_ id: String) {
         if anchorStale, let anchor { lastAnchor = anchor }
         anchorStale = false
         frames[id] = nil
+        documentTops[id] = nil
     }
 
     /// The mounted row nearest the top of the viewport, computed when asked.
@@ -95,6 +123,24 @@ struct TimelineReadingAnchor: Equatable {
 
     /// The position to save: the rows on screen, or as they last stood.
     var savedAnchor: TimelineReadingAnchor? { anchor ?? lastAnchor }
+
+    /// The mounted row nearest the bottom of the viewport, computed when asked.
+    var lastVisible: String? {
+        var best: (id: String, bottom: CGFloat)?
+        for (id, frame) in frames where frame.maxY > 0 && frame.minY < height {
+            if best == nil || frame.maxY > best!.bottom { best = (id, frame.maxY) }
+        }
+        return best?.id
+    }
+
+    /// The mounted window was replaced by one that shares no row with it: the recorded frames and
+    /// the anchor they gave belong to rows that are gone.
+    func reset() {
+        frames.removeAll()
+        documentTops.removeAll()
+        lastAnchor = nil
+        anchorStale = false
+    }
 }
 
 /// What a session's timeline keeps between visits: its display derivations and its reading position. The eight
