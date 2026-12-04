@@ -214,6 +214,9 @@ extension DisplayItem {
         // is visible. Earlier turns and the tool-derived metadata stay valid.
         if let key, let lastTurnStart, tailTextBaseRevision == baseRevision,
            key.lastTurnActive == lastTurnActive, key.collapse == collapse, key.separateReasoning == separateReasoning {
+            #if DEBUG
+            TimelineScrollMetrics.active?.count("displayRows", rows.count - lastTurnStart.row)
+            #endif
             let tail = DisplayItem.build(Array(rows[lastTurnStart.row...]), lastTurnActive: lastTurnActive,
                                          collapse: collapse, separateReasoning: separateReasoning)
             let oldTail = items[lastTurnStart.item...]
@@ -223,6 +226,9 @@ extension DisplayItem {
             return items
         }
 
+        #if DEBUG
+        TimelineScrollMetrics.active?.count("displayRows", rows.count)
+        #endif
         var ranges: [Range<Int>] = []
         var start = 0
         for i in rows.indices where i > 0 && rows[i].item.startsTurn {
@@ -240,6 +246,9 @@ extension DisplayItem {
             let built: [DisplayItem]
             if let cached = turns[id], cached.0 == turnKey { built = cached.1 }
             else {
+                #if DEBUG
+                TimelineScrollMetrics.active?.count("displayRows", range.count)
+                #endif
                 built = DisplayItem.build(Array(rows[range]), lastTurnActive: turnKey.active, collapse: collapse,
                                           separateReasoning: separateReasoning)
             }
@@ -327,6 +336,14 @@ private func zip(_ a: Date?, _ b: Date?) -> (Date, Date)? {
         let previous = work[name, default: (0, .zero)]
         work[name] = (previous.count + 1, previous.elapsed + elapsed)
     }
+
+    /// Adds `amount` to a count that has no duration, such as rows walked.
+    func count(_ name: String, _ amount: Int = 1) {
+        let previous = work[name, default: (0, .zero)]
+        work[name] = (previous.count + amount, previous.elapsed)
+    }
+
+    func count(of name: String) -> Int { work[name]?.count ?? 0 }
 
     var summary: String {
         (["rows=\(rows)"] + work.keys.sorted().map { name in

@@ -306,6 +306,9 @@ final class ReplyTextHostView: NSView {
             storage.setAttributedString(text)
         }
         if let size = measuredSizes[width] { return size }
+        #if DEBUG
+        metrics?.count("textLayout")
+        #endif
         container.containerSize = CGSize(width: width, height: .greatestFiniteMagnitude)
         layout.ensureLayout(for: container)
         let size = CGSize(width: width, height: ceil(layout.usedRect(for: container).height))
