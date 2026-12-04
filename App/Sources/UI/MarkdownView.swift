@@ -152,6 +152,7 @@ private struct HoverableMarkdownText: View, Equatable {
         pending?.cancel()
         closing?.cancel()
         guard !keyboardPresentation else { return }
+        StallRecorder.shared.count(.linkHoverTask)
         closing = Task { @MainActor in
             try? await Task.sleep(for: .milliseconds(350))
             guard !Task.isCancelled, !pointerInPopover else { return }
@@ -213,6 +214,7 @@ private struct HoverableMarkdownText: View, Equatable {
                     presented = false
                     hoveredURL = hit.1
                     anchor = hit.0
+                    StallRecorder.shared.count(.linkHoverTask)
                     pending = Task { @MainActor in
                         try? await Task.sleep(for: .milliseconds(450))
                         guard !Task.isCancelled else { return }

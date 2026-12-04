@@ -75,6 +75,7 @@ struct AgentView: View {
         loadingOlder = true
         Task {
             await host.loadOlder(agentId)
+            StallRecorder.shared.count(.olderPage)
             if self.timeline?.startSeq == start { prependAnchor = nil }
             loadingOlder = false
         }
@@ -439,6 +440,7 @@ struct AgentView: View {
         let _ = TimelineScrollMetrics.active?.count("sessionBody")
         #endif
         let items = allDisplayItems
+        StallRecorder.shared.noteTimeline(session: agentId, displayItems: items.count, followingBottom: atBottom)
         let reader = env?.fileReader
         let detail = TimelineDetail(rawValue: timelineDetail) ?? .collapseTurns
         let galleryInputs = GalleryInputs(revision: displayedTimeline?.revision, running: agent?.status == .running,
@@ -560,7 +562,7 @@ struct AgentView: View {
             // 顶部内边距，和这里的 minHeight 互相影响会来回跳。
             // Written only when it moved by more than a point, so sub-point layout noise does not re-run this body.
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
-                if abs(height - viewportHeight) > 1 { viewportHeight = height }
+                if abs(height - viewportHeight) > 1 { viewportHeight = height; StallRecorder.shared.count(.viewportHeight, height) }
             }
             .onScrollPhaseChange { _, phase in
                 if phase == .interacting {
@@ -612,6 +614,7 @@ struct AgentView: View {
         }
         // Replies that arrive are parsed, built and measured off the main actor before they are drawn.
         .task(id: displayedTimeline?.revision) {
+            StallRecorder.shared.count(.timelineRevision)
             guard let rows = displayedTimeline?.rows else { return }
             await displayCache.renders.prepare(rows, skipLast: agent?.status == .running)
         }

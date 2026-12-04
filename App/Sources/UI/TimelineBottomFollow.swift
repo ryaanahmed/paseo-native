@@ -110,6 +110,7 @@ struct TimelineBottomFollow: ViewModifier {
     func body(content: Content) -> some View {
         content
             .onPreferenceChange(ReplySelectionPreference.self) { selected in
+                StallRecorder.shared.selection(selected)
                 if selectingText != selected { selectingText = selected }
                 if selected, following { following = false }
             }
@@ -195,6 +196,7 @@ struct TimelineBottomFollow: ViewModifier {
         TimelineFollowCounters.scrolls += 1
         TimelineFollowCounters.note(reason)
         #endif
+        StallRecorder.shared.programmaticScroll()
         if let bottomID { position.scrollTo(id: bottomID, anchor: .bottom) }
         else { position.scrollTo(edge: .bottom) }
     }

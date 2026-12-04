@@ -47,6 +47,7 @@ struct TimelineScroller<Content: View>: View {
         #endif
         ScrollView { content }
             .scrollPosition($position)
+            .onChange(of: position) { StallRecorder.shared.count(.scrollPosition) }
             .modifier(TimelineBottomFollow(following: requests.$following, position: $position,
                                            enabled: requests.followEnabled, bottomID: Self.bottomID,
                                            jumps: requests.bottomJumps, revision: requests.revision))
@@ -62,10 +63,12 @@ struct TimelineScroller<Content: View>: View {
                 #if DEBUG
                 TimelineFollowCounters.scrolls += 1
                 #endif
+                StallRecorder.shared.programmaticScroll()
                 position.scrollTo(y: min(offset, max(0, viewport.contentHeight - viewport.height)))
             }
             .task(id: requests.pendingAnchor) {
                 guard let anchor = requests.pendingAnchor else { return }
+                StallRecorder.shared.programmaticScroll()
                 position.scrollTo(id: anchor.id, anchor: .top)
                 // The mounted row gives the correction even when the lazy stack's
                 // estimated heights leave it away from the top of the viewport.
@@ -77,6 +80,7 @@ struct TimelineScroller<Content: View>: View {
                         #if DEBUG
                         TimelineFollowCounters.scrolls += 1
                         #endif
+                        StallRecorder.shared.programmaticScroll()
                         position.scrollTo(y: corrected)
                     }
                 }
@@ -87,6 +91,7 @@ struct TimelineScroller<Content: View>: View {
                 #if DEBUG
                 TimelineFollowCounters.scrolls += 1
                 #endif
+                StallRecorder.shared.programmaticScroll()
                 position.scrollTo(id: id, anchor: .center)
                 requests.pendingJump = nil
             }

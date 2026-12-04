@@ -69,6 +69,7 @@ struct TimelineReadingAnchor: Equatable {
 
     /// Called for each mounted row on each scroll step, so it stores the frame and nothing else.
     func record(_ frame: CGRect, for id: String) {
+        StallRecorder.shared.count(frames[id] == nil ? .rowAppeared : .rowFrame)
         frames[id] = frame
         anchorStale = true
     }
@@ -79,6 +80,7 @@ struct TimelineReadingAnchor: Equatable {
         if anchorStale, let anchor { lastAnchor = anchor }
         anchorStale = false
         frames[id] = nil
+        StallRecorder.shared.count(.rowDisappeared)
     }
 
     /// The mounted row nearest the top of the viewport, computed when asked.
