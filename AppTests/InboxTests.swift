@@ -567,6 +567,28 @@ actor FakeInboxPlugin: InboxTransport {
         #expect(inbox.open?.messages.first?.receipt == .seen(Date(timeIntervalSince1970: 1_796_374_860)))
     }
 
+    @Test func messageTextIsParsedOnceWhenItArrives() async throws {
+        func conversation(_ messages: [JSONValue]) -> JSONValue {
+            ["id": "w-1", "kind": "mail", "subject": "s", "seat": "Engine", "state": "waiting_on_you", "messages": .array(messages)]
+        }
+        let first: JSONValue = ["id": "m-1", "from": "Engine", "text": "Run **bin/check** first"]
+        let second: JSONValue = ["id": "m-2", "from": "ryaan", "text": "`done`"]
+        let inbox = Self.makeInbox()
+        await inbox.select("w-1", client: InboxClient(transport: FakeInboxPlugin(["get": conversation([first])])))
+        #expect(inbox.openText["m-1"].map { String($0.characters) } == "Run bin/check first")
+
+        // A new message is parsed; the one already shown keeps its parsed text.
+        let parsedBefore = inbox.openText["m-1"]
+        await inbox.select("w-1", client: InboxClient(transport: FakeInboxPlugin(["get": conversation([first, second])])))
+        #expect(inbox.openText["m-1"] == parsedBefore)
+        #expect(inbox.openText["m-2"].map { String($0.characters) } == "done")
+
+        // Another conversation starts from nothing.
+        await inbox.select("w-7", client: InboxClient(transport: FakeInboxPlugin(["get": try JSONValue.parse(InboxRecordTests.card)])))
+        #expect(Set(inbox.openText.keys) == ["m-1"])
+        #expect(inbox.openText["m-1"].map { String($0.characters) } == "An athlete skips a whole week.")
+    }
+
     // MARK: The poll
 
     @Test func aPollThatReturnsTheSameListAssignsNothing() async throws {

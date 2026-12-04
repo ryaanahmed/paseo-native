@@ -280,6 +280,8 @@ final class InboxModel {
     /// Unsent text, kept across switching, leaving the inbox and relaunching.
     let drafts: InboxDrafts
     var showClosed = false
+    /// The discussion sheet's subject while it is open.
+    var discussing: DiscussSource?
     private(set) var busy = false
     /// Counts ⌘N presses, so the new message form takes the keyboard even when it is already shown.
     private(set) var newMessageRequests = 0
@@ -336,41 +338,40 @@ final class InboxModel {
         lastPoll = now
         do {
             let fresh = try await client.list()
-            // Each poll assigns only what changed: an equal assignment still redraws every view that reads it.
-            if hostId != target {
-                hide()
-                hostId = target
-            }
-            if list != fresh { list = fresh }
-            if lastError != nil { lastError = nil }
+            // Each value is Equatable, so assigning an equal one notifies no view: a quiet poll redraws nothing.
+            if hostId != target { hide() }
+            hostId = target
+            list = fresh
+            lastError = nil
             await reloadOpenIfChanged(client: client)
         } catch {
             if hostId != target { clear() }
-            let message = "\(error)"
-            if lastError != message { lastError = message }
+            lastError = "\(error)"
         }
     }
 
     private func clear() {
-        if hostId != nil { hostId = nil }
-        if list != InboxList() { list = InboxList() }
+        hostId = nil
+        list = InboxList()
         hide()
     }
 
     private func hide() {
-        if open != nil { open = nil }
-        if !openText.isEmpty { openText = [:] }
+        open = nil
+        openText = [:]
     }
 
-    /// Shows a conversation the plugin returned, if it is still the one selected and it changed. Its Markdown is
-    /// parsed off the main actor first, so the views only draw.
+    /// Shows a conversation the plugin returned, if it is still the one selected and it changed. The Markdown of
+    /// messages not shown before is parsed off the main actor first, so the views only draw; a message keeps its
+    /// text once sent, so the others reuse what was parsed.
     private func show(_ conversation: InboxConversation) async {
         guard conversation != open else { return }
-        let messages = conversation.messages
-        let text = await Task.detached(priority: .userInitiated) { inboxMessageText(messages) }.value
+        let known = open?.id == conversation.id ? openText : [:]
+        let fresh = conversation.messages.filter { known[$0.id] == nil }
+        let parsed = await Task.detached(priority: .userInitiated) { inboxMessageText(fresh) }.value
         guard selection == .conversation(conversation.id) else { return }
         open = conversation
-        openText = text
+        openText = known.merging(parsed) { _, new in new }
     }
 
     /// ⌘N in the inbox: shows the new message form with the keyboard in its first field.

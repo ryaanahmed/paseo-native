@@ -7,9 +7,9 @@ import SwiftUI
 
 struct InboxView: View {
     @Environment(AppModel.self) private var model
-    @State private var discussing: DiscussSource?
 
     var body: some View {
+        @Bindable var inbox = model.inbox
         HStack(spacing: 0) {
             InboxListPane(groups: model.inboxGroups)
                 .frame(width: 330)
@@ -19,8 +19,7 @@ struct InboxView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .background(Theme.surface0)
-        .environment(\.inboxDiscuss, { discussing = $0 })
-        .sheet(item: $discussing) { source in DiscussSheet(source: source) }
+        .sheet(item: $inbox.discussing) { source in DiscussSheet(source: source) }
     }
 
     @ViewBuilder private var detail: some View {
@@ -39,11 +38,6 @@ struct InboxView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
     }
-}
-
-extension EnvironmentValues {
-    /// Opens the discussion sheet for a conversation or a subject.
-    @Entry var inboxDiscuss: (DiscussSource) -> Void = { _ in }
 }
 
 // MARK: List
@@ -223,7 +217,6 @@ private struct InboxTime: View {
 private struct InboxConversationView: View {
     let conversation: InboxConversation
     @Environment(AppModel.self) private var model
-    @Environment(\.inboxDiscuss) private var discuss
     @FocusState private var focus: InboxFocus?
     /// Opens at the newest message. While he is at the bottom, messages the poll brings keep it there; once he
     /// scrolls up, they leave his place alone. `TimelineBottomFollow` keeps `following`.
@@ -310,7 +303,7 @@ private struct InboxConversationView: View {
         case .send: if canSend { reply() } else { return false }
         case .delivery: model.inbox.delivery = cycledChoice(InboxDelivery.allCases, from: model.inbox.delivery, by: 1)
         case .closeAfterSending: model.inbox.closeAfterSending.toggle()
-        case .discuss: discuss(.conversation(id: conversation.id, subject: conversation.subject))
+        case .discuss: model.inbox.discussing = .conversation(id: conversation.id, subject: conversation.subject)
         case .done: close()
         case .to, .subject, .text, .messages: return false
         }
@@ -349,7 +342,7 @@ private struct InboxConversationView: View {
             HStack(spacing: 10) {
                 InboxSendControl(delivery: $inbox.delivery, closeAfterSending: $inbox.closeAfterSending,
                                  enabled: canSend, busy: model.inbox.busy, focus: $focus) { reply() }
-                Button("Discuss…") { discuss(.conversation(id: conversation.id, subject: conversation.subject)) }
+                Button("Discuss…") { model.inbox.discussing = .conversation(id: conversation.id, subject: conversation.subject) }
                     .help("Start a separate session about this; the seat is not interrupted")
                     .focusable()
                     .focused($focus, equals: .discuss)
@@ -629,7 +622,6 @@ extension View {
 
 struct InboxWriteView: View {
     @Environment(AppModel.self) private var model
-    @Environment(\.inboxDiscuss) private var discuss
     @FocusState private var focus: InboxFocus?
 
     var body: some View {
@@ -692,7 +684,7 @@ struct InboxWriteView: View {
     private var seatChoices: [String] { [""] + model.inbox.list.seats.map(\.name) }
 
     private func startDiscussion() {
-        discuss(.subject(trimmedSubject, seat: draft.seat.isEmpty ? nil : draft.seat))
+        model.inbox.discussing = .subject(trimmedSubject, seat: draft.seat.isEmpty ? nil : draft.seat)
     }
 
     /// Space on a focused control: presses a button or the checkbox, or moves a pop-up to its next choice.
