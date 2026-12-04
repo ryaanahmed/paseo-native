@@ -129,10 +129,11 @@ import Testing
             #expect((up + down).allSatisfy { $0.rows <= 30 }, "row bodies per step \((up + down).map(\.rows))")
             // Follow turns off once, on the step where the wheel comes to rest away from the bottom,
             // and the session view draws that (the chip). Which step that is depends on when the rest
-            // check runs, so the expectation is on the count: one step, no other.
-            #expect(up.filter { $0.sessionBody > 0 }.count <= 1 && up.allSatisfy { $0.sessionBody <= 2 },
-                    "session bodies per step up \(up.map(\.sessionBody))")
-            #expect(down.allSatisfy { $0.sessionBody == 0 }, "session bodies per step down \(down.map(\.sessionBody))")
+            // check runs: on a busy machine it has run as late as the second step back down. So the
+            // expectation is on the count over the whole walk: one step, no other.
+            let walk = up + down
+            #expect(walk.filter { $0.sessionBody > 0 }.count <= 1 && walk.allSatisfy { $0.sessionBody <= 2 },
+                    "session bodies per step up \(up.map(\.sessionBody)) down \(down.map(\.sessionBody))")
             // Replies are parsed, built and measured off the main actor when they arrive, and kept by
             // the session's render cache: a row coming into view, for the first time or again, parses
             // and measures nothing on the main thread.
