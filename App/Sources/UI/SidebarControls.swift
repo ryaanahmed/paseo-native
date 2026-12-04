@@ -80,7 +80,7 @@ enum SidebarCommand: Equatable {
         case .hideProject(let id):
             model.hiddenProjects.insert(id)
         case .showOnlyProject(let id):
-            let others = model.sidebar.projects.map(\.id).filter { $0 != id }
+            let others = model.sidebarProjects.map(\.id).filter { $0 != id }
             model.hiddenProjects = Set(others)
         case .showAllProjects:
             model.hiddenProjects = []
@@ -181,6 +181,9 @@ struct SidebarFilterLine: View {
     private func run(_ command: SidebarCommand) { command.run(model, sheets: .none) }
 
     var body: some View {
+        #if DEBUG
+        let _ = SidebarLayoutCounters.filterLineCount += 1
+        #endif
         if let summary = SidebarFilterSummary.of(model, hidden: hidden) {
             HStack(spacing: 6) {
                 Image(systemName: "line.3.horizontal.decrease").font(.ui(size: 11))
@@ -211,8 +214,13 @@ struct SidebarProjectsMenu: View {
     private func run(_ command: SidebarCommand) { command.run(model, sheets: .none) }
 
     var body: some View {
+        #if DEBUG
+        let _ = SidebarLayoutCounters.projectsMenuCount += 1
+        #endif
+        // Only the project list and the hidden set: a session's status changing runs nothing here.
+        let projects = model.sidebarProjects
         Menu("Projects", systemImage: "folder") {
-            ForEach(model.sidebar.projects) { p in
+            ForEach(projects) { p in
                 Toggle(p.name, isOn: Binding(get: { !model.hiddenProjects.contains(p.id) }, set: { _ in run(.toggleProject(p.id)) }))
             }
             Divider()
@@ -235,6 +243,9 @@ struct SidebarGearMenu: View {
     private func run(_ command: SidebarCommand) { command.run(model, sheets: sheets) }
 
     var body: some View {
+        #if DEBUG
+        let _ = SidebarLayoutCounters.gearMenuCount += 1
+        #endif
         Menu {
             ForEach(SidebarGearItem.items(hasUsage: !model.zeroSubHosts.isEmpty), id: \.self) { item in
                 switch item {

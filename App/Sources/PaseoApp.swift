@@ -146,6 +146,9 @@ struct AppCommands: Commands {
     #endif
 
     var body: some Commands {
+        #if DEBUG
+        let _ = SidebarLayoutCounters.commandsCount += 1
+        #endif
         CommandGroup(replacing: .newItem) {
             // In the inbox ⌘N writes a new message; everywhere else it starts a new chat.
             if model.newItemAction == .newMessage {

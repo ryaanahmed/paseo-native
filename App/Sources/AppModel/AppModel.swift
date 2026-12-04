@@ -275,6 +275,9 @@ final class AppModel {
     @ObservationIgnored let waitingCountLoop = WindowLoop()
     /// The sidebar's content while a sidebar keeps it; nil while none does. A view reads it through `sidebar`.
     private(set) var sidebarContent: SidebarContent?
+    /// The content's project list, kept apart so the Projects menus read only it: a session's status changing gives
+    /// an equal list, which this skips, so the menus do not run again. Nil while no sidebar keeps the content.
+    private(set) var keptSidebarProjects: [SidebarContent.ProjectEntry]?
     @ObservationIgnored let sidebarLoop = WindowLoop()
     /// What the whole-table derivations cost the main thread, for the log.
     @ObservationIgnored let derivationCost = DerivationCost()
@@ -654,12 +657,17 @@ final class AppModel {
             guard let self else { return }
             await followDerivation(self.makeSidebar, refresh: self.navigationRefresh, cost: self.derivationCost) { content in
                 self.sidebarContent = content
+                self.keptSidebarProjects = content.projects
                 // Writes only the unobserved remembered order, so it starts no derivation.
                 self.rememberManualOrder(content.groups)
             }
             self.sidebarContent = nil
+            self.keptSidebarProjects = nil
         }
     }
+
+    /// Every project the sidebar can show, for the Projects menus: kept by the sidebar on screen, else made now.
+    var sidebarProjects: [SidebarContent.ProjectEntry] { keptSidebarProjects ?? makeSidebar().projects }
 
     var visibleHosts: [HostStore] { hosts.filter { hostFilter == nil || $0.id == hostFilter } }
 
