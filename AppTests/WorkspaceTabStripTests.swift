@@ -61,6 +61,30 @@ import Testing
         #expect(await eventually { model.tabStrips[ws] == nil })
     }
 
+    /// Choosing a tab updates the strip and the sidebar in the same change, so the window draws once with both.
+    @Test func aSelectionUpdatesTheStripAndTheSidebarAtOnce() async throws {
+        let model = try model()
+        let strip = Task { await model.followTabStrip(ws) }
+        let sidebar = Task { await model.runSidebar() }
+        defer { strip.cancel(); sidebar.cancel() }
+        #expect(await eventually { model.tabStrips[ws] != nil && model.sidebarContent != nil })
+        func shownSession() -> String? {
+            model.sidebarContent?.groups.flatMap(\.rows).first { $0.agent.workspaceId == "p0-w0" }?.agent.id
+        }
+
+        model.select(.agent("p0-w0-s0"), in: ws)
+        #expect(model.tabStrips[ws]?.selected == .agent("p0-w0-s0"))
+        #expect(shownSession() == "p0-w0-s0")
+        model.select(.agent("p0-w0-s1"), in: ws)
+        #expect(model.tabStrips[ws]?.selected == .agent("p0-w0-s1"))
+        #expect(shownSession() == "p0-w0-s1")
+        model.open(AgentRef(serverId: "sidebar-test", agentId: "p0-w0-s0"))
+        #expect(model.tabStrips[ws]?.selected == .agent("p0-w0-s0"))
+        #expect(shownSession() == "p0-w0-s0")
+        #expect(model.tabStrips[ws] == model.makeTabStrip(ws))
+        #expect(model.sidebarContent == model.makeSidebar())
+    }
+
     @Test func twoViewsOfOneWorkspaceShareItsStripUntilTheLastLeaves() async throws {
         let model = try model()
         let first = Task { await model.followTabStrip(ws) }

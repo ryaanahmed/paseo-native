@@ -200,7 +200,25 @@ final class AppModel {
             if (oldValue == .seats) != (destination == .seats) { seats.wake.wake() }
             scheduleNavigationSave()
             if let last = messageReturnPath.last, destination != .agent(last.target) { messageReturnPath.removeAll() }
+            navigationChanged()
         }
+    }
+    /// Re-derives the followed sidebar and tab strips in the same change as a navigation: both depend on the page
+    /// in front and the selected tabs, and a value one task turn behind would draw the window twice.
+    @ObservationIgnored let navigationRefresh = DerivationRefresh()
+    /// Set while a navigation action writes the tabs and the page in front, so it re-derives once, at its end.
+    @ObservationIgnored private var navigationActions = 0
+
+    private func navigationChanged() {
+        if navigationActions == 0 { navigationRefresh() }
+    }
+
+    /// Runs a navigation action that writes several of its inputs, then re-derives once.
+    private func navigating(_ action: () -> Void) {
+        navigationActions += 1
+        action()
+        navigationActions -= 1
+        navigationChanged()
     }
     private(set) var usageAgent: AgentRef?
     /// Mail with the seats, from the `sa-inbox` plugin on the host that has it.
@@ -512,7 +530,7 @@ final class AppModel {
     func runSidebar() async {
         await sidebarLoop.hold { [weak self] in
             guard let self else { return }
-            await followDerivation(self.makeSidebar) { content in
+            await followDerivation(self.makeSidebar, refresh: self.navigationRefresh) { content in
                 self.sidebarContent = content
                 // Writes only the unobserved remembered order, so it starts no derivation.
                 self.rememberManualOrder(content.groups)
@@ -942,14 +960,16 @@ final class AppModel {
     }
 
     func open(_ ref: AgentRef) {
-        if let w = workspace(of: ref) {
-            let ws = WorkspaceRef(serverId: ref.serverId, workspaceId: w.id)
-            var state = tabState[key(ws)] ?? WorkspaceTabState()
-            if !state.order.contains(.agent(ref.agentId)) { state.order.append(.agent(ref.agentId)) }
-            state.selected = .agent(ref.agentId)
-            tabState[key(ws)] = state
+        navigating {
+            if let w = workspace(of: ref) {
+                let ws = WorkspaceRef(serverId: ref.serverId, workspaceId: w.id)
+                var state = tabState[key(ws)] ?? WorkspaceTabState()
+                if !state.order.contains(.agent(ref.agentId)) { state.order.append(.agent(ref.agentId)) }
+                state.selected = .agent(ref.agentId)
+                tabState[key(ws)] = state
+            }
+            destination = .agent(ref)
         }
-        destination = .agent(ref)
     }
 
     // MARK: Workspace tabs
@@ -1059,7 +1079,10 @@ final class AppModel {
 
     /// Per workspace ("serverId:workspaceId"), remembered across launches.
     var tabState: [String: WorkspaceTabState] = [:] {
-        didSet { scheduleNavigationSave() }
+        didSet {
+            scheduleNavigationSave()
+            navigationChanged()
+        }
     }
     /// The tab strip of each workspace a view shows, derived by `followTabStrip`.
     private(set) var tabStrips: [WorkspaceRef: WorkspaceTabStrip] = [:]
@@ -1129,7 +1152,7 @@ final class AppModel {
     /// as it was redraws nothing. The last view to stop showing the workspace drops its strip.
     func followTabStrip(_ ws: WorkspaceRef) async {
         tabStripFollowers[ws, default: 0] += 1
-        await followDerivation({ self.makeTabStrip(ws) }) { strip in
+        await followDerivation({ self.makeTabStrip(ws) }, refresh: navigationRefresh) { strip in
             if self.tabStrips[ws] != strip { self.tabStrips[ws] = strip }
         }
         let remaining = (tabStripFollowers[ws] ?? 1) - 1
@@ -1142,12 +1165,14 @@ final class AppModel {
     }
 
     func select(_ tab: WorkspaceTab, in ws: WorkspaceRef) {
-        var state = tabState[key(ws)] ?? WorkspaceTabState()
-        if !state.order.contains(tab) { state.order = tabs(ws).filter { $0 != tab } + [tab] }
-        state.selected = tab
-        tabState[key(ws)] = state
-        if case .agent(let id) = tab { destination = .agent(AgentRef(serverId: ws.serverId, agentId: id)) }
-        else { destination = .workspace(ws) }
+        navigating {
+            var state = tabState[key(ws)] ?? WorkspaceTabState()
+            if !state.order.contains(tab) { state.order = tabs(ws).filter { $0 != tab } + [tab] }
+            state.selected = tab
+            tabState[key(ws)] = state
+            if case .agent(let id) = tab { destination = .agent(AgentRef(serverId: ws.serverId, agentId: id)) }
+            else { destination = .workspace(ws) }
+        }
     }
 
     /// Reorders within a group only; a session never moves among the documents or the reverse.
@@ -1162,6 +1187,10 @@ final class AppModel {
 
     /// Drops a tab from the layout only; archiving agents and killing terminals is the caller's job.
     func removeTab(_ tab: WorkspaceTab, in ws: WorkspaceRef, replacement: WorkspaceTab? = nil) {
+        navigating { removeTabAndSelect(tab, in: ws, replacement: replacement) }
+    }
+
+    private func removeTabAndSelect(_ tab: WorkspaceTab, in ws: WorkspaceRef, replacement: WorkspaceTab?) {
         let all = tabs(ws)
         var state = tabState[key(ws)] ?? WorkspaceTabState()
         var order = all
@@ -1186,6 +1215,10 @@ final class AppModel {
     /// Closes every file and web page tab of the workspace. If the selection was a document, the last session
     /// tab takes over; a selected session stays selected.
     func closeDocuments(in ws: WorkspaceRef) {
+        navigating { closeDocumentsAndSelect(in: ws) }
+    }
+
+    private func closeDocumentsAndSelect(in ws: WorkspaceRef) {
         let all = tabs(ws)
         let previous = selectedTab(ws)
         var state = tabState[key(ws)] ?? WorkspaceTabState()
