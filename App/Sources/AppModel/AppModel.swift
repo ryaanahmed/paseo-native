@@ -180,6 +180,8 @@ final class AppModel {
     var inboxGroups = InboxGroups()
     /// The seats' readout, from the same plugin as the inbox.
     let seats = SeatsModel()
+    /// The Seats page's blocks, derived by `followSeatsPage()` while the page is on screen.
+    var seatsPage = SeatsPageContent()
 
     var zeroSubHosts: [HostStore] { hosts.filter(\.hasZeroSub) }
 

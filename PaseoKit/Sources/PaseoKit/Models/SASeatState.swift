@@ -1,60 +1,41 @@
 import Foundation
 
-// The seat readout `seat.state.v1`: each Strength Architect seat's bound plans in order, the counts from its
-// dispatch trail, its open runs and its heading warnings. The helper (`build/worker seat state --all --json`)
-// writes it and the `sa-inbox` plugin's `seat_state` returns it unchanged. Counts only; nothing here is read out
-// of a plan.
+// The seat readout `seat.state.v1`: each Strength Architect seat's bound plans in order, the jobs whose results
+// are not yet in those plans, and its open and settled runs. The helper (`build/worker seat state --all --json`)
+// writes it and the `sa-inbox` plugin's `seat_state` returns it unchanged. The client decodes only the fields it
+// shows; the readout's counts, commits and heading warnings are left unread.
 
 public enum SeatStateSchema {
     public static let v1 = "seat.state.v1"
 }
 
-/// A plan's last commit, as the helper read it from Git.
-public struct SeatPlanCommit: Sendable, Equatable {
-    public let sha: String
-    public let at: Date?
-    /// `origin/main` in the reference checkout for a product plan, `HEAD` of the workspace otherwise.
-    public let ref: String
+/// A job that returned without its result written into the plan: its row's line in the bound plan file has not
+/// changed since the job came back.
+public struct SeatStaleRow: Sendable, Equatable {
+    public let runDirectory: String
+    /// The plan file the row lives in, relative to the workspace root.
+    public let plan: String
+    /// The row's ID, e.g. "D2".
+    public let row: String
+    public let returnedAt: Date?
 
-    public init(sha: String, at: Date?, ref: String) {
-        self.sha = sha
-        self.at = at
-        self.ref = ref
+    public init(runDirectory: String, plan: String, row: String, returnedAt: Date?) {
+        self.runDirectory = runDirectory
+        self.plan = plan
+        self.row = row
+        self.returnedAt = returnedAt
     }
 
     init?(_ v: JSONValue) {
-        guard let sha = v["sha"]?.stringValue else { return nil }
-        self.sha = sha
-        at = v["at"]?.dateValue
-        ref = v["ref"]?.stringValue ?? ""
+        guard let runDirectory = v["runDirectory"]?.stringValue else { return nil }
+        self.runDirectory = runDirectory
+        plan = v["plan"]?.stringValue ?? ""
+        row = v["row"]?.stringValue ?? ""
+        returnedAt = v["returnedAt"]?.dateValue
     }
 }
 
-/// One of a plan's most dispatched rows in the last 72 hours, by the `Plan:` line its dispatches recorded.
-public struct SeatRowCount: Sendable, Equatable {
-    public let plan: String
-    public let row: String
-    public let dispatches: Int
-
-    public init(plan: String, row: String, dispatches: Int) {
-        self.plan = plan
-        self.row = row
-        self.dispatches = dispatches
-    }
-}
-
-/// Dispatches in the last 24 hours on a plan the seat has not bound.
-public struct SeatPlanCount: Sendable, Equatable {
-    public let plan: String
-    public let dispatches: Int
-
-    public init(plan: String, dispatches: Int) {
-        self.plan = plan
-        self.dispatches = dispatches
-    }
-}
-
-/// A bound plan root and its counts from the dispatch trail.
+/// A bound plan root: a plan file or a plan directory.
 public struct SeatPlan: Sendable, Equatable, Identifiable {
     public enum Kind: String, Sendable { case file, directory }
 
@@ -62,36 +43,21 @@ public struct SeatPlan: Sendable, Equatable, Identifiable {
     /// The plan file or plan directory, relative to the workspace root.
     public let root: String
     public let kind: Kind
-    /// The file the seat's brief sends for this root; nil when nothing is sent.
-    public let briefFile: String?
-    /// Why nothing is sent ("no STATUS.md", "216368 bytes, not sent"); empty otherwise.
-    public let briefNote: String
-    public let dispatches24h: Int
-    public let lastDispatchAt: Date?
-    public let lastCommit: SeatPlanCommit?
-    public let returnsSinceLastCommit: Int
-    public let topRows72h: [SeatRowCount]
+    /// Jobs that returned without their result in the plan. Nil when the readout predates the field; a helper
+    /// that has it sends an empty list for a plan with none.
+    public let staleRows: [SeatStaleRow]?
+
+    public init(root: String, kind: Kind, staleRows: [SeatStaleRow]? = nil) {
+        self.root = root
+        self.kind = kind
+        self.staleRows = staleRows
+    }
 
     init?(_ v: JSONValue) {
         guard let root = v["root"]?.stringValue else { return nil }
         self.root = root
         kind = v["kind"]?.stringValue == Kind.file.rawValue ? .file : .directory
-        briefFile = v["briefFile"]?.stringValue
-        briefNote = v["briefNote"]?.stringValue ?? ""
-        dispatches24h = seatCount(v["dispatches24h"])
-        lastDispatchAt = v["lastDispatchAt"]?.dateValue
-        lastCommit = v["lastCommit"].flatMap(SeatPlanCommit.init)
-        returnsSinceLastCommit = seatCount(v["returnsSinceLastCommit"])
-        topRows72h = (v["topRows72h"]?.arrayValue ?? []).compactMap { r in
-            guard let plan = r["plan"]?.stringValue else { return nil }
-            return SeatRowCount(plan: plan, row: r["row"]?.stringValue ?? "", dispatches: seatCount(r["dispatches"]))
-        }
-    }
-
-    /// The file a click opens: the brief's file, or the root itself when it is a file and nothing is sent for it.
-    public var openPath: String? {
-        if let briefFile, !briefFile.isEmpty { return briefFile }
-        return kind == .file ? root : nil
+        staleRows = v["staleRows"]?.arrayValue.map { $0.compactMap(SeatStaleRow.init) }
     }
 }
 
@@ -151,31 +117,19 @@ public struct SeatRecord: Sendable, Equatable, Identifiable {
     public let seat: String
     /// The seat's current Paseo session, from the seat table.
     public let agentId: String?
-    public let charter: String
-    public let board: String
     /// The bound roots in the seat's order.
     public let plans: [SeatPlan]
-    public let unboundDispatches24h: [SeatPlanCount]
     public let openRuns: [SeatRun]
     /// Runs that settled in the last 24 hours.
     public let settledRuns24h: [SeatRun]
-    /// One line per charter or board heading out of shape.
-    public let headingWarnings: [String]
 
     init?(_ v: JSONValue) {
         guard let seat = v["seat"]?.stringValue, !seat.isEmpty else { return nil }
         self.seat = seat
         agentId = v["agentId"]?.stringValue
-        charter = v["charter"]?.stringValue ?? ""
-        board = v["board"]?.stringValue ?? ""
         plans = (v["plans"]?.arrayValue ?? []).compactMap(SeatPlan.init)
-        unboundDispatches24h = (v["unboundDispatches24h"]?.arrayValue ?? []).compactMap { u in
-            guard let plan = u["plan"]?.stringValue else { return nil }
-            return SeatPlanCount(plan: plan, dispatches: seatCount(u["dispatches"]))
-        }
         openRuns = (v["openRuns"]?.arrayValue ?? []).compactMap(SeatRun.init)
         settledRuns24h = (v["settledRuns24h"]?.arrayValue ?? []).compactMap(SeatRun.init)
-        headingWarnings = (v["headingWarnings"]?.arrayValue ?? []).compactMap(\.stringValue)
     }
 }
 
@@ -215,10 +169,4 @@ public struct SeatHealthStart: Sendable, Equatable {
 private func nonEmpty(_ v: JSONValue?) -> String? {
     guard let s = v?.stringValue, !s.isEmpty else { return nil }
     return s
-}
-
-/// A whole, non-negative count; anything else reads as 0.
-private func seatCount(_ v: JSONValue?) -> Int {
-    guard let n = v?.doubleValue, let i = Int(exactly: n), i >= 0 else { return 0 }
-    return i
 }

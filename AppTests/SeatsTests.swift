@@ -1,5 +1,9 @@
 import Foundation
 import Testing
+#if os(macOS)
+import AppKit
+import SwiftUI
+#endif
 @testable import PaseoKit
 @testable import PaseoUI
 
@@ -52,47 +56,36 @@ import Testing
         let seat = try #require(state.seats.first)
         #expect(seat.seat == "Engine")
         #expect(seat.agentId == "58e50f98-fd71-4476-8d57-055e0419e25c")
-        #expect(seat.charter == "docs/plans/streams/engine-charter.md")
-        #expect(seat.board == "docs/plans/streams/engine-status.md")
-        #expect(seat.headingWarnings.isEmpty)
-        #expect(seat.unboundDispatches24h == [SeatPlanCount(plan: "docs/plans/smith-machine-exercises.md", dispatches: 3)])
         // Section 5's readout predates the run names: every new field reads as absent.
         #expect(seat.openRuns == [SeatRun(agentId: "…",
                                           runDirectory: "runs/eng-cc-d2-readers-accessory-finish/cc-d2-readers-accessory-finish-04",
                                           plan: "docs/plans/engine-command-calls/step2-plans-runbook.md",
                                           row: "D2-readers-accessory-finish")])
         #expect(seat.settledRuns24h.isEmpty)
-
-        let plan = try #require(seat.plans.first)
-        #expect(plan.root == "StrengthArchitect-/docs/plans/engine-command-calls")
-        #expect(plan.kind == .directory)
-        #expect(plan.briefFile == "StrengthArchitect-/docs/plans/engine-command-calls/STATUS.md")
-        #expect(plan.briefNote == "")
-        #expect(plan.dispatches24h == 41)
-        #expect(plan.lastDispatchAt == Self.date("2026-12-03T20:51:07Z"))
-        #expect(plan.lastCommit == SeatPlanCommit(sha: "55482332f7", at: Self.date("2026-12-03T20:37:15Z"), ref: "origin/main"))
-        #expect(plan.returnsSinceLastCommit == 3)
-        #expect(plan.topRows72h == [SeatRowCount(plan: "docs/plans/engine-command-calls/step2-plans-runbook.md", row: "D2", dispatches: 33)])
-        #expect(plan.openPath == "StrengthArchitect-/docs/plans/engine-command-calls/STATUS.md")
+        // It also predates `staleRows`: absent, not empty.
+        #expect(seat.plans == [SeatPlan(root: "StrengthArchitect-/docs/plans/engine-command-calls", kind: .directory, staleRows: nil)])
     }
 
-    @Test func opensTheBriefFileOrAFileRootAndNothingForABareDirectory() throws {
+    @Test func decodesTheResultsNotYetInThePlanAndIgnoresTheUnreadList() throws {
         let plans = try #require(SeatRecord(try JSONValue.parse("""
-        { "seat": "Engine", "plans": [
-            { "root": "StrengthArchitect-/docs/plans/engine-small-work.md", "kind": "file", "briefFile": null,
-              "briefNote": "216368 bytes, not sent", "dispatches24h": 0, "lastDispatchAt": null, "lastCommit": null,
-              "returnsSinceLastCommit": 0, "topRows72h": [] },
-            { "root": "StrengthArchitect-/docs/plans/whole-athlete-request", "kind": "directory", "briefFile": null,
-              "briefNote": "no STATUS.md", "dispatches24h": 2, "lastDispatchAt": "2026-12-02T09:00:00Z", "lastCommit": null,
-              "returnsSinceLastCommit": 1, "topRows72h": [] } ] }
+        { "seat": "Tooling", "plans": [
+            { "root": "docs/plans/tooling-decision-inbox.md", "kind": "file",
+              "staleRows": [
+                { "runDirectory": "runs/tooling-paseo-native/seats-02", "plan": "docs/plans/tooling-decision-inbox.md",
+                  "row": "I8", "returnedAt": "2026-12-04T08:12:00Z" },
+                { "runDirectory": "runs/x/y", "plan": "docs/plans/tooling-decision-inbox.md", "row": "I9", "returnedAt": null } ],
+              "staleRowsUnread": ["docs/plans/other.md"] },
+            { "root": "docs/plans/streams", "kind": "directory", "staleRows": [], "staleRowsUnread": [] } ] }
         """))).plans
         #expect(plans.map(\.kind) == [.file, .directory])
-        #expect(plans.map(\.openPath) == ["StrengthArchitect-/docs/plans/engine-small-work.md", nil])
-        #expect(plans.map(\.briefNote) == ["216368 bytes, not sent", "no STATUS.md"])
-        #expect(plans.map(\.lastCommit) == [nil, nil])
-        #expect(plans[0].lastDispatchAt == nil)
-        #expect(SeatsPage.rootName(plans[0]) == "engine-small-work.md")
-        #expect(SeatsPage.rootName(plans[1]) == "whole-athlete-request/")
+        #expect(plans[0].staleRows == [
+            SeatStaleRow(runDirectory: "runs/tooling-paseo-native/seats-02", plan: "docs/plans/tooling-decision-inbox.md",
+                         row: "I8", returnedAt: Self.date("2026-12-04T08:12:00Z")),
+            SeatStaleRow(runDirectory: "runs/x/y", plan: "docs/plans/tooling-decision-inbox.md", row: "I9", returnedAt: nil),
+        ])
+        #expect(plans[1].staleRows == [])
+        #expect(SeatsPage.rootName(plans[0]) == "tooling-decision-inbox.md")
+        #expect(SeatsPage.rootName(plans[1]) == "streams/")
     }
 
     @Test func refusesAnotherSchemaOrNoSeats() throws {
@@ -141,10 +134,10 @@ import Testing
         await seats.refresh(client: InboxClient(transport: plugin))
         #expect(seats.state == nil)
         #expect(seats.stateError == "seat state: no such command")
-        let blocks = SeatsPage.blocks(state: seats.state, inboxSeats: Self.inboxSeats)
-        #expect(blocks == [SeatBlock(name: "Ustad", agentId: "ustad", record: nil),
-                           SeatBlock(name: "Engine", agentId: "engine-old", record: nil),
-                           SeatBlock(name: "Decisions", agentId: "decisions", record: nil)])
+        let blocks = SeatsPage.seats(state: seats.state, inboxSeats: Self.inboxSeats)
+        #expect(blocks == [SeatsPage.Seat(name: "Ustad", agentId: "ustad", record: nil),
+                           SeatsPage.Seat(name: "Engine", agentId: "engine-old", record: nil),
+                           SeatsPage.Seat(name: "Decisions", agentId: "decisions", record: nil)])
     }
 
     @Test func aReadoutSetsTheSeatsAndTheirOrderAndALaterFailureKeepsIt() async throws {
@@ -152,7 +145,7 @@ import Testing
         let plugin = FakeInboxPlugin(["seat_state": try JSONValue.parse(SeatStateRecordTests.readout)])
         await seats.refresh(client: InboxClient(transport: plugin), now: Date(timeIntervalSince1970: 1000))
         #expect(seats.stateError == nil)
-        let blocks = SeatsPage.blocks(state: seats.state, inboxSeats: Self.inboxSeats)
+        let blocks = SeatsPage.seats(state: seats.state, inboxSeats: Self.inboxSeats)
         // The record's seats only, in its order, with its agent id over the inbox's.
         #expect(blocks.map(\.name) == ["Engine"])
         #expect(blocks.map(\.agentId) == ["58e50f98-fd71-4476-8d57-055e0419e25c"])
@@ -196,23 +189,60 @@ import Testing
         #expect(!seats.readsForUnknownWorkers(["w2"], now: start.addingTimeInterval(40)))
     }
 
-    @Test func theHealthReadShowsItsRunDirectoryOrItsError() async throws {
+    /// The button reads "Run plan check now", asks once, then is disabled with "running since" until the bound
+    /// passes. A failure to start enables it again with the plugin's answer; a second start while one runs makes
+    /// no call.
+    @Test func thePlanCheckButtonAsksThenRunsUntilItsBound() async throws {
         let seats = SeatsModel()
-        let log = "/home/ryaan/.paseo/plugin-data/sa-inbox/seat-health/Engine-1.log"
-        let plugin = FakeInboxPlugin(["seat_health": ["started": true, "log": .string(log)]])
-        await seats.readHealth(seat: "Engine", client: InboxClient(transport: plugin))
-        #expect(seats.health["Engine"] == .started(SeatHealthStart(log: log)))
-        // An answer naming a run directory, with or without the log, is still read.
-        await seats.readHealth(seat: "Tooling", client: InboxClient(transport: FakeInboxPlugin([
-            "seat_health": ["started": true, "runDirectory": "runs/seat-health/Tooling-1"]])))
-        #expect(seats.health["Tooling"] == .started(SeatHealthStart(log: nil, runDirectory: "runs/seat-health/Tooling-1")))
-        await seats.readHealth(seat: "Tooling", client: InboxClient(transport: FakeInboxPlugin([
-            "seat_health": ["started": true, "log": .string(log), "runDirectory": "runs/seat-health/Tooling-2"]])))
-        #expect(seats.health["Tooling"] == .started(SeatHealthStart(log: log, runDirectory: "runs/seat-health/Tooling-2")))
-        await seats.readHealth(seat: "App", client: InboxClient(transport: FakeInboxPlugin(["seat_health": ["error": "busy"]])))
-        #expect(seats.health["App"] == .failed("busy"))
-        await seats.readHealth(seat: "Ustad", client: InboxClient(transport: FakeInboxPlugin(["seat_health": ["started": false]])))
-        #expect(seats.health["Ustad"] == .failed("invalidResponse(\"seat_health\")"))
+        let start = Date(timeIntervalSince1970: 1_000_000)
+        func button(_ seat: String, now: Date = start) -> SeatCheckButton {
+            SeatsPage.checkButton(seats.checks[seat], confirming: seats.confirmingCheck == seat, now: now)
+        }
+        #expect(button("Engine") == .ready)
+
+        seats.askToCheck("Engine")
+        #expect(button("Engine") == .confirming)
+        #expect(button("App") == .ready)
+        seats.cancelCheck()
+        #expect(button("Engine") == .ready)
+
+        let plugin = FakeInboxPlugin(["seat_health": ["started": true, "log": "/tmp/Engine.log"]])
+        seats.askToCheck("Engine")
+        await seats.startCheck(seat: "Engine", client: InboxClient(transport: plugin), now: start)
+        #expect(seats.confirmingCheck == nil)
+        #expect(button("Engine") == .running(since: SeatsPage.clock(start, now: start)))
+        // Clicking again neither asks nor starts a second check.
+        seats.askToCheck("Engine")
+        #expect(seats.confirmingCheck == nil)
+        await seats.startCheck(seat: "Engine", client: InboxClient(transport: plugin), now: start.addingTimeInterval(5))
+        #expect(await plugin.calls == [.init(method: "seat_health", input: ["seat": "Engine"])])
+
+        // It stays running until the bound passes, then the button is ready again.
+        seats.expireChecks(now: start.addingTimeInterval(SeatsModel.checkBound - 1))
+        #expect(seats.isChecking("Engine"))
+        seats.expireChecks(now: start.addingTimeInterval(SeatsModel.checkBound))
+        #expect(!seats.isChecking("Engine"))
+        #expect(button("Engine") == .ready)
+
+        // A check that does not start shows why and leaves the button ready.
+        await seats.startCheck(seat: "App", client: InboxClient(transport: FakeInboxPlugin(["seat_health": ["error": "busy"]])), now: start)
+        #expect(seats.checks["App"] == .failed("busy"))
+        #expect(button("App") == .ready)
+    }
+
+    /// Two checks started at different times each end at their own bound.
+    @Test func eachCheckEndsAtItsOwnBound() async {
+        let seats = SeatsModel()
+        let start = Date(timeIntervalSince1970: 1_000_000)
+        let client = InboxClient(transport: FakeInboxPlugin(["seat_health": ["started": true]]))
+        await seats.startCheck(seat: "Engine", client: client, now: start)
+        await seats.startCheck(seat: "App", client: client, now: start.addingTimeInterval(300))
+        seats.expireChecks(now: start.addingTimeInterval(SeatsModel.checkBound))
+        #expect(!seats.isChecking("Engine"))
+        #expect(seats.isChecking("App"))
+        seats.expireChecks(now: start.addingTimeInterval(SeatsModel.checkBound + 300))
+        #expect(!seats.isChecking("App"))
+        #expect(seats.checks.isEmpty)
     }
 
     @Test func findsTheSeatsSessionByAgentIdOnThePluginsHostFirst() {
@@ -248,26 +278,155 @@ import Testing
 
     @Test func theStateLineReadsTheSession() throws {
         let start = SeatStateRecordTests.date("2026-12-03T21:00:00Z")
-        let running = InboxModelTests.session("e", ["status": "running", "activeTurn": ["startedAt": "2026-12-03T21:00:00Z"],
-                                                    "provider": "claude", "model": "claude-fable-5-2",
-                                                    "lastUsage": ["contextWindowMaxTokens": 1_000_000, "contextWindowUsedTokens": 612_000]])
+        let running = InboxModelTests.session("e", ["status": "running", "activeTurn": ["startedAt": "2026-12-03T21:00:00Z"]])
         #expect(SeatsPage.activity(of: running) == .running(turnStartedAt: start))
-        #expect(SeatsPage.contextPercent(running) == 61)
         let permission: JSONValue = ["id": "p1", "kind": "tool", "title": "Run git push"]
         #expect(SeatsPage.activity(of: InboxModelTests.session("e", ["status": "running", "pendingPermissions": [permission]]))
                 == .waitingOnPermission)
         #expect(SeatsPage.activity(of: InboxModelTests.session("e", ["status": "error"])) == .failed)
-        #expect(SeatsPage.activity(of: InboxModelTests.session("e")) == .idle)
-        #expect(SeatsPage.contextPercent(InboxModelTests.session("e")) == nil)
+        #expect(SeatsPage.activity(of: InboxModelTests.session("e", ["updatedAt": "2026-12-03T21:00:00Z"])) == .idle(since: start))
+        #expect(SeatsPage.activity(of: InboxModelTests.session("e")) == .idle(since: nil))
 
-        #expect(SeatsPage.turnLength(since: start, now: start.addingTimeInterval(30)) == "<1m")
-        #expect(SeatsPage.turnLength(since: start, now: start.addingTimeInterval(14 * 60 + 5)) == "14m")
-        #expect(SeatsPage.turnLength(since: start, now: start.addingTimeInterval(65 * 60)) == "1h 05m")
+        let now = start.addingTimeInterval(600)
+        let time = SeatsPage.clock(start, now: now)
+        #expect(SeatsPage.statusText(.running(turnStartedAt: start), now: now)
+                == String(localized: "mid-turn since \(time)", bundle: AppBuild.resources))
+        #expect(SeatsPage.statusText(.idle(since: start), now: now)
+                == String(localized: "idle since \(time)", bundle: AppBuild.resources))
+        // Another day carries the date.
+        #expect(SeatsPage.clock(start, now: start.addingTimeInterval(2 * 86_400)) != time)
+        #expect(SeatsPage.workersText(0) == nil)
+        #expect(SeatsPage.workersText(1) != nil)
+    }
+}
 
-        let providers: [JSONValue] = [["provider": "claude", "models": [["id": "claude-fable-5-2", "label": "Fable 5.2"]]]]
-        #expect(SeatsPage.modelLabel(model: "claude-fable-5-2", provider: "claude", providers: providers) == "Fable 5.2")
-        #expect(SeatsPage.modelLabel(model: "claude-opus-5-5", provider: "claude", providers: providers) == "claude-opus-5-5")
-        #expect(SeatsPage.modelLabel(model: nil, provider: "claude", providers: providers) == nil)
+/// The page's blocks, derived from the readout, the sessions, the inbox and the checks.
+@MainActor @Suite struct SeatCardTests {
+    static let now = SeatStateRecordTests.date("2026-12-04T10:00:00Z")
+
+    /// Two seats: Engine with a product plan folder carrying two results not yet in it and a file plan with none,
+    /// Tooling with a workspace plan file from a readout that predates `staleRows`.
+    static let readout = """
+    { "schema": "seat.state.v1", "seats": [
+        { "seat": "Engine", "agentId": "engine", "plans": [
+            { "root": "StrengthArchitect-/docs/plans/engine-command-calls", "kind": "directory",
+              "staleRows": [
+                { "runDirectory": "runs/eng/d2-04", "plan": "x.md", "row": "D2", "returnedAt": "2026-12-04T09:12:00Z" },
+                { "runDirectory": "runs/eng/d3-01", "plan": "x.md", "row": "", "returnedAt": null } ] },
+            { "root": "StrengthArchitect-/docs/plans/engine-small-work.md", "kind": "file", "staleRows": [] } ] },
+        { "seat": "Tooling", "agentId": "tooling", "plans": [
+            { "root": "docs/plans/tooling-decision-inbox.md", "kind": "file" } ] } ] }
+    """
+
+    static func page(state: SeatState?, sessions: [String: Agent] = [:], running: [String: Int] = [:],
+                     conversations: [InboxConversation] = [], checks: [String: SeatCheck] = [:],
+                     confirming: String? = nil) -> SeatsPageContent {
+        SeatsPage.content(state: state, stateError: nil, readAt: nil, inboxSeats: [], conversations: conversations,
+                          checks: checks, confirming: confirming,
+                          session: { id in id.flatMap { sessions[$0] }.map { (serverId: "winbox", agent: $0) } },
+                          runningWorkers: { running[$0.agentId] ?? 0 }, now: now)
+    }
+
+    @Test func aBlockShowsTheSeatItsConversationsAndItsPlans() throws {
+        let state = try #require(SeatState(try JSONValue.parse(Self.readout)))
+        let engine = InboxModelTests.session("engine", ["status": "running", "activeTurn": ["startedAt": "2026-12-04T09:42:00Z"]])
+        let page = Self.page(state: state, sessions: ["engine": engine], running: ["engine": 2], conversations: [
+            InboxModelTests.conversation("w-5", "waiting_on_seat"),
+            InboxModelTests.conversation("w-4", "waiting_on_you"),
+            InboxModelTests.conversation("w-3", "closed"),
+            InboxModelTests.conversation("w-2", "waiting_on_you", seat: "Tooling"),
+        ])
+        #expect(page.cards.map(\.name) == ["Engine", "Tooling"])
+
+        let card = page.cards[0]
+        #expect(card.session == AgentRef(serverId: "winbox", agentId: "engine"))
+        #expect(card.status == SeatsPage.statusText(.running(turnStartedAt: SeatStateRecordTests.date("2026-12-04T09:42:00Z")), now: Self.now))
+        #expect(card.runningWorkers == 2)
+        #expect(card.workers == SeatsPage.workersText(2))
+        // Waiting on him first; closed ones left out; another seat's not here.
+        #expect(card.conversations.map(\.id) == ["w-4", "w-5"])
+        #expect(card.conversations.map(\.waitingOnYou) == [true, false])
+        #expect(card.check == .ready)
+        #expect(card.checkError == nil)
+
+        // A folder offers its STATUS.md and README.md; a file opens itself.
+        let folder = card.plans[0]
+        #expect(folder.name == "engine-command-calls/")
+        #expect(folder.namePath == nil)
+        #expect(folder.links.map(\.path) == ["StrengthArchitect-/docs/plans/engine-command-calls/STATUS.md",
+                                             "StrengthArchitect-/docs/plans/engine-command-calls/README.md"])
+        #expect(folder.staleHeading == String(localized: "Results not yet in the published plan", bundle: AppBuild.resources))
+        #expect(folder.stale.map(\.row) == ["D2", "—"])
+        #expect(folder.stale[0].returned == String(localized: "returned \(SeatsPage.clock(SeatStateRecordTests.date("2026-12-04T09:12:00Z"), now: Self.now))", bundle: AppBuild.resources))
+        #expect(folder.stale[1].returned == "")
+        let file = card.plans[1]
+        #expect(file.namePath == "StrengthArchitect-/docs/plans/engine-small-work.md")
+        #expect(file.links.isEmpty)
+        // An empty list shows nothing extra.
+        #expect(file.stale.isEmpty)
+
+        // Tooling has no session on a connected host, and its readout has no `staleRows`.
+        let tooling = page.cards[1]
+        #expect(tooling.session == nil)
+        #expect(tooling.bucket == nil)
+        #expect(tooling.status == String(localized: "no session", bundle: AppBuild.resources))
+        #expect(tooling.workers == nil)
+        #expect(tooling.conversations.map(\.id) == ["w-2"])
+        #expect(tooling.plans.map(\.stale) == [[]])
+        #expect(tooling.plans[0].staleHeading == String(localized: "Results not yet written into the plan", bundle: AppBuild.resources))
+    }
+
+    @Test func theCheckAndItsFailureShowOnTheirSeat() throws {
+        let state = try #require(SeatState(try JSONValue.parse(Self.readout)))
+        let since = Self.now.addingTimeInterval(-120)
+        let page = Self.page(state: state, checks: ["Engine": .running(since: since), "Tooling": .failed("no seat Tooling")])
+        #expect(page.cards[0].check == .running(since: SeatsPage.clock(since, now: Self.now)))
+        #expect(page.cards[0].checkError == nil)
+        #expect(page.cards[1].check == .ready)
+        #expect(page.cards[1].checkError == "no seat Tooling")
+        #expect(Self.page(state: state, confirming: "Tooling").cards.map(\.check) == [.ready, .confirming])
+    }
+
+    /// The page follows the readout, the seat's session, its workers and the checks while it is shown, and stops
+    /// when its task is cancelled.
+    @Test func thePageFollowsItsInputsWhileShown() async throws {
+        let host = InboxConversationTests.host()
+        host.agents["engine"] = InboxModelTests.session("engine", ["status": "running"])
+        let model = AppModel(testHosts: [host])
+        let plugin = FakeInboxPlugin(["list": InboxModelTests.listJSON([("w-1", "waiting_on_you")]),
+                                      "seat_state": try JSONValue.parse(Self.readout),
+                                      "seat_health": ["started": true]])
+        await model.inbox.refresh(target: host.id, client: InboxClient(transport: plugin))
+        let following = Task { await model.followSeatsPage() }
+        defer { following.cancel() }
+
+        // Before a readout: the inbox's seat, its session and its conversation.
+        #expect(await InboxConversationTests.until { model.seatsPage.cards.map(\.name) == ["Engine"] })
+        #expect(model.seatsPage.cards[0].conversations.map(\.id) == ["w-1"])
+        #expect(model.seatsPage.cards[0].plans.isEmpty)
+
+        // The readout brings its plans and Tooling.
+        await model.seats.refresh(client: InboxClient(transport: plugin))
+        #expect(await InboxConversationTests.until { model.seatsPage.cards.map(\.name) == ["Engine", "Tooling"] })
+        #expect(model.seatsPage.cards[0].plans.count == 2)
+        #expect(model.seatsPage.readAt != nil)
+
+        // A worker starts, the turn ends, a check starts.
+        host.childSummaries["w"] = ChildSessionSummary(id: "w", parentAgentId: "engine", parentServerId: nil, status: .running, bucket: .running)
+        #expect(await InboxConversationTests.until { model.seatsPage.cards[0].runningWorkers == 1 })
+        host.agents["engine"] = InboxModelTests.session("engine")
+        #expect(await InboxConversationTests.until { model.seatsPage.cards[0].status == String(localized: "idle", bundle: AppBuild.resources) })
+        model.seats.askToCheck("Engine")
+        #expect(await InboxConversationTests.until { model.seatsPage.cards[0].check == .confirming })
+        await model.seats.startCheck(seat: "Engine", client: InboxClient(transport: plugin))
+        #expect(await InboxConversationTests.until { if case .running = model.seatsPage.cards[0].check { true } else { false } })
+
+        // Once the page goes, the blocks stop following.
+        following.cancel()
+        try? await Task.sleep(for: .milliseconds(50))
+        host.childSummaries["w"] = nil
+        try? await Task.sleep(for: .milliseconds(200))
+        #expect(model.seatsPage.cards[0].runningWorkers == 1)
     }
 }
 
@@ -374,3 +533,85 @@ import Testing
         #expect(rows.map(\.tooltip) == ["Finish the accessory readers in the C++ engine.", nil])
     }
 }
+
+#if os(macOS)
+/// The Seats page in the real views, in a window that never shows: four seats with six plans each.
+@MainActor @Suite struct SeatsLayoutTests {
+    static func readout() -> JSONValue {
+        let seats: [JSONValue] = ["Engine", "App", "Tooling", "Decisions"].map { seat in
+            let plans: [JSONValue] = (1...6).map { i in
+                let product = i % 2 == 0
+                let root = (product ? "StrengthArchitect-/docs/plans/" : "docs/plans/") + "\(seat.lowercased())-plan-\(i)" + (i % 3 == 0 ? ".md" : "")
+                let stale: [JSONValue] = (0..<(i % 3)).map { r in
+                    ["runDirectory": .string("runs/\(seat)/item-\(i)-\(r)"), "plan": .string(root), "row": .string("R\(i)\(r)"),
+                     "returnedAt": "2026-12-04T09:12:00Z"]
+                }
+                return ["root": .string(root), "kind": .string(i % 3 == 0 ? "file" : "directory"), "staleRows": .array(stale)]
+            }
+            return ["seat": .string(seat), "agentId": .string(seat.lowercased()), "plans": .array(plans)]
+        }
+        return ["schema": "seat.state.v1", "seats": .array(seats)]
+    }
+
+    @Test func fourSeatsWithSixPlansEachLayOutAndSettle() async throws {
+        let host = InboxConversationTests.host()
+        for seat in ["engine", "app", "tooling", "decisions"] {
+            host.agents[seat] = InboxModelTests.session(seat, ["status": seat == "engine" ? "running" : "idle",
+                                                               "updatedAt": "2026-12-04T08:00:00Z"])
+        }
+        host.childSummaries["w1"] = ChildSessionSummary(id: "w1", parentAgentId: "engine", status: .running, bucket: .running)
+        let model = AppModel(testHosts: [host])
+        let plugin = FakeInboxPlugin(["list": InboxModelTests.listJSON([("w-1", "waiting_on_you"), ("w-2", "waiting_on_seat")]),
+                                      "seat_state": Self.readout()])
+        await model.inbox.refresh(target: host.id, client: InboxClient(transport: plugin))
+        await model.seats.refresh(client: InboxClient(transport: plugin))
+        await model.seats.startCheck(seat: "App", client: InboxClient(transport: FakeInboxPlugin(["seat_health": ["started": true]])))
+
+        let window = offscreenWindow(contentRect: NSRect(x: 0, y: 0, width: 1000, height: 700), styleMask: [.borderless])
+        window.isReleasedWhenClosed = false
+        let view = NSHostingView(rootView: SeatsView().environment(model).frame(width: 1000, height: 700))
+        view.sizingOptions = []
+        window.contentView = view
+        view.frame = NSRect(x: 0, y: 0, width: 1000, height: 700)
+        defer { window.contentView = nil; window.close() }
+
+        // Each layout returns: a pass that never ended would hang here.
+        let started = Date()
+        for _ in 0..<20 {
+            view.layoutSubtreeIfNeeded()
+            try? await Task.sleep(for: .milliseconds(15))
+        }
+        #expect(Date().timeIntervalSince(started) < 10)
+        #expect(await InboxConversationTests.until { model.seatsPage.cards.count == 4 })
+        #expect(model.seatsPage.cards.map(\.plans.count) == [6, 6, 6, 6])
+        #expect(model.seatsPage.cards[1].check != .ready)
+
+        // The blocks fill more than the window, and the page holds still once laid out: no layout writes state.
+        let scroll = try #require(InboxConversationTests.scrollViews(in: view).first)
+        let height = scroll.documentView?.frame.height ?? 0
+        #expect(height > 700, "document height \(height)")
+        let page = model.seatsPage
+        for _ in 0..<10 {
+            view.layoutSubtreeIfNeeded()
+            try? await Task.sleep(for: .milliseconds(15))
+        }
+        #expect(model.seatsPage == page)
+
+        // Scrolled to the end, the last seat's rows lay out too.
+        scroll.contentView.scroll(to: NSPoint(x: 0, y: max(0, height - 700)))
+        for _ in 0..<10 {
+            view.layoutSubtreeIfNeeded()
+            try? await Task.sleep(for: .milliseconds(15))
+        }
+        #expect(Date().timeIntervalSince(started) < 15)
+
+        if let out = ProcessInfo.processInfo.environment["PASEO_SEATS_PNG"] {
+            scroll.contentView.scroll(to: .zero)
+            view.layoutSubtreeIfNeeded()
+            let bitmap = try #require(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+            view.cacheDisplay(in: view.bounds, to: bitmap)
+            try #require(bitmap.representation(using: .png, properties: [:])).write(to: URL(fileURLWithPath: out))
+        }
+    }
+}
+#endif
