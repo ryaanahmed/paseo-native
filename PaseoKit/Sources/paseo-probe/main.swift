@@ -50,6 +50,26 @@ if env["PASEO_ZEROSUB_USAGE"] == "1" {
             print("window fields: id label usedPercent resetsAt")
         }
     } catch {
+        // Say why without printing a value that identifies an account: field names, states and counts only.
+        if let response = try? await connection.request("plugin.rpc.invoke.request", [
+            "pluginId": "zerosub", "method": "zerosub.usage",
+            "input": ["refreshUsage": false, "includeAdvice": true],
+        ], timeout: .seconds(20)) {
+            let payload = response["payload"]
+            print("payload fields: \((payload?.objectValue?.keys.sorted() ?? []))")
+            if let message = payload?["error"]?.stringValue ?? payload?["error"]?["message"]?.stringValue {
+                print("error: \(message.prefix(300))")
+            }
+            let output = payload?["output"]
+            print("output fields: \((output?.objectValue?.keys.sorted() ?? []))")
+            for row in output?["accounts"]?.arrayValue ?? [] {
+                let windows = row["usage"]?["windows"]?.arrayValue ?? []
+                let bad = windows.filter { !(0...100).contains($0["usedPercent"]?.doubleValue ?? -1) }.count
+                print("account fields: \((row.objectValue?.keys.sorted() ?? [])) family=\(row["family"]?.stringValue ?? "?") status=\(row["status"]?.stringValue ?? "?") usage fields: \((row["usage"]?.objectValue?.keys.sorted() ?? [])) windows=\(windows.count) out of range=\(bad) window fields: \(Set(windows.flatMap { $0.objectValue?.keys.map { $0 } ?? [] }).sorted())")
+            }
+        } else {
+            print("the request itself failed or timed out")
+        }
         await connection.close()
         fail("ZeroSub usage read failed")
     }
