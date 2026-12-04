@@ -30,16 +30,7 @@ extension AppModel {
     /// the page goes. It is derived once per change of what it reads, not in the page's `body`. An equal result
     /// assigns nothing a view sees, so an agent update that changes no seat's line redraws nothing.
     func followSeatsPage() async {
-        while !Task.isCancelled {
-            let (changed, continuation) = AsyncStream<Void>.makeStream()
-            let page = withObservationTracking { makeSeatsPage() } onChange: {
-                continuation.yield()
-                continuation.finish()
-            }
-            seatsPage = page
-            // Ends at the next change of anything the page reads, or when the task is cancelled.
-            for await _ in changed { break }
-        }
+        await followDerivation({ self.makeSeatsPage() }, cost: derivationCost) { self.seatsPage = $0 }
     }
 
     func openSeats() {
