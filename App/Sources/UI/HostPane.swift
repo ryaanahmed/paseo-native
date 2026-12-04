@@ -510,6 +510,8 @@ struct ChangesView: View {
                     .help("diff 选项")
             }
             .padding(10)
+            // The controls end in a line above the list, as the Files header does.
+            Divider()
             if let error { Banner(level: "error", message: error).padding(.horizontal, 10).padding(.bottom, 6) }
             if let notice {
                 Label(notice, systemImage: "checkmark.circle.fill").font(.ui(size: 12)).foregroundStyle(Theme.dotSuccess)
