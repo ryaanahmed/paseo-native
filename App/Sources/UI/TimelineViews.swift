@@ -1209,11 +1209,28 @@ func workSummary<S: Sequence>(_ rows: S) -> String where S.Element == TimelineRo
     return parts.joined(separator: String(localized: "，", bundle: AppBuild.resources, comment: "列举时的分隔符（逗号）"))
 }
 
+/// Gives its one child the child's own height for the proposed width, up to `maxHeight`. A vertical
+/// scroll view asked for its size with no height proposal answers with its content's height, so a
+/// preview gets its final height in the same layout pass instead of from a measurement written to
+/// state, which resized the row one pass after it mounted.
+struct CappedHeightLayout: Layout {
+    let maxHeight: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard let child = subviews.first else { return .zero }
+        let natural = child.sizeThatFits(ProposedViewSize(width: proposal.width, height: nil))
+        return CGSize(width: proposal.width ?? natural.width, height: min(ceil(natural.height), maxHeight))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews.first?.place(at: bounds.origin, anchor: .topLeading, proposal: ProposedViewSize(bounds.size))
+    }
+}
+
 struct ToolDetailView: View {
     let row: TimelineRow
     let showHeader: Bool
     var fullContent = false
-    @State private var previewHeight: CGFloat = 0
 
     @ViewBuilder var body: some View {
         if fullContent {
@@ -1228,16 +1245,16 @@ struct ToolDetailView: View {
     }
 
     private var preview: some View {
-        ScrollView(.vertical) {
-            previewContent
-                .fixedSize(horizontal: false, vertical: true)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .onGeometryChange(for: CGFloat.self) { ceil($0.size.height) } action: { previewHeight = $0 }
+        // Short blocks stay compact and long ones scroll inside 400 points, so they cannot draw over
+        // later messages. Sized inside the layout pass, so the row has its height when it mounts.
+        CappedHeightLayout(maxHeight: 400) {
+            ScrollView(.vertical) {
+                previewContent
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .scrollBounceBehavior(.basedOnSize, axes: .vertical)
         }
-        // Measure without a height proposal: short blocks stay compact and long diffs cannot
-        // draw over later messages. The same viewport is used on iOS and macOS.
-        .frame(height: min(previewHeight, 400), alignment: .top)
-        .scrollBounceBehavior(.basedOnSize, axes: .vertical)
         .clipped()
     }
 
