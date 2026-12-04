@@ -915,11 +915,16 @@ enum CommandLink {
 
 /// File references in replies become `paseo-file:` links the agent view opens in a file tab.
 /// Covers inline code that looks like a path (`Sources/App.swift:42`) and Markdown links to
-/// relative or absolute paths (`[App.swift](Sources/App.swift#L42)`). Official: file links in agent-stream markdown.
+/// relative or absolute paths (`[App.swift](Sources/App.swift#L42)`), and absolute paths written as plain text
+/// (`/home/me/repo/notes.md`). Official: file links in agent-stream markdown.
 enum FileLink {
     static let scheme = "paseo-file"
 
-    static func annotate(_ s: inout AttributedString) {
+    /// `commands`: whether inline code like `/compact` becomes a command link. The inbox has no session to run
+    /// one in, so it passes false.
+    static func annotate(_ s: inout AttributedString, commands: Bool = true) {
+        // Plain-text paths are linked after the walk: linking part of a run splits it.
+        var plainPaths: [(range: Range<AttributedString.Index>, url: URL)] = []
         for run in s.runs {
             let range = run.range
             if let link = run.link {
@@ -927,9 +932,36 @@ enum FileLink {
             } else if run.inlinePresentationIntent?.contains(.code) == true {
                 let text = String(s[range].characters)
                 if looksLikePath(text), let url = make(text) { s[range].link = url }
-                else if let url = CommandLink.make(text) { s[range].link = url }
+                else if commands, let url = CommandLink.make(text) { s[range].link = url }
+            } else {
+                plainPaths += absolutePaths(in: s[range])
             }
         }
+        for path in plainPaths { s[path.range].link = path.url }
+    }
+
+    /// Absolute paths (`/…` or `~/…`, with an optional `:line`) in plain text, such as a findings file a seat names
+    /// on its own line. Relative paths in prose stay text: too many ordinary words contain a slash.
+    private static func absolutePaths(in run: AttributedSubstring) -> [(range: Range<AttributedString.Index>, url: URL)] {
+        let text = String(run.characters)
+        guard text.contains("/") else { return [] }
+        var found: [(range: Range<AttributedString.Index>, url: URL)] = []
+        for match in text.matches(of: #/~?/[A-Za-z0-9_@+./-]+(?::\d+(?::\d+)?)?/#) {
+            // A path starts a word: not the tail of a URL or of a relative path.
+            if match.range.lowerBound > text.startIndex {
+                let before = text[text.index(before: match.range.lowerBound)]
+                guard before.isWhitespace || "([<\"'`".contains(before) else { continue }
+            }
+            // A full stop after a path ends the sentence, not the file name.
+            var token = String(text[match.range])
+            while token.hasSuffix(".") { token.removeLast() }
+            guard looksLikePath(token), let url = make(token) else { continue }
+            let offset = text.distance(from: text.startIndex, to: match.range.lowerBound)
+            let start = run.characters.index(run.startIndex, offsetBy: offset)
+            let end = run.characters.index(start, offsetBy: token.count)
+            found.append((start..<end, url))
+        }
+        return found
     }
 
     /// `path`, `path:12`, `path:12:3`, `path#L12`.
