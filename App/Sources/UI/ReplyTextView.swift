@@ -451,7 +451,14 @@ final class ReplyTextHostView: NSView {
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
     private func installTextView() {
-        let view = ReplyNativeTextView(frame: bounds)
+        // TextKit 1 built explicitly, as on iOS: a view made on TextKit 2 falls back to TextKit 1 when
+        // its layout manager is read, which the copy buttons and the measurement do.
+        let storage = NSTextStorage()
+        let layout = NSLayoutManager()
+        let container = NSTextContainer(size: CGSize(width: bounds.width, height: .greatestFiniteMagnitude))
+        storage.addLayoutManager(layout)
+        layout.addTextContainer(container)
+        let view = ReplyNativeTextView(frame: bounds, textContainer: container)
         view.isEditable = false; view.isSelectable = true
         view.drawsBackground = false
         view.linkTextAttributes = [:]
