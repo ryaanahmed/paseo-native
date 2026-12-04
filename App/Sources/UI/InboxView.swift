@@ -476,23 +476,70 @@ private struct InboxMessageRows: View {
 
 /// Keeps the conversation at its newest message while he is there: content that grows keeps its bottom in view,
 /// and once he scrolls up, new messages leave his place alone. Only his own scrolling changes `following`; a
-/// message arriving moves the content under him and is not a choice to leave the bottom. This issues no scroll:
-/// over a lazy list, a scroll from a geometry callback measures rows, changes the height and calls back again.
-/// Writing `following` here is safe because the anchor it picks applies only to the next change of size.
+/// message arriving moves the content under him and is not a choice to leave the bottom. This issues no scroll.
+///
+/// The geometry callback writes only the unobserved tracker: it records what his scrolling decided. `following`
+/// changes from a task, after an event (his scroll coming to rest, or the scroll position moving) and once the
+/// geometry has held still, so no callback sets state the scroll view reads.
 struct InboxFollow: ViewModifier {
     @Binding var following: Bool
     @Binding var position: ScrollPosition
-    @State private var phase: ScrollPhase = .idle
+    @State private var tracker = InboxFollowTracker()
+    @State private var scrollEvents = 0
 
     func body(content: Content) -> some View {
         content
             .defaultScrollAnchor(following ? .bottom : .top, for: .sizeChanges)
             .onScrollGeometryChange(for: InboxScrollGeometry.self, of: InboxScrollGeometry.init) { old, new in
-                let next = InboxScrollGeometry.following(after: old, new, was: following, phase: phase,
-                                                         positionedByUser: position.isPositionedByUser)
-                if next != following { following = next }
+                tracker.note(old, new, following: following, positionedByUser: position.isPositionedByUser)
             }
-            .onScrollPhaseChange { _, next in phase = next }
+            .onScrollPhaseChange { old, new in
+                tracker.phase = new
+                if TimelineUserScroll(from: old, to: new) == .ended { scrollEvents += 1 }
+            }
+            // A wheel or key move with no gesture phase still moves the position the view tracks.
+            .onChange(of: position) { _, _ in scrollEvents += 1 }
+            // Following changed some other way (the opening, a send): an earlier scroll's decision is stale.
+            .onChange(of: following) { _, _ in tracker.decided = nil }
+            // A wheel step reports its phases before its movement is laid out, so wait for the geometry to move
+            // and then hold still for a frame, at most eight frames, before taking what his scrolling decided.
+            .task(id: scrollEvents) {
+                guard scrollEvents > 0 else { return }
+                var changes = tracker.geometryChanges
+                var moved = false
+                for frame in 0..<8 {
+                    do { try await Task.sleep(for: .milliseconds(16)) } catch { return }
+                    let now = tracker.geometryChanges
+                    if now != changes { moved = true }
+                    else if moved || frame >= 3 { break }
+                    changes = now
+                }
+                if let next = tracker.take(following: following), next != following { following = next }
+            }
+    }
+}
+
+/// The conversation's latest scroll geometry and what his scrolling decided about following. A reference that no
+/// view body reads: writing it from the geometry callback invalidates nothing.
+@MainActor final class InboxFollowTracker {
+    var phase: ScrollPhase = .idle
+    private(set) var geometryChanges = 0
+    /// Whether to follow, as his scrolling left it since `following` last changed; nil when it agrees.
+    var decided: Bool?
+
+    /// Records a change of geometry, and what it says about following when the move was his.
+    func note(_ old: InboxScrollGeometry, _ new: InboxScrollGeometry, following: Bool, positionedByUser: Bool) {
+        geometryChanges += 1
+        let next = InboxScrollGeometry.following(after: old, new, was: decided ?? following, phase: phase,
+                                                 positionedByUser: positionedByUser)
+        decided = next == following ? nil : next
+    }
+
+    /// What his scrolling decided, once: nil when following stays as it is.
+    func take(following: Bool) -> Bool? {
+        defer { decided = nil }
+        guard let decided, decided != following else { return nil }
+        return decided
     }
 }
 

@@ -33,7 +33,7 @@ struct RootView: View {
             VStack(spacing: 0) {
                 if let source = model.messageReturnSource {
                     Button { model.returnToMessageSource() } label: {
-                        Label("返回：\(model.host(source.serverId)?.agents[source.agentId]?.displayTitle ?? String(localized: "来源会话", bundle: AppBuild.resources))", systemImage: "arrow.uturn.backward")
+                        Label("返回：\(model.agent(source)?.displayTitle ?? String(localized: "来源会话", bundle: AppBuild.resources))", systemImage: "arrow.uturn.backward")
                             .lineLimit(1).frame(maxWidth: .infinity, alignment: .leading).padding(10)
                     }.buttonStyle(.plain)
                 }
@@ -45,8 +45,11 @@ struct RootView: View {
             appearance = appearance == "system" ? "light" : appearance == "light" ? "dark" : "system"
         }
         #if os(macOS)
-        .onChange(of: attentionCount, initial: true) { _, n in NSApp.dockTile.badgeLabel = dockBadge && n > 0 ? "\(n)" : nil }
-        .onChange(of: dockBadge) { _, on in NSApp.dockTile.badgeLabel = on && attentionCount > 0 ? "\(attentionCount)" : nil }
+        .onChange(of: model.waitingSessionCount, initial: true) { _, n in NSApp.dockTile.badgeLabel = dockBadge && n > 0 ? "\(n)" : nil }
+        .onChange(of: dockBadge) { _, on in
+            let n = model.waitingSessionCount
+            NSApp.dockTile.badgeLabel = on && n > 0 ? "\(n)" : nil
+        }
         #endif
         .tint(Theme.accent)
         .overlay(alignment: .bottom) { UndoArchiveToast() }
@@ -88,6 +91,7 @@ struct RootView: View {
         #if os(macOS)
         .task { await model.runInboxPolling() }
         .task { await model.runSeatsPolling() }
+        .task { await model.runWaitingCount() }
         #endif
         .onReceive(NotificationCenter.default.publisher(for: .openSettings)) { _ in showSettings = true }
         .onReceive(NotificationCenter.default.publisher(for: .toggleSidebar)) { _ in
@@ -178,13 +182,6 @@ struct RootView: View {
         case "shortcuts": showShortcuts = true
         case "addProject": addingProject = true
         default: break
-        }
-    }
-
-    /// Sessions waiting on the user (needs input, failed, finished unread).
-    private var attentionCount: Int {
-        model.hosts.reduce(0) { n, h in
-            n + h.agents.values.filter { $0.archivedAt == nil && !h.isNested($0) && ($0.bucket == .needsInput || $0.bucket == .failed || $0.bucket == .attention) }.count
         }
     }
 

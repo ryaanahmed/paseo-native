@@ -18,7 +18,7 @@ struct AgentDetailView: View {
     @Environment(\.horizontalSizeClass) private var sizeClass
     #endif
 
-    private var agent: Agent? { host.agents[ref.agentId] }
+    private var agent: Agent? { host.agent(ref.agentId) }
 
     /// iPhone: one 「⋯」 holding everything. Separate buttons do not fit, and iOS folds the extras into its own
     /// overflow 「⋯」 — tapping through 「⋯」 → 「⋯」 → menu.

@@ -162,6 +162,15 @@ private final class TimelineLoad {
     init(_ connection: DaemonConnection) { self.connection = connection }
 }
 
+/// One session's record, observed apart from the others. `HostStore.agent(_:)` reads it; the store writes it.
+@MainActor @Observable
+final class ObservedAgent {
+    /// Nil once the session has left the store.
+    var value: Agent?
+
+    init(_ value: Agent) { self.value = value }
+}
+
 @MainActor @Observable
 public final class HostStore: Identifiable {
     public nonisolated let id: String
@@ -175,7 +184,19 @@ public final class HostStore: Identifiable {
         didSet { if state != oldValue { AppLog.shared.record("连接", label + "：" + String(describing: state)) } }
     }
     public private(set) var serverInfo: ServerInfo?
-    public internal(set) var agents: [String: Agent] = [:]
+    /// Every foreground session the host holds, by id. Reading it observes every session, so a view that draws one
+    /// session reads `agent(_:)` instead. The store writes through `setAgent` and `removeAgent`, which skip a
+    /// record that did not change; assigning the whole dictionary compares each entry the same way.
+    public internal(set) var agents: [String: Agent] {
+        get { agentTable }
+        set { replaceAgents(with: newValue) }
+    }
+    private var agentTable: [String: Agent] = [:]
+    /// The ids in `agentTable`. It changes only when a session arrives or leaves, so reading it is how a view that
+    /// asked for a session the host does not hold learns that the session arrived.
+    private var agentIds: Set<String> = []
+    /// One observed value per session in `agentTable`, under the same ids.
+    @ObservationIgnored private var observedAgents: [String: ObservedAgent] = [:]
     public internal(set) var workspaces: [String: Workspace] = [:]
     public internal(set) var projects: [String: Project] = [:]
     public let timelines = SessionTimelines()
@@ -749,7 +770,7 @@ public final class HostStore: Identifiable {
         guard !agent.isBackground, agent.archivedAt == nil else { return }
         if agents[agent.id] != nil || agent.workspaceId.flatMap({ workspaces[$0] }) != nil {
             let previous = agents[agent.id]
-            agents[agent.id] = agent
+            setAgent(agent)
             noteSessionArrived(agent, previous: previous)
         }
     }
@@ -763,6 +784,46 @@ public final class HostStore: Identifiable {
 
     func track(_ response: JSONValue) {
         if let id = response["payload"]?["subscriptionId"]?.stringValue { subscriptionIds.insert(id) }
+    }
+
+    // MARK: Sessions
+
+    /// One session, observed on its own: a view that reads it here is redrawn when this session changes or leaves,
+    /// and not when any other session does. A session the host does not hold reads as nil and observes only which
+    /// sessions the host holds, so the view learns when it arrives.
+    public func agent(_ id: String) -> Agent? {
+        guard let observed = observedAgents[id] else {
+            _ = agentIds
+            return nil
+        }
+        return observed.value
+    }
+
+    /// Stores a session's record. An equal record writes nothing, so it notifies no view.
+    func setAgent(_ agent: Agent) {
+        if agentTable[agent.id] == agent { return }
+        agentTable[agent.id] = agent
+        if let observed = observedAgents[agent.id] {
+            observed.value = agent
+        } else {
+            observedAgents[agent.id] = ObservedAgent(agent)
+            agentIds.insert(agent.id)
+        }
+    }
+
+    /// Drops a session. Its observed value reads nil first, so a view that drew it reads again.
+    func removeAgent(_ id: String) {
+        guard agentTable[id] != nil else { return }
+        agentTable[id] = nil
+        observedAgents.removeValue(forKey: id)?.value = nil
+        agentIds.remove(id)
+    }
+
+    /// Makes the held sessions exactly `next`. Only the sessions that arrived, changed or left are written, so a
+    /// directory read that brings back what the store holds notifies nothing. One comparison per session.
+    private func replaceAgents(with next: [String: Agent]) {
+        for id in Array(agentTable.keys) where next[id] == nil { removeAgent(id) }
+        for agent in next.values { setAgent(agent) }
     }
 
     // MARK: Push handling
@@ -789,12 +850,12 @@ public final class HostStore: Identifiable {
                 pendingArchive.remove(id)
             }
             if p["kind"]?.stringValue == "remove" {
-                if let id = p["agentId"]?.stringValue { agents[id] = nil }
+                if let id = p["agentId"]?.stringValue { removeAgent(id) }
             } else if let a = p["agent"].flatMap(Agent.init) {
                 let previous = agents[a.id]
                 let wasRunning = previous?.status == .running
                 let kept = !a.isBackground && a.archivedAt == nil
-                agents[a.id] = kept ? a : nil
+                if kept { setAgent(a) } else { removeAgent(a.id) }
                 if kept { noteSessionArrived(a, previous: previous) }
                 if wasRunning, a.status != .running { providerSubagentTurnEnded(a.id) }
             }
@@ -1641,7 +1702,7 @@ public final class HostStore: Identifiable {
         let r = try await conn().request("agent.create.request", params, timeout: timeout)
         if let e = r["payload"]?["error"], e != .null { throw ActionError.rejected(e.stringValue ?? e["message"]?.stringValue ?? String(localized: "创建失败", bundle: .module)) }
         guard let a = r["payload"]?["agent"].flatMap(Agent.init) else { throw ActionError.rejected(String(localized: "创建失败", bundle: .module)) }
-        agents[a.id] = a
+        setAgent(a)
         noteSessionArrived(a, previous: nil)
         return a.id
     }

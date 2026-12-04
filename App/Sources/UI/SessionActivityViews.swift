@@ -118,11 +118,14 @@ struct SessionWorkersList: View {
     let host: HostStore
     let parentIds: [String]
     let dismiss: () -> Void
+    @State private var list = SessionWorkerList()
 
     var body: some View {
+        // Derived once per change while the list is on screen; this body only draws it.
+        let rows = list.rows(model: model, serverId: host.id, parentIds: parentIds)
         VStack(alignment: .leading, spacing: 0) {
-            if finishedCount > 0 {
-                Button(action: archiveFinished) {
+            if rows.finishedCount > 0 {
+                Button { archiveFinished(rows) } label: {
                     Label("归档已完成的子代理", systemImage: "archivebox")
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.horizontal, 14).padding(.vertical, 10)
@@ -132,37 +135,40 @@ struct SessionWorkersList: View {
                 Divider()
             }
             ScrollView {
-                VStack(alignment: .leading, spacing: 0) {
-                    ForEach(descendants, id: \.agent.id) { sub, subHost, depth in
+                LazyVStack(alignment: .leading, spacing: 0) {
+                    ForEach(rows.children) { child in
                         HStack(spacing: 0) {
-                            if depth > 0 {
+                            if child.depth > 0 {
                                 Image(systemName: "arrow.turn.down.right").font(.ui(size: 10)).foregroundStyle(Theme.muted)
-                                    .padding(.leading, 14 + CGFloat(depth - 1) * 16).padding(.trailing, -8)
+                                    .padding(.leading, 14 + CGFloat(child.depth - 1) * 16).padding(.trailing, -8)
                             }
-                            let name = model.workerName(sub)
-                            SubagentRowButton(label: name?.title ?? sub.displayTitle, detail: detail(sub, name: name),
-                                              tag: subHost.id == host.id ? nil : subHost.label) {
-                                StatusDot(bucket: sub.bucket)
+                            SubagentRowButton(label: child.name?.title ?? child.agent.displayTitle,
+                                              detail: detail(child.agent, name: child.name), tag: child.hostTag) {
+                                StatusDot(bucket: child.agent.bucket)
                             } action: {
                                 dismiss()
-                                model.open(AgentRef(serverId: subHost.id, agentId: sub.id))
+                                model.open(AgentRef(serverId: child.serverId, agentId: child.agent.id))
                             }
-                            .help(name?.tooltip ?? "")
+                            .help(child.name?.tooltip ?? "")
                             Menu {
-                                Button("解除父子关系", systemImage: "link") { Task { try? await subHost.detach(sub.id) } }
-                                Button("归档", systemImage: "archivebox", role: .destructive) { Task { try? await subHost.archive(sub.id) } }
+                                Button("解除父子关系", systemImage: "link") {
+                                    Task { try? await model.host(child.serverId)?.detach(child.agent.id) }
+                                }
+                                Button("归档", systemImage: "archivebox", role: .destructive) {
+                                    Task { try? await model.host(child.serverId)?.archive(child.agent.id) }
+                                }
                             } label: { Image(systemName: "ellipsis").frame(width: 24, height: 24) }
                                 .controlMenuStyle()
                                 .accessibilityLabel("更多操作")
                                 .padding(.trailing, 10)
                         }
                     }
-                    ForEach(providerSubagents, id: \.sub.id) { parentId, sub in
-                        SubagentRowButton(label: sub.label, detail: sub.detail) {
-                            ProviderSubagentStatusIcon(status: sub.status)
+                    ForEach(rows.providerSubagents) { row in
+                        SubagentRowButton(label: row.sub.label, detail: row.sub.detail) {
+                            ProviderSubagentStatusIcon(status: row.sub.status)
                         } action: {
                             dismiss()
-                            model.openProviderSubagent(serverId: host.id, parentAgentId: parentId, subagentId: sub.id)
+                            model.openProviderSubagent(serverId: host.id, parentAgentId: row.parentId, subagentId: row.sub.id)
                         }
                     }
                 }
@@ -176,28 +182,13 @@ struct SessionWorkersList: View {
         .frame(width: 400)
         #endif
         .fixedSize(horizontal: false, vertical: true)
+        .task(id: parentIds) { await list.follow(model: model, serverId: host.id, parentIds: parentIds) }
         .task(id: host.state == .connected) {
             await withTaskGroup(of: Void.self) { group in
                 for id in parentIds {
                     group.addTask { await host.watchChildSessions(id) }
                     group.addTask { await host.watchProviderSubagents(id) }
                 }
-            }
-        }
-    }
-
-    /// Every descendant of the sessions, depth first (depth 0 = direct child), on any host, with the host that owns
-    /// each: archive and detach go to that host. Children come from each host's directory and from the children
-    /// this list reads, which include the workers in background workspaces that the directory leaves out.
-    private var descendants: [(agent: Agent, host: HostStore, depth: Int)] {
-        let hosts = model.hosts.map { h in
-            SessionChildren.HostSessions(serverId: h.id, agents: Array(h.agents.values) + h.childSessions.values.flatMap(\.values),
-                                         pendingArchive: h.pendingArchive)
-        }
-        let byId = Dictionary(model.hosts.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
-        return parentIds.flatMap { parentId in
-            SessionChildren.descendants(of: parentId, on: host.id, hosts: hosts).compactMap { child in
-                byId[child.serverId].map { (child.agent, $0, child.depth) }
             }
         }
     }
@@ -209,23 +200,11 @@ struct SessionWorkersList: View {
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 
-    private var providerSubagents: [(parentId: String, sub: ProviderSubagent)] {
-        parentIds.flatMap { id in host.providerSubagents(of: id).map { (id, $0) } }
-    }
-
-    private var finishedChildren: [(agent: Agent, host: HostStore)] {
-        descendants.filter { $0.depth == 0 && ($0.agent.status == .idle || $0.agent.status == .error) }.map { ($0.agent, $0.host) }
-    }
-
-    private var finishedCount: Int {
-        providerSubagents.filter(\.sub.isFinished).count + finishedChildren.count
-    }
-
     /// Clears finished provider subagents from the list and archives finished child sessions.
-    private func archiveFinished() {
-        for id in parentIds { host.hideProviderSubagents(host.providerSubagents(of: id).filter(\.isFinished).map(\.id)) }
-        let finished = finishedChildren
-        Task { for f in finished { try? await f.host.archive(f.agent.id) } }
+    private func archiveFinished(_ rows: SessionWorkerList.Rows) {
+        host.hideProviderSubagents(rows.providerSubagents.filter(\.sub.isFinished).map(\.sub.id))
+        let finished = rows.finishedChildren.compactMap { child in model.host(child.serverId).map { (child.agent.id, $0) } }
+        Task { for (id, owner) in finished { try? await owner.archive(id) } }
         dismiss()
     }
 }

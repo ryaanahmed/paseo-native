@@ -68,6 +68,12 @@ enum WorkspaceTab: Hashable, Codable, Sendable {
     }
 }
 
+/// A workspace's tabs in the order they are drawn, sessions before documents, and the one in front.
+struct WorkspaceTabStrip: Equatable {
+    var tabs: [WorkspaceTab]
+    var selected: WorkspaceTab?
+}
+
 /// One remembered order per workspace; the session and document groups are derived from it, so the stored shape
 /// is unchanged.
 struct WorkspaceTabState: Codable, Sendable {
@@ -108,8 +114,14 @@ enum SidebarGrouping: String, CaseIterable, Codable {
 }
 
 /// One sidebar group: a project on one machine (or a status, or the pinned section), with its top-level sessions.
-struct SessionGroup: Identifiable {
-    enum Kind { case project, pinned, status(StatusBucket) }
+struct SessionGroup: Identifiable, Equatable {
+    enum Kind: Equatable { case project, pinned, status(StatusBucket) }
+    /// One workspace row: the session it opens, its machine, and the most urgent status among its sessions.
+    struct Row: Equatable {
+        let serverId: String
+        let agent: Agent
+        let bucket: StatusBucket
+    }
     let id: String
     let serverId: String
     let name: String
@@ -121,12 +133,43 @@ struct SessionGroup: Identifiable {
     var project: Project?
     /// One row per workspace (official sidebar): the session it opens, its machine (status/pinned groups mix machines),
     /// and the most urgent status among the workspace's sessions.
-    var rows: [(serverId: String, agent: Agent, bucket: StatusBucket)] = []
+    var rows: [Row] = []
     /// The Strength Architect project: the group the seats' sessions belong to, which carries the Inbox and Seats
     /// rows and lists only the sessions the owner started.
     var holdsSeats = false
     var agents: [Agent] { rows.map(\.agent) }
     var bucket: StatusBucket { rows.map(\.bucket).min() ?? .done }
+}
+
+/// What the sidebar draws, derived from every visible host's sessions. Each lookup is keyed so a row finds its own
+/// entry without a scan.
+struct SidebarContent: Equatable {
+    var groups: [SessionGroup] = []
+    /// The projectKey merge table, "serverId|project name" → group name.
+    var autoAliases: [String: String] = [:]
+    /// Each workspace's top-level sessions, oldest first, by "serverId|workspaceId".
+    var workspaceSessions: [String: [Agent]] = [:]
+    /// Each session's second line, by "serverId|agentId"; a session with nothing underneath has none.
+    var activities: [String: SessionActivity] = [:]
+    /// The sessions finished unread under each row, by row key.
+    var unread: [String: [AgentRef]] = [:]
+    /// Where each project group's 「+」 starts a session, one per machine, the group's own machine first; by group id.
+    var newSessionTargets: [String: [NewSessionTarget]] = [:]
+    /// Each machine's project that a project group's 「Edit project」 names, by group id.
+    var editableProjects: [String: [EditableProject]] = [:]
+
+    /// One machine's place to start a session in a project group: its most recent workspace of the group, else its
+    /// project of the same name, whose main directory gets a workspace.
+    struct NewSessionTarget: Equatable {
+        let serverId: String
+        let workspace: Workspace?
+        let project: Project?
+    }
+
+    struct EditableProject: Equatable {
+        let serverId: String
+        let project: Project
+    }
 }
 
 /// What the sidebar leaves out of the Strength Architect project: the seats' own sessions, which open from the Seats
@@ -174,7 +217,25 @@ final class AppModel {
             if (oldValue == .seats) != (destination == .seats) { seats.wake.wake() }
             scheduleNavigationSave()
             if let last = messageReturnPath.last, destination != .agent(last.target) { messageReturnPath.removeAll() }
+            navigationChanged()
         }
+    }
+    /// Re-derives the followed sidebar and tab strips in the same change as a navigation: both depend on the page
+    /// in front and the selected tabs, and a value one task turn behind would draw the window twice.
+    @ObservationIgnored let navigationRefresh = DerivationRefresh()
+    /// Set while a navigation action writes the tabs and the page in front, so it re-derives once, at its end.
+    @ObservationIgnored private var navigationActions = 0
+
+    private func navigationChanged() {
+        if navigationActions == 0 { navigationRefresh() }
+    }
+
+    /// Runs a navigation action that writes several of its inputs, then re-derives once.
+    private func navigating(_ action: () -> Void) {
+        navigationActions += 1
+        action()
+        navigationActions -= 1
+        navigationChanged()
     }
     private(set) var usageAgent: AgentRef?
     /// Mail with the seats, from the `sa-inbox` plugin on the host that has it.
@@ -191,6 +252,13 @@ final class AppModel {
     @ObservationIgnored let inboxLoop = WindowLoop()
     @ObservationIgnored let seatsLoop = WindowLoop()
     @ObservationIgnored let runningAgentLoop = WindowLoop()
+    /// Sessions waiting on him on every host, for the Dock badge and the menu bar: kept by the main window while
+    /// one is open, nil while none is. A view reads it through `waitingSessionCount`.
+    private(set) var waitingCount: Int?
+    @ObservationIgnored let waitingCountLoop = WindowLoop()
+    /// The sidebar's content while a sidebar keeps it; nil while none does. A view reads it through `sidebar`.
+    private(set) var sidebarContent: SidebarContent?
+    @ObservationIgnored let sidebarLoop = WindowLoop()
 
     var zeroSubHosts: [HostStore] { hosts.filter(\.hasZeroSub) }
 
@@ -210,12 +278,25 @@ final class AppModel {
         didSet { AppDefaults.store.set(hostFilter, forKey: "hostFilter") }
     }
     /// 手动排序：项目分组的顺序（SessionGroup.id），以及每个项目里工作区行的顺序（rowKey），只存在本机（同官方）。
-    var projectOrder: [String] = AppDefaults.store.stringArray(forKey: "sidebar.projectOrder") ?? [] {
-        didSet { AppDefaults.store.set(projectOrder, forKey: "sidebar.projectOrder") }
+    /// Setting either is a change he made (a drag, choosing manual order) and redraws the sidebar. Rows the sidebar
+    /// derivation sees for the first time are remembered at the end by `rememberManualOrder`, which notifies
+    /// nothing: they are already drawn in that place, so the derivation that remembered them does not run again.
+    var projectOrder: [String] {
+        get { _ = manualOrderChanges; return rememberedProjectOrder }
+        set { rememberedProjectOrder = newValue; manualOrderChanges += 1 }
     }
-    var workspaceOrder: [String: [String]] = (AppDefaults.store.dictionary(forKey: "sidebar.workspaceOrder") as? [String: [String]]) ?? [:] {
-        didSet { AppDefaults.store.set(workspaceOrder, forKey: "sidebar.workspaceOrder") }
+    var workspaceOrder: [String: [String]] {
+        get { _ = manualOrderChanges; return rememberedWorkspaceOrder }
+        set { rememberedWorkspaceOrder = newValue; manualOrderChanges += 1 }
     }
+    @ObservationIgnored private var rememberedProjectOrder: [String] = AppDefaults.store.stringArray(forKey: "sidebar.projectOrder") ?? [] {
+        didSet { AppDefaults.store.set(rememberedProjectOrder, forKey: "sidebar.projectOrder") }
+    }
+    @ObservationIgnored private var rememberedWorkspaceOrder: [String: [String]] = (AppDefaults.store.dictionary(forKey: "sidebar.workspaceOrder") as? [String: [String]]) ?? [:] {
+        didSet { AppDefaults.store.set(rememberedWorkspaceOrder, forKey: "sidebar.workspaceOrder") }
+    }
+    /// Counts his changes to the manual order; reading either order observes it.
+    private var manualOrderChanges = 0
     /// 侧栏一行（一个工作区，或没有工作区的会话）在手动排序里的标识。
     static func rowKey(serverId: String, agent: Agent) -> String { serverId + ":" + (agent.workspaceId ?? "agent:" + agent.id) }
 
@@ -420,7 +501,93 @@ final class AppModel {
         sort = SidebarSort(rawValue: d.string(forKey: "sidebarSort") ?? "") ?? .updated
     }
 
+    // MARK: Waiting sessions
+
+    /// Top-level sessions that need input, failed, or finished unread, on every host. Walks every host's sessions.
+    func makeWaitingCount() -> Int {
+        hosts.reduce(0) { n, h in
+            n + h.agents.values.filter { $0.archivedAt == nil && !h.isNested($0) && Self.isWaiting($0.bucket) }.count
+        }
+    }
+
+    static func isWaiting(_ bucket: StatusBucket) -> Bool {
+        bucket == .needsInput || bucket == .failed || bucket == .attention
+    }
+
+    /// The count the main window keeps current, else counted now: the menu bar label still shows it with no main
+    /// window open.
+    var waitingSessionCount: Int { waitingCount ?? makeWaitingCount() }
+
+    /// The main window's `.task` holds this for the window's life. Every main window shares one loop; the count is
+    /// derived once per change of a session, and an unchanged count notifies no view.
+    func runWaitingCount() async {
+        await waitingCountLoop.hold { [weak self] in
+            guard let self else { return }
+            await followDerivation(self.makeWaitingCount) { self.waitingCount = $0 }
+            self.waitingCount = nil
+        }
+    }
+
     // MARK: Sidebar
+
+    /// The sidebar's groups and the lookups its rows use, made in one pass over every visible host's sessions.
+    func makeSidebar() -> SidebarContent {
+        let auto = autoProjectAliases
+        var content = SidebarContent(groups: groups(auto: auto), autoAliases: auto, workspaceSessions: sidebarSessionIndex(),
+                                     activities: sidebarActivityIndex(), unread: sidebarUnreadIndex())
+        addProjectActions(to: &content)
+        return content
+    }
+
+    /// Fills in where each project group can start a session and which projects it can edit. Each machine's
+    /// projects are indexed by group name once, so a group looks its own up.
+    private func addProjectActions(to content: inout SidebarContent) {
+        let hosts = visibleHosts
+        var projectsByGroup: [String: [String: Project]] = [:]
+        for h in hosts {
+            var byGroup: [String: Project] = [:]
+            for project in h.projects.values {
+                let name = groupName(h.id, project.displayName, auto: content.autoAliases)
+                if byGroup[name] == nil { byGroup[name] = project }
+            }
+            projectsByGroup[h.id] = byGroup
+        }
+
+        for group in content.groups {
+            guard case .project = group.kind else { continue }
+            let ordered = hosts.sorted { a, b in a.id == group.serverId && b.id != group.serverId }
+            content.newSessionTargets[group.id] = ordered.compactMap { h in
+                let workspace = group.rows.filter { $0.serverId == h.id }
+                    .compactMap { r in r.agent.workspaceId.flatMap { h.workspaces[$0] } }
+                    .max { ($0.activityAt ?? .distantPast) < ($1.activityAt ?? .distantPast) }
+                let project = projectsByGroup[h.id]?[group.name]
+                guard workspace != nil || project != nil else { return nil }
+                return SidebarContent.NewSessionTarget(serverId: h.id, workspace: workspace, project: project)
+            }
+            content.editableProjects[group.id] = hosts.compactMap { h in
+                projectsByGroup[h.id]?[group.name].map { SidebarContent.EditableProject(serverId: h.id, project: $0) }
+            }
+        }
+    }
+
+    /// What the sidebar draws: kept by the sidebar on screen, else made now. The sidebar's first pass, before its
+    /// task has run, makes it once in `body`.
+    var sidebar: SidebarContent { sidebarContent ?? makeSidebar() }
+
+    /// The sidebar's `.task` holds this while it is on screen; every window's sidebar shares one loop. The content
+    /// is derived once per change of anything it reads, and an equal result notifies nothing, so an update to a
+    /// session the sidebar does not show, a ⌘ press or a drag hover does not run the derivation in a `body`.
+    func runSidebar() async {
+        await sidebarLoop.hold { [weak self] in
+            guard let self else { return }
+            await followDerivation(self.makeSidebar, refresh: self.navigationRefresh) { content in
+                self.sidebarContent = content
+                // Writes only the unobserved remembered order, so it starts no derivation.
+                self.rememberManualOrder(content.groups)
+            }
+            self.sidebarContent = nil
+        }
+    }
 
     var visibleHosts: [HostStore] { hosts.filter { hostFilter == nil || $0.id == hostFilter } }
 
@@ -430,7 +597,10 @@ final class AppModel {
     /// Workspaces grouped by (machine, project), most recently active group first; each workspace is one row
     /// and its sessions are tabs inside it, like the official sidebar.
     /// Pinned workspaces first (official "Pinned" section), then by project or by status.
-    var groups: [SessionGroup] {
+    var groups: [SessionGroup] { groups(auto: autoProjectAliases) }
+
+    /// `groups`, with the projectKey merge table already made.
+    func groups(auto: [String: String]) -> [SessionGroup] {
         let query = search.trimmingCharacters(in: .whitespaces).lowercased()
         let hosts = visibleHosts
         let seatFilter = seatSidebarFilter()
@@ -459,7 +629,7 @@ final class AppModel {
             collapsed.append((h, pick, Self.rowBucket(all), all.map { sortKey($0) }.max() ?? sortKey(pick)))
         }
         collapsed.sort { $0.key > $1.key }
-        let rowsOf = { (list: [Row]) in list.map { (serverId: $0.host.id, agent: $0.agent, bucket: $0.bucket) } }
+        let rowsOf = { (list: [Row]) in list.map { SessionGroup.Row(serverId: $0.host.id, agent: $0.agent, bucket: $0.bucket) } }
         let pinned = collapsed.filter { r in r.agent.workspaceId.flatMap { r.host.workspaces[$0]?.pinnedAt } != nil }
         let rest = collapsed.filter { r in r.agent.workspaceId.flatMap { r.host.workspaces[$0]?.pinnedAt } == nil }
         let multiHost = hosts.count > 1
@@ -468,7 +638,6 @@ final class AppModel {
         case .project:
             // Same-named projects on different machines are one group (official single list); rows keep their machine.
             // Insertion order follows `rest`, which is already newest first.
-            let auto = autoProjectAliases
             var order: [String] = []
             var byProject: [String: [Row]] = [:]
             for r in rest {
@@ -541,21 +710,23 @@ final class AppModel {
     }
 
     /// 记住新出现的行，避免下一次新建会话又按创建时间重排这些行。
-    /// 由侧栏结构变化触发，不在 groups 的求值过程中写入可观察状态。
+    /// The sidebar derivation calls this with the groups it just made. A row not yet in the order is drawn after
+    /// every placed one, which is where this appends it, so the groups it was given stay exactly as they are; it
+    /// changes no observed state, and the derivation does not run again because of it.
     func rememberManualOrder(_ groups: [SessionGroup]) {
         guard sort == .manual, grouping == .project else { return }
         let projects = groups.filter { if case .project = $0.kind { true } else { false } }
-        let knownProjects = Set(projectOrder)
+        let knownProjects = Set(rememberedProjectOrder)
         let addedProjects = projects.map(\.id).filter { !knownProjects.contains($0) }
-        if !addedProjects.isEmpty { projectOrder += addedProjects }
-        var orders = workspaceOrder
+        if !addedProjects.isEmpty { rememberedProjectOrder += addedProjects }
+        var orders = rememberedWorkspaceOrder
         for group in projects {
             let knownRows = Set(orders[group.id] ?? [])
             let addedRows = group.rows.map { Self.rowKey(serverId: $0.serverId, agent: $0.agent) }
                 .filter { !knownRows.contains($0) }
             if !addedRows.isEmpty { orders[group.id, default: []] += addedRows }
         }
-        if orders != workspaceOrder { workspaceOrder = orders }
+        if orders != rememberedWorkspaceOrder { rememberedWorkspaceOrder = orders }
     }
 
     /// 把 id 移到 target 的位置（往下拖放在 target 后面，往上拖放在前面），返回新顺序。
@@ -839,14 +1010,16 @@ final class AppModel {
     }
 
     func open(_ ref: AgentRef) {
-        if let w = workspace(of: ref) {
-            let ws = WorkspaceRef(serverId: ref.serverId, workspaceId: w.id)
-            var state = tabState[key(ws)] ?? WorkspaceTabState()
-            if !state.order.contains(.agent(ref.agentId)) { state.order.append(.agent(ref.agentId)) }
-            state.selected = .agent(ref.agentId)
-            tabState[key(ws)] = state
+        navigating {
+            if let w = workspace(of: ref) {
+                let ws = WorkspaceRef(serverId: ref.serverId, workspaceId: w.id)
+                var state = tabState[key(ws)] ?? WorkspaceTabState()
+                if !state.order.contains(.agent(ref.agentId)) { state.order.append(.agent(ref.agentId)) }
+                state.selected = .agent(ref.agentId)
+                tabState[key(ws)] = state
+            }
+            destination = .agent(ref)
         }
-        destination = .agent(ref)
     }
 
     // MARK: Workspace tabs
@@ -956,8 +1129,15 @@ final class AppModel {
 
     /// Per workspace ("serverId:workspaceId"), remembered across launches.
     var tabState: [String: WorkspaceTabState] = [:] {
-        didSet { scheduleNavigationSave() }
+        didSet {
+            scheduleNavigationSave()
+            navigationChanged()
+        }
     }
+    /// The tab strip of each workspace a view shows, derived by `followTabStrip`.
+    private(set) var tabStrips: [WorkspaceRef: WorkspaceTabStrip] = [:]
+    /// How many views follow each workspace's strip.
+    @ObservationIgnored private var tabStripFollowers: [WorkspaceRef: Int] = [:]
 
     private func key(_ ws: WorkspaceRef) -> String { ws.serverId + ":" + ws.workspaceId }
 
@@ -998,20 +1178,51 @@ final class AppModel {
         return unique.filter { !$0.isDocument } + unique.filter { $0.isDocument }
     }
 
-    func selectedTab(_ ws: WorkspaceRef) -> WorkspaceTab? {
-        let all = tabs(ws)
+    func selectedTab(_ ws: WorkspaceRef) -> WorkspaceTab? { selectedTab(ws, in: tabs(ws)) }
+
+    /// The tab in front among `all`, the workspace's tabs as `tabs(_:)` gives them.
+    func selectedTab(_ ws: WorkspaceRef, in all: [WorkspaceTab]) -> WorkspaceTab? {
         if case .agent(let r) = destination, r.serverId == ws.serverId, all.contains(.agent(r.agentId)) { return .agent(r.agentId) }
         if let s = tabState[key(ws)]?.selected, all.contains(s) { return s }
         return all.first
     }
 
+    /// The tab strip a workspace view draws.
+    func makeTabStrip(_ ws: WorkspaceRef) -> WorkspaceTabStrip {
+        let tabs = tabs(ws)
+        return WorkspaceTabStrip(tabs: tabs, selected: selectedTab(ws, in: tabs))
+    }
+
+    /// What a workspace view draws its tabs from: the strip derived for it, or, before its task first derives
+    /// one, the strip as it is now.
+    func tabStrip(_ ws: WorkspaceRef) -> WorkspaceTabStrip { tabStrips[ws] ?? makeTabStrip(ws) }
+
+    /// Keeps `tabStrips[ws]` current while a workspace view shows `ws`, deriving it once per change of the host's
+    /// sessions, its terminals, the remembered tabs or the page in front. A session update that leaves the strip
+    /// as it was redraws nothing. The last view to stop showing the workspace drops its strip.
+    func followTabStrip(_ ws: WorkspaceRef) async {
+        tabStripFollowers[ws, default: 0] += 1
+        await followDerivation({ self.makeTabStrip(ws) }, refresh: navigationRefresh) { strip in
+            if self.tabStrips[ws] != strip { self.tabStrips[ws] = strip }
+        }
+        let remaining = (tabStripFollowers[ws] ?? 1) - 1
+        if remaining > 0 {
+            tabStripFollowers[ws] = remaining
+        } else {
+            tabStripFollowers[ws] = nil
+            tabStrips[ws] = nil
+        }
+    }
+
     func select(_ tab: WorkspaceTab, in ws: WorkspaceRef) {
-        var state = tabState[key(ws)] ?? WorkspaceTabState()
-        if !state.order.contains(tab) { state.order = tabs(ws).filter { $0 != tab } + [tab] }
-        state.selected = tab
-        tabState[key(ws)] = state
-        if case .agent(let id) = tab { destination = .agent(AgentRef(serverId: ws.serverId, agentId: id)) }
-        else { destination = .workspace(ws) }
+        navigating {
+            var state = tabState[key(ws)] ?? WorkspaceTabState()
+            if !state.order.contains(tab) { state.order = tabs(ws).filter { $0 != tab } + [tab] }
+            state.selected = tab
+            tabState[key(ws)] = state
+            if case .agent(let id) = tab { destination = .agent(AgentRef(serverId: ws.serverId, agentId: id)) }
+            else { destination = .workspace(ws) }
+        }
     }
 
     /// Reorders within a group only; a session never moves among the documents or the reverse.
@@ -1026,6 +1237,10 @@ final class AppModel {
 
     /// Drops a tab from the layout only; archiving agents and killing terminals is the caller's job.
     func removeTab(_ tab: WorkspaceTab, in ws: WorkspaceRef, replacement: WorkspaceTab? = nil) {
+        navigating { removeTabAndSelect(tab, in: ws, replacement: replacement) }
+    }
+
+    private func removeTabAndSelect(_ tab: WorkspaceTab, in ws: WorkspaceRef, replacement: WorkspaceTab?) {
         let all = tabs(ws)
         var state = tabState[key(ws)] ?? WorkspaceTabState()
         var order = all
@@ -1050,6 +1265,10 @@ final class AppModel {
     /// Closes every file and web page tab of the workspace. If the selection was a document, the last session
     /// tab takes over; a selected session stays selected.
     func closeDocuments(in ws: WorkspaceRef) {
+        navigating { closeDocumentsAndSelect(in: ws) }
+    }
+
+    private func closeDocumentsAndSelect(in ws: WorkspaceRef) {
         let all = tabs(ws)
         let previous = selectedTab(ws)
         var state = tabState[key(ws)] ?? WorkspaceTabState()
@@ -1218,7 +1437,8 @@ final class AppModel {
 
     func host(_ serverId: String) -> HostStore? { hosts.first { $0.id == serverId } }
 
-    func agent(_ ref: AgentRef) -> Agent? { host(ref.serverId)?.agents[ref.agentId] }
+    /// One session, observed on its own: a view that reads it is not redrawn when another session changes.
+    func agent(_ ref: AgentRef) -> Agent? { host(ref.serverId)?.agent(ref.agentId) }
 
     /// Parses a pairing link and adds (or updates) the machine. Throws on an invalid link.
     @discardableResult

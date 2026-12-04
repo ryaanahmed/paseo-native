@@ -91,6 +91,40 @@ import Testing
         #expect(restored.groups.first { $0.id == "project:A" }?.rows.map(\.agent.id) == ["a", "a2", "a3"])
     }
 
+    /// The sidebar derivation remembers where new rows went. That leaves the groups as they are and notifies
+    /// nothing, so it does not start the derivation again; remembering again adds nothing. A drag still redraws.
+    @Test func rememberingNewRowsChangesNothingDrawnAndNotifiesNothing() async throws {
+        let host = HostStore(offer: .direct(serverId: "ordering-test", endpoint: "localhost:1", useTls: false, password: nil),
+                             label: "排序测试", clientId: "test", appVersion: "test")
+        host.agents["a"] = try agent("a", project: "A", time: 20)
+        host.agents["b"] = try agent("b", project: "B", time: 10)
+        let model = AppModel(testHosts: [host])
+        model.hostFilter = nil; model.grouping = .project; model.projectAliases = [:]
+        model.projectOrder = []; model.workspaceOrder = [:]; model.sort = .updated
+        model.moveProject("project:B", to: "project:A")
+        host.agents["a2"] = try agent("a2", project: "A", time: 40)
+        host.agents["c"] = try agent("c", project: "C", time: 50)
+
+        let groups = model.groups
+        #expect(!notifies(reading: { _ = model.groups }, after: { model.rememberManualOrder(groups) }))
+        #expect(model.groups == groups)
+        #expect(model.projectOrder == ["project:B", "project:A", "project:C"])
+        #expect(model.workspaceOrder["project:A"] == ["ordering-test:a", "ordering-test:a2"])
+        let remembered = (model.projectOrder, model.workspaceOrder)
+        model.rememberManualOrder(model.groups)
+        #expect(model.projectOrder == remembered.0)
+        #expect(model.workspaceOrder == remembered.1)
+        #expect(notifies(reading: { _ = model.groups }, after: { model.moveProject("project:C", to: "project:B") }))
+        #expect(model.groups.map(\.id) == ["project:C", "project:B", "project:A"])
+
+        // While a sidebar keeps the content, a new project is remembered at the end without being asked.
+        let sidebar = Task { await model.runSidebar() }
+        defer { sidebar.cancel() }
+        host.agents["d"] = try agent("d", project: "D", time: 56)
+        #expect(await eventually { model.projectOrder.last == "project:D" })
+        #expect(model.sidebarContent?.groups.map(\.id) == ["project:C", "project:B", "project:A", "project:D"])
+    }
+
     @Test func selectingManualFromMenuFreezesCurrentOrder() throws {
         let host = HostStore(offer: .direct(serverId: "ordering-test", endpoint: "localhost:1", useTls: false, password: nil),
                              label: "排序测试", clientId: "test", appVersion: "test")

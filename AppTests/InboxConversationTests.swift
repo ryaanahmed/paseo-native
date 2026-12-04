@@ -107,6 +107,38 @@ import Testing
         #expect(InboxScrollGeometry.following(after: bottom, up, was: true, phase: .idle, positionedByUser: false))
     }
 
+    /// The geometry callback only records what his scrolling decided; the follow task takes it once, after he
+    /// stops. Content growing under him decides nothing, and a decision he undoes before it is taken is dropped.
+    @Test func theTrackerKeepsHisDecisionUntilItIsTaken() {
+        let bottom = InboxScrollGeometry(offset: 1360, height: 2000, viewport: 640)
+        let up = InboxScrollGeometry(offset: 900, height: 2000, viewport: 640)
+        let grown = InboxScrollGeometry(offset: 1360, height: 2400, viewport: 640)
+        let tracker = InboxFollowTracker()
+
+        // He scrolls up with the trackpad: following stays on until the task takes his decision.
+        tracker.phase = .interacting
+        tracker.note(bottom, up, following: true, positionedByUser: true)
+        #expect(tracker.decided == false)
+        tracker.phase = .idle
+        #expect(tracker.take(following: true) == false)
+        #expect(tracker.take(following: false) == nil)
+
+        // A message arriving while he is up decides nothing.
+        tracker.note(up, InboxScrollGeometry(offset: 900, height: 2400, viewport: 640), following: false, positionedByUser: true)
+        #expect(tracker.decided == nil)
+
+        // He scrolls up and back down with the wheel before the task runs: nothing to take.
+        tracker.note(bottom, up, following: true, positionedByUser: true)
+        tracker.note(up, bottom, following: true, positionedByUser: true)
+        #expect(tracker.take(following: true) == nil)
+
+        // Content growing while he follows, and a scroll the app made, decide nothing either.
+        tracker.note(bottom, grown, following: true, positionedByUser: true)
+        tracker.note(bottom, up, following: true, positionedByUser: false)
+        #expect(tracker.take(following: true) == nil)
+        #expect(tracker.geometryChanges == 6)
+    }
+
     /// A conversation as long as his with Tooling: forty messages, many of them long, from both sides. It lays
     /// out in the real views and opens at its newest message, and a message from the poll keeps it there.
     @Test func aLongConversationLaysOutAtItsNewestMessage() async throws {

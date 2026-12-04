@@ -9,7 +9,9 @@ struct MenuBarLabel: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
-        let n = MenuBarSessions(model: model).waiting.count
+        // Derived in the store while the main window is open, so a session's update redraws the label only when
+        // the count changed.
+        let n = model.waitingSessionCount
         HStack(spacing: 3) {
             Image(systemName: n > 0 ? "bubble.left.and.exclamationmark.bubble.right.fill" : "bubble.left.and.bubble.right")
             if n > 0 { Text("\(n)") }
@@ -38,11 +40,7 @@ struct MenuBarSessions {
             for a in h.agents.values where a.archivedAt == nil && !h.isNested(a) {
                 let row = Row(ref: AgentRef(serverId: h.id, agentId: a.id), agent: a,
                               project: model.projectName(of: a, in: h), host: multiHost ? h.label : "")
-                switch a.bucket {
-                case .needsInput, .failed, .attention: waiting.append(row)
-                case .running: running.append(row)
-                case .done: break
-                }
+                if AppModel.isWaiting(a.bucket) { waiting.append(row) } else if a.bucket == .running { running.append(row) }
             }
         }
         let recent: (Row, Row) -> Bool = { ($0.agent.updatedAt ?? .distantPast) > ($1.agent.updatedAt ?? .distantPast) }
