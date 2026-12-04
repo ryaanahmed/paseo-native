@@ -1236,7 +1236,8 @@ struct WebLinkPreview: View {
                 BrowserTab(initialURL: url).id(url)
             } else {
                 MarkdownView(text: "这些基础能力在其[官方仓库](https://github.com)和[插件接口](https://example.com)里已有对应入口。\n\n[测试加载失败](http://127.0.0.1:1)\n\n普通正文和 `Sources/App.swift` 不应弹出网页选项。")
-                    .environment(\.openWebLinkInApp, { self.url = $0.absoluteString })
+                    // Built per pass: this debug surface holds one short reply, so its re-runs cost nothing.
+                    .environment(\.linkActions, LinkActions(open: OpenURLAction { _ in .systemAction }, openInApp: { self.url = $0.absoluteString }))
                 Spacer()
             }
         }.padding(30).tint(Theme.accent)

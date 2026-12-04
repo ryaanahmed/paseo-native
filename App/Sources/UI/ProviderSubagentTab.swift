@@ -11,8 +11,16 @@ struct ProviderSubagentTab: View {
     let parentAgentId: String
     let subagentId: String
     @State private var env: TimelineEnvironment?
+    /// Made once, so the environment's link actions keep their identity between passes.
+    @State private var links: SubagentLinks
     @State private var loadingOlder = false
     @AppStorage("autoExpandReasoning", store: AppDefaults.store) private var autoExpandReasoning = true
+
+    init(host: HostStore, workspace: Workspace?, parentAgentId: String, subagentId: String) {
+        self.host = host; self.workspace = workspace
+        self.parentAgentId = parentAgentId; self.subagentId = subagentId
+        _links = State(initialValue: SubagentLinks(host: host, parentAgentId: parentAgentId, workspace: workspace))
+    }
 
     private var key: String { HostStore.providerSubagentKey(parentAgentId, subagentId) }
     private var subagent: ProviderSubagent? { host.providerSubagents[parentAgentId]?.first { $0.id == subagentId } }
@@ -36,7 +44,10 @@ struct ProviderSubagentTab: View {
         #if os(macOS)
         .navigationSubtitle(subagent?.detail ?? parent?.displayTitle ?? "")
         #endif
-        .onAppear { if env == nil { env = makeEnvironment() } }
+        .onAppear {
+            if env == nil { env = makeEnvironment() }
+            links.model = model
+        }
         .task(id: host.state == .connected) {
             guard host.state == .connected, supported else { return }
             await host.loadProviderSubagentTimeline(parentAgentId: parentAgentId, subagentId: subagentId)
@@ -101,11 +112,8 @@ struct ProviderSubagentTab: View {
             .frame(maxWidth: .infinity)
         }
         .defaultScrollAnchor(.bottom)
-        .environment(\.openURL, OpenURLAction { openLink($0) })
-            .environment(\.openWebLinkInApp, { url in
-                guard let workspace else { return }
-                model.select(.browser(url.absoluteString), in: WorkspaceRef(serverId: host.id, workspaceId: workspace.id))
-            })
+        .linkActions(links.actions)
+        .onChange(of: workspace) { _, workspace in links.workspace = workspace }
         .overlay { if timeline == nil && host.providerSubagentTimelineErrors[key] == nil { ProgressView() } }
     }
 
@@ -153,17 +161,5 @@ struct ProviderSubagentTab: View {
         }
         let titles = AgentTitleLookup { id in host.agents[id]?.displayTitle ?? host.agents.first { $0.key.hasPrefix(id) }?.value.displayTitle }
         return TimelineEnvironment(actions: TimelineActions(), fileReader: reader, agentTitle: titles, messageSender: MessageSenderLookup(host: host, model: model))
-    }
-
-    /// `paseo-file:` links open the file in a tab of this workspace; relative paths are relative to the parent's cwd.
-    private func openLink(_ url: URL) -> OpenURLAction.Result {
-        guard let (path, line) = FileLink.parse(url) else { return .systemAction }
-        guard let workspace else { return .discarded }
-        var abs = path
-        if abs.hasPrefix("~/"), let home = host.homeDirectory { abs = home + abs.dropFirst(1) }
-        if !abs.hasPrefix("/") { abs = (parent?.cwd ?? workspace.directory) + "/" + abs }
-        abs = (abs as NSString).standardizingPath
-        model.openFile(abs, line: line, in: WorkspaceRef(serverId: host.id, workspaceId: workspace.id))
-        return .handled
     }
 }

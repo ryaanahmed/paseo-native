@@ -117,7 +117,7 @@ private struct WebLinkRenderer: TextRenderer {
 /// re-run the text views whose text stayed the same.
 private struct HoverableMarkdownText: View, Equatable {
     let attributed: AttributedString
-    @Environment(\.openWebLinkInApp) private var openInApp
+    @Environment(\.linkActions) private var links
     @State private var hitAreas = WebLinkHitAreas()
     @State private var hoveredURL: URL?
     @State private var anchor = CGRect.zero
@@ -163,8 +163,8 @@ private struct HoverableMarkdownText: View, Equatable {
     @ViewBuilder private func actions(for url: URL) -> some View {
         Button("应用内打开", systemImage: "globe") {
             presented = false
-            openInApp?(url)
-        }.disabled(openInApp == nil)
+            links?.openInApp?(url)
+        }.disabled(links?.openInApp == nil)
         Button("默认浏览器打开", systemImage: "arrow.up.right.square") {
             presented = false
             #if os(macOS)
@@ -194,7 +194,7 @@ private struct HoverableMarkdownText: View, Equatable {
             }
             .accessibilityActions {
                 ForEach(webURLs, id: \.self) { url in
-                    Button(String(localized: "应用内打开：\(url.absoluteString)", bundle: AppBuild.resources)) { openInApp?(url) }
+                    Button(String(localized: "应用内打开：\(url.absoluteString)", bundle: AppBuild.resources)) { links?.openInApp?(url) }
                     Button(String(localized: "默认浏览器打开：\(url.absoluteString)", bundle: AppBuild.resources)) { NSWorkspace.shared.open(url) }
                     Button(String(localized: "复制链接：\(url.absoluteString)", bundle: AppBuild.resources)) { Pasteboard.copy(url.absoluteString) }
                 }
@@ -266,16 +266,6 @@ private struct HoverableMarkdownText: View, Equatable {
         keyboardPresentation = true
         presented = true
         return .handled
-    }
-}
-
-private struct OpenWebLinkInAppKey: EnvironmentKey {
-    static let defaultValue: (@MainActor (URL) -> Void)? = nil
-}
-extension EnvironmentValues {
-    var openWebLinkInApp: (@MainActor (URL) -> Void)? {
-        get { self[OpenWebLinkInAppKey.self] }
-        set { self[OpenWebLinkInAppKey.self] = newValue }
     }
 }
 

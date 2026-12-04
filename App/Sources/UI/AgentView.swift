@@ -46,6 +46,7 @@ struct AgentView: View {
 
     init(host: HostStore, agentId: String, workspace: Workspace?, reading: TimelineReadingState = TimelineReadingState(), displayCache: DisplayItemCache = DisplayItemCache(), messageNavigation: (@MainActor (AgentRef) -> Void)? = nil) {
         self.host = host; self.agentId = agentId; self.workspace = workspace
+        _links = State(initialValue: SessionLinks(host: host, agentId: agentId, workspace: workspace))
         self.messageNavigation = messageNavigation
         _reading = State(initialValue: reading)
         _displayCache = State(initialValue: displayCache)
@@ -255,7 +256,8 @@ struct AgentView: View {
     /// 会话还活着、所在工作区却已被归档（官方客户端和其他设备上看不到它）时，记下可恢复的工作区 id。
     @State private var recoverableWorkspace: String?
     @State private var restoringWorkspace = false
-    @State private var linkClicks = 0
+    /// Made once, so the environment's link actions keep their identity between passes.
+    @State private var links: SessionLinks
 
     private func makeEnvironment() -> TimelineEnvironment {
         let host = host, agentId = agentId, model = model
@@ -284,50 +286,6 @@ struct AgentView: View {
         }
         let titles = AgentTitleLookup { id in host.agents[id]?.displayTitle ?? host.agents.first { $0.key.hasPrefix(id) }?.value.displayTitle }
         return TimelineEnvironment(actions: actions, fileReader: reader, agentTitle: titles, messageSender: MessageSenderLookup(host: host, model: model, navigate: messageNavigation))
-    }
-
-    /// `paseo-file:` links open the file in a tab of this workspace; relative paths are relative to the agent's cwd.
-    private func openLink(_ url: URL) -> OpenURLAction.Result {
-        if let name = CommandLink.name(url) {
-            // A command this session knows goes into the draft (not sent); otherwise a `/name` link keeps its path meaning.
-            Task {
-                let known = await host.listCommands(agentId).contains { $0.name == name || $0.name == "/" + name }
-                if known { NotificationCenter.default.post(name: .appendToComposer, object: "/" + name) }
-                else if url.scheme == FileLink.scheme { _ = openFileLink(url) }
-            }
-            return .handled
-        }
-        return openFileLink(url)
-    }
-
-    private func openFileLink(_ url: URL) -> OpenURLAction.Result {
-        guard let (path, line) = FileLink.parse(url) else { return .systemAction }
-        guard let workspace else { return .discarded }
-        let ref = WorkspaceRef(serverId: host.id, workspaceId: workspace.id)
-        var abs = path
-        if abs.hasPrefix("~/"), let home = host.homeDirectory { abs = home + abs.dropFirst(1) }
-        let relative = !abs.hasPrefix("/")
-        let base = agent?.cwd ?? workspace.directory
-        if relative { abs = base + "/" + abs }
-        abs = (abs as NSString).standardizingPath
-        guard relative else { model.openFile(abs, line: line, in: ref); return .handled }
-        // A relative path missing at the root may live in a nested repo (`schema/x.md` → `repo-a/schema/x.md`):
-        // the exact path wins, then a search hit ending with it; otherwise the original (and its not-found message).
-        linkClicks += 1
-        let click = linkClicks, target = abs
-        Task {
-            var resolved = target
-            if await !host.fileExists(target) {
-                let name = (path as NSString).lastPathComponent
-                let hits = await host.pathSuggestions(cwd: base, query: name)
-                if let hit = hits.first(where: { !$0.isDirectory && ($0.path == path || $0.path.hasSuffix("/" + path)) }) {
-                    resolved = hit.path.hasPrefix("/") ? hit.path : (base + "/" + hit.path as NSString).standardizingPath
-                }
-            }
-            // A later click wins over a lookup that finishes late.
-            if click == linkClicks { model.openFile(resolved, line: line, in: ref) }
-        }
-        return .handled
     }
 
     /// Reconnecting / offline notice above the composer: a small glass capsule over the chat column.
@@ -537,11 +495,8 @@ struct AgentView: View {
             #endif
             // Newer systems soften the top edge and hide the bottom effect; iOS 18 uses standard edges.
             .compatibleScrollEdgeEffects()
-            .environment(\.openURL, OpenURLAction { url in openLink(url) })
-            .environment(\.openWebLinkInApp, { url in
-                guard let workspace else { return }
-                model.select(.browser(url.absoluteString), in: WorkspaceRef(serverId: host.id, workspaceId: workspace.id))
-            })
+            .linkActions(links.actions)
+            .onChange(of: workspace) { _, workspace in links.workspace = workspace }
             .overlay(alignment: .top) { if finding { findBar } }
             .popover(isPresented: $showOutline, arrowEdge: .top) { outline.compactPopover() }
             .alert("操作失败", isPresented: Binding(get: { actionError != nil }, set: { if !$0 { actionError = nil } })) {
@@ -633,6 +588,7 @@ struct AgentView: View {
             }
             reading.restoreOnNextAppearance = false
             if env == nil { env = makeEnvironment() }
+            links.model = model
             host.openTimeline(agentId)
             host.clearAttention(agentId)
             if reading.historyWindow != nil { ensureFullHistory() }
