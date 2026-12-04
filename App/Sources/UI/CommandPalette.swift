@@ -359,7 +359,30 @@ struct ShortcutsHelpView: View {
         return items
     }()
 
-    private static let groups: [(String, [(String, String)])] = [
+    /// The single keys that work outside text fields; the Mac only.
+    private static let navigation: [(String, [(String, String)])] = {
+        #if os(macOS)
+        return [(String(localized: "Outside text fields", bundle: AppBuild.resources), [
+            ("i", String(localized: "Open the Inbox", bundle: AppBuild.resources)),
+            ("s", String(localized: "Open the Seats page", bundle: AppBuild.resources)),
+            ("j / k  ↓ / ↑", String(localized: "Next / previous row; in a session, scroll a few lines", bundle: AppBuild.resources)),
+            ("↩", String(localized: "Open the highlighted row", bundle: AppBuild.resources)),
+            ("h / l", String(localized: "Move the keys to the sidebar / the main pane", bundle: AppBuild.resources)),
+            ("J / K", String(localized: "Open the next / previous session with something new", bundle: AppBuild.resources)),
+            (".", String(localized: "Repeat the last J or K", bundle: AppBuild.resources)),
+            ("r", String(localized: "Reply: the session's composer or the card's reply box", bundle: AppBuild.resources)),
+            ("g / G", String(localized: "Top / bottom of the main pane", bundle: AppBuild.resources)),
+            ("⌃D / ⌃U", String(localized: "Half a page down / up", bundle: AppBuild.resources)),
+            ("⌃F / ⌃B", String(localized: "A page down / up", bundle: AppBuild.resources)),
+            ("Esc", String(localized: "Leave a text field", bundle: AppBuild.resources)),
+            ("?", String(localized: "This list", bundle: AppBuild.resources)),
+        ])]
+        #else
+        return []
+        #endif
+    }()
+
+    private static let groups: [(String, [(String, String)])] = navigation + [
         (String(localized: "全局", bundle: AppBuild.resources), [("⌘K", String(localized: "命令面板", bundle: AppBuild.resources)), ("⌘P", String(localized: "搜索当前工作区的文件", bundle: AppBuild.resources)), ("⌘N", String(localized: "新聊天", bundle: AppBuild.resources)), ("⌘O", String(localized: "在当前工作区新建会话", bundle: AppBuild.resources)), ("⌘,", String(localized: "设置", bundle: AppBuild.resources)),
                   ("⌘B", String(localized: "显示/隐藏侧栏", bundle: AppBuild.resources)), ("⌘E", String(localized: "显示/隐藏右栏（改动与文件）", bundle: AppBuild.resources)), ("⌥⌘T", String(localized: "切换主题", bundle: AppBuild.resources)), ("⌘/", String(localized: "键盘快捷键", bundle: AppBuild.resources))]),
         (String(localized: "前往", bundle: AppBuild.resources), goTo),

@@ -13679,6 +13679,230 @@
           }
         }
       }
+    },
+    "Outside text fields": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Outside text fields"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "文本框之外"
+          }
+        }
+      }
+    },
+    "Open the Inbox": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open the Inbox"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "打开收件箱"
+          }
+        }
+      }
+    },
+    "Open the Seats page": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open the Seats page"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "打开 Seats 页面"
+          }
+        }
+      }
+    },
+    "Next / previous row; in a session, scroll a few lines": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Next / previous row; in a session, scroll a few lines"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "下一行 / 上一行；在会话里滚动几行"
+          }
+        }
+      }
+    },
+    "Open the highlighted row": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open the highlighted row"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "打开高亮的那一行"
+          }
+        }
+      }
+    },
+    "Move the keys to the sidebar / the main pane": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Move the keys to the sidebar / the main pane"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "把按键交给侧栏 / 主区域"
+          }
+        }
+      }
+    },
+    "Open the next / previous session with something new": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open the next / previous session with something new"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "打开下一个 / 上一个有新内容的会话"
+          }
+        }
+      }
+    },
+    "Repeat the last J or K": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Repeat the last J or K"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "重复上一次 J 或 K"
+          }
+        }
+      }
+    },
+    "Reply: the session's composer or the card's reply box": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reply: the session's composer or the card's reply box"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "回复：会话的输入框或卡片的回复框"
+          }
+        }
+      }
+    },
+    "Top / bottom of the main pane": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Top / bottom of the main pane"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "主区域的顶部 / 底部"
+          }
+        }
+      }
+    },
+    "Half a page down / up": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Half a page down / up"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "向下 / 向上半页"
+          }
+        }
+      }
+    },
+    "A page down / up": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A page down / up"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "向下 / 向上一页"
+          }
+        }
+      }
+    },
+    "Leave a text field": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Leave a text field"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "离开文本框"
+          }
+        }
+      }
+    },
+    "This list": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This list"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "本列表"
+          }
+        }
+      }
     }
   },
   "version": "1.0"
