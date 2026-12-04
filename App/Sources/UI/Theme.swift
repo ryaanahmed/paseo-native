@@ -110,11 +110,39 @@ enum AppFont {
     static let zedFontInstalled: Bool = PlatformFont(name: zedBufferFamily, size: 12) != nil
 
     /// AppKit / UIKit text views. A weight the family has no face for renders in the regular face.
+    /// Each size and weight is looked up once: matching a descriptor is a CoreText search, and the
+    /// composer and reply text ask for the same few fonts on every layout.
     static func platform(size: CGFloat, weight: PlatformFont.Weight = .regular) -> PlatformFont {
-        guard zedFontInstalled else { return PlatformFont.monospacedSystemFont(ofSize: size, weight: weight) }
-        let faceWeight = hasFace(weight: weight.rawValue) ? weight : .regular
-        return face(size: size, weight: faceWeight)
+        let key = FontKey(size: size, weight: weight.rawValue)
+        fontLock.lock()
+        defer { fontLock.unlock() }
+        if let font = fonts[key] { return font }
+        let font: PlatformFont
+        if zedFontInstalled {
+            font = face(size: size, weight: hasFace(weight: weight.rawValue) ? weight : .regular)
+        } else {
+            font = PlatformFont.monospacedSystemFont(ofSize: size, weight: weight)
+        }
+        // Sizes come from a handful of settings; the limit only guards against a caller passing many.
+        if fonts.count >= 64 { fonts.removeAll(keepingCapacity: true) }
+        fonts[key] = font
+        return font
     }
+
+    /// Whether a size and weight has been looked up and kept.
+    static func holdsFont(size: CGFloat, weight: PlatformFont.Weight = .regular) -> Bool {
+        fontLock.lock()
+        defer { fontLock.unlock() }
+        return fonts[FontKey(size: size, weight: weight.rawValue)] != nil
+    }
+
+    private struct FontKey: Hashable {
+        let size: CGFloat
+        let weight: CGFloat
+    }
+    /// Read from the main thread and from reply text built off it, so behind a lock.
+    private static let fontLock = NSLock()
+    nonisolated(unsafe) private static var fonts: [FontKey: PlatformFont] = [:]
 
     /// The installed face of the family nearest to a weight.
     private static func face(size: CGFloat, weight: PlatformFont.Weight) -> PlatformFont {
