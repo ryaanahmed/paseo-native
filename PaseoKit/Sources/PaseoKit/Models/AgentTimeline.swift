@@ -27,15 +27,28 @@ public struct TimelineCursor: Sendable, Equatable {
 public struct AgentTimeline: Sendable {
     public private(set) var rows: [TimelineRow] = [] {
         didSet {
+            let previous = revision
             revision = Self.nextRevision.add(1, ordering: .relaxed).newValue
-            revisionBeforeTailTextUpdates = nil
+            recordChange(from: previous, firstRow: changingRow ?? 0)
+            changingRow = nil
         }
     }
     /// Changes whenever `rows` does, unique across all timelines, so views can cache what they derive from the rows.
     public private(set) var revision = 0
-    /// The revision before consecutive text edits to the last row. Any other row change clears it.
-    public private(set) var revisionBeforeTailTextUpdates: Int?
     private static let nextRevision = Atomic<Int>(0)
+
+    /// One change to `rows`: the revision before and after it, and the lowest row index it touched.
+    private struct RowChange: Sendable {
+        let from: Int
+        let to: Int
+        let firstRow: Int
+    }
+    /// The latest changes to `rows`, oldest first, at most `changeRecordLimit`.
+    private var changes: [RowChange] = []
+    private static let changeRecordLimit = 128
+    /// The lowest row index the change being made touches; set just before a change to `rows`.
+    /// A change made without it counts as touching every row.
+    private var changingRow: Int?
     public private(set) var epoch: String?
     public private(set) var startSeq: Int?
     public private(set) var endSeq: Int?
@@ -57,6 +70,26 @@ public struct AgentTimeline: Sendable {
     public init() {}
 
     public var isLoaded: Bool { epoch != nil }
+
+    /// The lowest row index that any change since `revision` touched, for caches that derive from the
+    /// rows: rows before it are the rows that were there at `revision`, at the same indices; rows from
+    /// it on may have changed, arrived or gone. `rows.count` when nothing changed. nil when the
+    /// timeline cannot tell, because `revision` is older than its record of recent changes.
+    public func firstChangedRow(since revision: Int) -> Int? {
+        if revision == self.revision { return rows.count }
+        guard let start = changes.firstIndex(where: { $0.from == revision }) else { return nil }
+        return changes[start...].lazy.map(\.firstRow).min()
+    }
+
+    private mutating func recordChange(from previous: Int, firstRow: Int) {
+        if changes.count >= Self.changeRecordLimit { changes.removeFirst(Self.changeRecordLimit / 2) }
+        changes.append(RowChange(from: previous, to: revision, firstRow: firstRow))
+    }
+
+    /// Marks `index` as the lowest row the next change to `rows` touches.
+    private mutating func changing(_ index: Int) {
+        changingRow = min(changingRow ?? index, index)
+    }
 
     /// 独立历史快照接上当前已加载的尾部，搜索仍能看到新回复；不写回同步状态。
     public func includingLiveTail(_ live: AgentTimeline?) -> AgentTimeline {
@@ -145,6 +178,7 @@ public struct AgentTimeline: Sendable {
             if seqStart <= local, let item = e["item"], let last = rows.indices.last {
                 let type = item["type"]?.stringValue
                 if (type == "assistant_message" && rows[last].item.isAssistant) || (type == "reasoning" && rows[last].item.isReasoning) {
+                    changing(last)
                     rows[last].item = TimelineItem(item)
                     continue
                 }
@@ -199,6 +233,7 @@ public struct AgentTimeline: Sendable {
 
     mutating func appendPendingUserMessage(text: String, messageId: String, timestamp: Date) {
         finishStreamingReasoning()
+        changing(rows.count)
         rows.append(TimelineRow(id: messageId, turnId: nil, timestamp: timestamp,
                                 item: .userMessage(text: text, messageId: messageId), isStreaming: false, isPending: true))
         todosRevision = revision
@@ -206,6 +241,8 @@ public struct AgentTimeline: Sendable {
 
     public mutating func dropPendingUserMessage(_ messageId: String) {
         let count = rows.count
+        guard let first = rows.firstIndex(where: { $0.id == messageId && $0.isPending }) else { return }
+        changing(first)
         rows.removeAll { $0.id == messageId && $0.isPending }
         if rows.count != count { todosRevision = revision }
     }
@@ -232,11 +269,15 @@ public struct AgentTimeline: Sendable {
         switch item {
         case .userMessage(_, let messageId):
             if let messageId, let i = rows.firstIndex(where: { $0.id == messageId }) {
+                changing(i)
                 rows[i].item = item
+                changing(i)
                 rows[i].isPending = false
+                changing(i)
                 rows[i].turnId = turnId ?? rows[i].turnId
                 return
             }
+            changing(rows.count)
             rows.append(TimelineRow(id: messageId ?? id, turnId: turnId, timestamp: timestamp, item: item, isStreaming: false, isPending: false))
 
         case .assistantMessage(let text, let messageId):
@@ -245,6 +286,7 @@ public struct AgentTimeline: Sendable {
                 updateTailText(at: last, to: .assistantMessage(text: prev + text, messageId: prevId ?? messageId))
                 return
             }
+            changing(rows.count)
             rows.append(TimelineRow(id: id, turnId: turnId, timestamp: timestamp, item: item, isStreaming: false, isPending: false))
 
         case .reasoning(let text):
@@ -253,51 +295,60 @@ public struct AgentTimeline: Sendable {
                 updateTailText(at: last, to: .reasoning(text: prev + text))
                 return
             }
+            changing(rows.count)
             rows.append(TimelineRow(id: id, turnId: turnId, timestamp: timestamp, item: item, isStreaming: merging, isPending: false))
 
         case .toolCall(let callId, _, _, _, _, _):
             let rowId = "tool-\(callId)"
             if let i = rows.firstIndex(where: { $0.id == rowId }) {
+                changing(i)
                 rows[i].item = item
                 return
             }
+            changing(rows.count)
             rows.append(TimelineRow(id: rowId, turnId: turnId, timestamp: timestamp, item: item, isStreaming: false, isPending: false))
 
         case .todo:
             if let i = rows.lastIndex(where: { if case .todo = $0.item { $0.turnId == turnId } else { false } }) {
+                changing(i)
                 rows[i].item = item
                 return
             }
+            changing(rows.count)
             rows.append(TimelineRow(id: id, turnId: turnId, timestamp: timestamp, item: item, isStreaming: false, isPending: false))
 
         case .compaction:
             if let last = rows.indices.last, case .compaction = rows[last].item {
+                changing(last)
                 rows[last].item = item
                 return
             }
+            changing(rows.count)
             rows.append(TimelineRow(id: id, turnId: turnId, timestamp: timestamp, item: item, isStreaming: false, isPending: false))
 
         case .plugin(let pid, let pluginId, _, _, _):
             // Re-appending the same id replaces the row.
             let rowId = "plugin-\(pluginId)-\(pid)"
             if let i = rows.firstIndex(where: { $0.id == rowId }) {
+                changing(i)
                 rows[i].item = item
                 return
             }
+            changing(rows.count)
             rows.append(TimelineRow(id: rowId, turnId: turnId, timestamp: timestamp, item: item, isStreaming: false, isPending: false))
 
         case .unknown:
             return
 
         default:
+            changing(rows.count)
             rows.append(TimelineRow(id: id, turnId: turnId, timestamp: timestamp, item: item, isStreaming: false, isPending: false))
         }
     }
 
     private mutating func updateTailText(at index: Int, to item: TimelineItem) {
-        let base = revisionBeforeTailTextUpdates ?? revision
+        changing(index)
         rows[index].item = item
-        revisionBeforeTailTextUpdates = base
     }
 
     private mutating func noteBackgroundTaskEnd(_ item: JSONValue) {
@@ -306,7 +357,10 @@ public struct AgentTimeline: Sendable {
     }
 
     private mutating func finishStreamingReasoning() {
-        if let last = rows.indices.last, rows[last].isStreaming { rows[last].isStreaming = false }
+        if let last = rows.indices.last, rows[last].isStreaming {
+            changing(last)
+            rows[last].isStreaming = false
+        }
     }
 }
 

@@ -107,6 +107,32 @@ indirect enum DisplayItem: Identifiable {
         return out
     }
 
+    /// The items of a running last turn from one of its rows on: what `build` makes for those rows
+    /// when the row starts a fresh group (`restartsActiveTurn`). `afterImageRead` is whether the row
+    /// before was an image read, for the echo rule.
+    static func activeTurnTail(_ rows: [TimelineRow], afterImageRead: Bool, separateReasoning: Bool) -> [DisplayItem] {
+        groupOps(dropReadImageEchoes(rows, afterImageRead: afterImageRead), finalIndex: nil, separateReasoning: separateReasoning)
+    }
+
+    /// Whether a running turn's items can be rebuilt from `row` on, leaving the items before it as
+    /// they are: `row` is drawn on its own (it does not join a group of tool calls or thoughts), and
+    /// the row before it is not a reply, so the image-echo rule starts fresh at `row` (that row is
+    /// not an image read, and a reply before it may itself have been dropped as an echo).
+    static func restartsActiveTurn(_ row: TimelineRow, after previous: TimelineRow, separateReasoning: Bool) -> Bool {
+        if row.item.startsTurn { return false }
+        switch row.item {
+        case .toolCall(_, _, _, let detail, _, let agentMessage)
+            where agentMessage == nil && !detail.isPlan && row.item.outgoingMessage == nil:
+            return false
+        case .reasoning where !separateReasoning:
+            return false
+        default:
+            break
+        }
+        if case .assistantMessage = previous.item { return false }
+        return previous.readImagePath == nil
+    }
+
     /// Merges consecutive tool calls and thinking; `finalIndex` marks the reply that gets a footer.
     private static func groupOps(_ rows: [TimelineRow], finalIndex: Int?, separateReasoning: Bool) -> [DisplayItem] {
         var out: [DisplayItem] = []
@@ -140,10 +166,10 @@ extension DisplayItem {
     /// image (`![Image](file:///…/paseo-attachments-…)`, provider-image-output.ts). After an image Read the picture
     /// is already shown by the read's thumbnail strip, so that echo is dropped (it showed the same image twice,
     /// once small and once large). Image messages after anything else are kept.
-    static func dropReadImageEchoes(_ rows: [TimelineRow]) -> [TimelineRow] {
+    static func dropReadImageEchoes(_ rows: [TimelineRow], afterImageRead initial: Bool = false) -> [TimelineRow] {
         var out: [TimelineRow] = []
         out.reserveCapacity(rows.count)
-        var afterImageRead = false
+        var afterImageRead = initial
         for var r in rows {
             if afterImageRead, case .assistantMessage(let text, let messageId) = r.item {
                 if isImageOnlyMarkdown(text) { continue }
@@ -183,22 +209,42 @@ extension DisplayItem {
     }
 }
 
-/// The last `DisplayItem.build` for one session view: redraws that leave the rows alone (scroll position,
-/// find bar, status changes) reuse it instead of regrouping the whole history.
+/// One session view's display items, kept up to date by turn. The timeline says which row a change
+/// first touched (`AgentTimeline.firstChangedRow`); the turn holding it and the turns after it are
+/// rebuilt, and an active last turn rebuilds only from its last group boundary, so a streamed chunk
+/// or an appended row costs the rows of its group, not the session. A settings change, or a timeline
+/// whose change record no longer reaches the last revision built, rebuilds everything.
 @MainActor final class DisplayItemCache {
-    private var key: (revision: Int, lastTurnActive: Bool, collapse: Bool, separateReasoning: Bool)?
+    private struct Settings: Equatable {
+        var collapse: Bool
+        var separateReasoning: Bool
+    }
+
+    /// A row that feeds `foldedCompletions` or `peerServers`, by its row index.
+    private struct CompletionEvent {
+        let row: Int
+        let rowID: String
+        let source: String
+        let event: String
+    }
+    private struct PeerEvent {
+        let row: Int
+        let machine: String
+        let server: String
+    }
+
+    private var revision: Int?
+    private var settings: Settings?
+    private var lastTurnActive = false
+    private var rowCount = 0
     private var items: [DisplayItem] = []
+    /// Each turn's first row index and first item index, in order.
+    private var turnRows: [Int] = []
+    private var turnItems: [Int] = []
+    private var completionEvents: [CompletionEvent] = []
+    private var peerEvents: [PeerEvent] = []
     private var positions: [String: Int]?
     private var visibilityReads = 0
-    private var tailTextBaseRevision: Int?
-    private var lastTurnStart: (row: Int, item: Int)?
-    private struct TurnKey: Equatable {
-        var revisions: [Int]
-        var active: Bool
-        var collapse: Bool
-        var reasoning: Bool
-    }
-    private var turns: [String: (TurnKey, [DisplayItem])] = [:]
     /// 要默认折叠的「来源会话已完成」卡片（行 id），随 items 一起算。
     private(set) var foldedCompletions: Set<String> = []
     /// paseo-peer tell 输出里的「机器名 → serverId」，让同一会话里的 who / logs / wait 也能找到对应的主机。
@@ -207,64 +253,163 @@ extension DisplayItem {
     let renders = TimelineRenderCache()
 
     func items(_ timeline: AgentTimeline?, lastTurnActive: Bool, collapse: Bool, separateReasoning: Bool) -> [DisplayItem] {
-        let k = (revision: timeline?.revision ?? -1, lastTurnActive: lastTurnActive, collapse: collapse,
-                 separateReasoning: separateReasoning)
-        if let key, key == k { return items }
+        let revision = timeline?.revision ?? -1
+        let settings = Settings(collapse: collapse, separateReasoning: separateReasoning)
+        if revision == self.revision, settings == self.settings, lastTurnActive == self.lastTurnActive { return items }
         let rows = timeline?.rows ?? []
-        let baseRevision = timeline?.revisionBeforeTailTextUpdates ?? k.revision
-        // A streamed text edit can change the last turn's presentation, including whether an image echo
-        // is visible. Earlier turns and the tool-derived metadata stay valid.
-        if let key, let lastTurnStart, tailTextBaseRevision == baseRevision,
-           key.lastTurnActive == lastTurnActive, key.collapse == collapse, key.separateReasoning == separateReasoning {
-            #if DEBUG
-            TimelineScrollMetrics.active?.count("displayRows", rows.count - lastTurnStart.row)
-            #endif
-            let tail = DisplayItem.build(Array(rows[lastTurnStart.row...]), lastTurnActive: lastTurnActive,
-                                         collapse: collapse, separateReasoning: separateReasoning)
-            let oldTail = items[lastTurnStart.item...]
-            if !oldTail.lazy.map(\.id).elementsEqual(tail.lazy.map(\.id)) { invalidatePositions() }
-            items.replaceSubrange(lastTurnStart.item..., with: tail)
-            self.key = k
-            return items
-        }
 
-        #if DEBUG
-        TimelineScrollMetrics.active?.count("displayRows", rows.count)
-        #endif
-        var ranges: [Range<Int>] = []
-        var start = 0
-        for i in rows.indices where i > 0 && rows[i].item.startsTurn {
-            ranges.append(start..<i)
-            start = i
+        var first: Int?
+        if settings == self.settings, let previous = self.revision, let timeline {
+            first = timeline.firstChangedRow(since: previous)
         }
-        if start < rows.count { ranges.append(start..<rows.count) }
-        var next: [String: (TurnKey, [DisplayItem])] = [:]
-        items = []
-        lastTurnStart = nil
-        for (index, range) in ranges.enumerated() {
-            let id = rows[range.lowerBound].id
-            let turnKey = TurnKey(revisions: rows[range].map(\.revision), active: index == ranges.count - 1 && lastTurnActive,
-                                  collapse: collapse, reasoning: separateReasoning)
-            let built: [DisplayItem]
-            if let cached = turns[id], cached.0 == turnKey { built = cached.1 }
-            else {
-                #if DEBUG
-                TimelineScrollMetrics.active?.count("displayRows", range.count)
-                #endif
-                built = DisplayItem.build(Array(rows[range]), lastTurnActive: turnKey.active, collapse: collapse,
-                                          separateReasoning: separateReasoning)
-            }
-            next[id] = (turnKey, built)
-            if index == ranges.count - 1 { lastTurnStart = (row: range.lowerBound, item: items.count) }
-            items += built
+        if var first {
+            // Whether the last turn is running changes how that turn is drawn.
+            if lastTurnActive != self.lastTurnActive, let lastTurn = turnRows.last { first = min(first, lastTurn) }
+            update(rows, from: first, lastTurnActive: lastTurnActive, settings: settings)
+        } else {
+            rebuild(rows, fromTurn: nil, lastTurnActive: lastTurnActive, settings: settings)
+            updateEvents(rows, from: 0)
         }
-        turns = next
-        foldedCompletions = Self.foldedCompletions(rows)
-        peerServers = Self.peerServers(rows)
-        invalidatePositions()
-        tailTextBaseRevision = baseRevision
-        key = k
+        self.revision = revision
+        self.settings = settings
+        self.lastTurnActive = lastTurnActive
+        rowCount = rows.count
         return items
+    }
+
+    /// Rows from `first` on changed, arrived or went.
+    private func update(_ rows: [TimelineRow], from changed: Int, lastTurnActive: Bool, settings: Settings) {
+        let first = min(changed, rows.count)
+        if first >= rows.count, rows.count == rowCount, lastTurnActive == self.lastTurnActive { return }
+        guard !turnRows.isEmpty else {
+            rebuild(rows, fromTurn: nil, lastTurnActive: lastTurnActive, settings: settings)
+            updateEvents(rows, from: 0)
+            return
+        }
+        // The turn holding `first`; when its first row changed and no longer starts a turn, its rows
+        // join the turn before.
+        var turn = lastTurn(startingAtOrBefore: first)
+        if first == turnRows[turn], turn > 0, !(first < rows.count && rows[first].item.startsTurn) { turn -= 1 }
+        let activeTurn = turn == turnRows.count - 1 && lastTurnActive && self.lastTurnActive
+        if !(activeTurn && updateActiveTurn(rows, turn: turn, from: first, settings: settings)) {
+            rebuild(rows, fromTurn: turn, lastTurnActive: lastTurnActive, settings: settings)
+        }
+        updateEvents(rows, from: first)
+    }
+
+    /// The index of the last turn whose first row is at or before `row`, by binary search (0 when none is).
+    private func lastTurn(startingAtOrBefore row: Int) -> Int {
+        var low = 0, high = turnRows.count
+        while low < high {
+            let middle = (low + high) / 2
+            if turnRows[middle] <= row { low = middle + 1 } else { high = middle }
+        }
+        return max(0, low - 1)
+    }
+
+    /// Rebuilds the turns from `fromTurn` (all of them when nil) to the end.
+    private func rebuild(_ rows: [TimelineRow], fromTurn: Int?, lastTurnActive: Bool, settings: Settings) {
+        let turn = fromTurn ?? 0
+        let rowStart = turn < turnRows.count ? turnRows[turn] : 0
+        let itemStart = turn < turnItems.count ? turnItems[turn] : 0
+        let oldIDs = items[itemStart...].map(\.id)
+        turnRows.removeSubrange(min(turn, turnRows.count)...)
+        turnItems.removeSubrange(min(turn, turnItems.count)...)
+        items.removeSubrange(itemStart...)
+        #if DEBUG
+        TimelineScrollMetrics.active?.count("displayRows", rows.count - rowStart)
+        #endif
+
+        var start = rowStart
+        while start < rows.count {
+            var end = start + 1
+            while end < rows.count, !rows[end].item.startsTurn { end += 1 }
+            turnRows.append(start)
+            turnItems.append(items.count)
+            items += DisplayItem.build(Array(rows[start..<end]), lastTurnActive: end == rows.count && lastTurnActive,
+                                       collapse: settings.collapse, separateReasoning: settings.separateReasoning)
+            start = end
+        }
+        if !oldIDs.elementsEqual(items[itemStart...].lazy.map(\.id)) { invalidatePositions() }
+    }
+
+    /// An active last turn whose first row is unchanged rebuilds from the latest row at or before
+    /// `first` that starts a fresh group (`DisplayItem.restartsActiveTurn`). false when the change
+    /// starts a new turn or the row's item is not found; the caller then rebuilds the turn.
+    private func updateActiveTurn(_ rows: [TimelineRow], turn: Int, from first: Int, settings: Settings) -> Bool {
+        let turnStart = turnRows[turn]
+        guard turnStart < rows.count else { return false }
+        let hasHead = rows[turnStart].item.startsTurn
+        let bodyStart = hasHead ? turnStart + 1 : turnStart
+        guard first >= bodyStart else { return false }
+        if rows[first...].contains(where: { $0.item.startsTurn }) { return false }
+
+        var restart = min(first, rowCount - 1, rows.count - 1)
+        while restart > bodyStart,
+              !DisplayItem.restartsActiveTurn(rows[restart], after: rows[restart - 1], separateReasoning: settings.separateReasoning) {
+            restart -= 1
+        }
+        restart = max(restart, bodyStart)
+        let itemIndex: Int
+        if restart == bodyStart {
+            itemIndex = turnItems[turn] + (hasHead ? 1 : 0)
+        } else {
+            let id = rows[restart].id
+            guard let found = items[turnItems[turn]...].lastIndex(where: {
+                if case .row(let row, _, _) = $0 { row.id == id } else { false }
+            }) else { return false }
+            itemIndex = found
+        }
+        guard itemIndex <= items.count else { return false }
+        let afterImageRead = restart == bodyStart && hasHead && rows[turnStart].readImagePath != nil
+        #if DEBUG
+        TimelineScrollMetrics.active?.count("displayRows", rows.count - restart)
+        #endif
+        let tail = DisplayItem.activeTurnTail(Array(rows[restart...]), afterImageRead: afterImageRead,
+                                              separateReasoning: settings.separateReasoning)
+        if !items[itemIndex...].lazy.map(\.id).elementsEqual(tail.lazy.map(\.id)) { invalidatePositions() }
+        items.replaceSubrange(itemIndex..., with: tail)
+        return true
+    }
+
+    /// Drops the events of rows from `first` on, reads those rows again, and refolds the two derived
+    /// values only when an event went or came.
+    private func updateEvents(_ rows: [TimelineRow], from first: Int) {
+        let completionsBefore = completionEvents.count, peersBefore = peerEvents.count
+        while let last = completionEvents.last, last.row >= first { completionEvents.removeLast() }
+        while let last = peerEvents.last, last.row >= first { peerEvents.removeLast() }
+        var changed = completionEvents.count != completionsBefore || peerEvents.count != peersBefore
+        #if DEBUG
+        TimelineScrollMetrics.active?.count("displayRows", max(0, rows.count - first))
+        #endif
+        for index in min(first, rows.count)..<rows.count {
+            let row = rows[index]
+            guard case .toolCall(_, _, _, let detail, _, let message) = row.item else { continue }
+            if let message, let id = message["sender"]?["id"]?.stringValue, !id.isEmpty {
+                let source = (message["sender"]?["serverId"]?.stringValue ?? "") + ":" + id
+                completionEvents.append(CompletionEvent(row: index, rowID: row.id, source: source,
+                                                        event: message["event"]?.stringValue ?? "message"))
+                changed = true
+            }
+            if message == nil, case .shell(_, _, let output?, _) = detail, output.contains("serverId"),
+               let outgoing = row.item.outgoingMessage, let machine = outgoing.machine, let server = outgoing.serverId {
+                peerEvents.append(PeerEvent(row: index, machine: machine, server: server))
+                changed = true
+            }
+        }
+        guard changed else { return }
+        var messaged: Set<String> = [], folded: Set<String> = []
+        for event in completionEvents {
+            switch event.event {
+            case "message": messaged.insert(event.source)
+            case "finished": if messaged.remove(event.source) != nil { folded.insert(event.rowID) }
+            default: break
+            }
+        }
+        foldedCompletions = folded
+        var servers: [String: String] = [:]
+        for event in peerEvents { servers[event.machine] = event.server }
+        peerServers = servers
     }
 
     private func invalidatePositions() {

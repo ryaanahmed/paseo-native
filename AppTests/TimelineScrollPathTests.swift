@@ -129,6 +129,8 @@ import Testing
             #expect(down.allSatisfy { $0.textWork == 0 }, "text work per step down \(down.map(\.textWork))")
             // An appended reply is the one row that parses, builds and lays out its text.
             #expect(appends.allSatisfy { $0.textWork <= 3 }, "text work per append \(appends.map(\.textWork))")
+            // The display items are updated from the appended row's group, not rebuilt from every row.
+            #expect(appends.allSatisfy { $0.displayRows <= 20 }, "display rows walked per append \(appends.map(\.displayRows))")
         }
     }
 }
