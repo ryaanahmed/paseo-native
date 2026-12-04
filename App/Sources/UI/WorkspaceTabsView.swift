@@ -308,7 +308,11 @@ struct WorkspaceTabsView: View {
             }
             .pickerStyle(.segmented).labelsHidden()
             .padding(.horizontal, 12).frame(height: Self.paneHeaderHeight)
+            #if os(macOS)
             PaneDivider(.horizontal)
+            #else
+            Divider()
+            #endif
             if explorerTab == "files" {
                 FilesView(host: host, workspace: workspace)
             } else if explorerTab == "pr", let pr = workspace.pullRequest {
