@@ -21,7 +21,7 @@ import Testing
     @Test func preferencesAndKeychainUseTestNamespaces() throws {
         try #require(AppDefaults.isTesting)
         let appID = try #require(AppBuild.applicationIdentifier)
-        #expect(AppDefaults.testingSuite == appID + ".testing")
+        #expect(AppDefaults.testingSuite == appID + ".testing.\(getpid())")
 
         // Read and write a fresh marker through the test domain only.
         let key = UUID().uuidString

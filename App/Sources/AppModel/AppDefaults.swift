@@ -11,7 +11,9 @@ enum AppDefaults {
         return environment["XCTestConfigurationFilePath"] != nil || NSClassFromString("XCTestCase") != nil
     }()
 
-    static let testingSuite = (AppBuild.applicationIdentifier ?? "paseo") + ".testing"
+    /// One suite per test process: test processes from other checkouts run on the same Mac, and a
+    /// shared suite let one process's settings change under another's running test.
+    static let testingSuite = (AppBuild.applicationIdentifier ?? "paseo") + ".testing.\(getpid())"
 
     // UserDefaults is thread-safe but is not marked Sendable.
     nonisolated(unsafe) static let store: UserDefaults = {
@@ -19,6 +21,8 @@ enum AppDefaults {
         guard let isolated = UserDefaults(suiteName: testingSuite) else {
             preconditionFailure("Could not open the isolated test preferences suite")
         }
+        // The suite belongs to this process alone, so its stored domain goes when the process exits.
+        atexit { UserDefaults.standard.removePersistentDomain(forName: AppDefaults.testingSuite) }
         return isolated
     }()
 }
