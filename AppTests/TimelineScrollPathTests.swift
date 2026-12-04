@@ -124,6 +124,7 @@ import Testing
                 })
                 print("SCROLLPATH down \(i) \(down[i]) \(fixture.geometrySummary)")
             }
+            watchdog.expectNoStall()
             print("SCROLLPATH totals up textWork=\(up.map(\.textWork).reduce(0, +)) down textWork=\(down.map(\.textWork).reduce(0, +)) appends display=\(appends.map(\.displayRows))")
 
             // Opening walks every row once on the main thread, to build the display items and the
