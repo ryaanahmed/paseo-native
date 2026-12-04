@@ -245,6 +245,9 @@ public final class HostStore: Identifiable {
     /// Called for `agent_attention_required`; the app decides whether to show a local notification.
     @ObservationIgnored public var onAttention: (@MainActor (AttentionEvent) -> Void)?
     @ObservationIgnored public var onReconnectStateChange: (@MainActor (Bool, HostReconnectProgress?) -> Void)?
+    /// Called with a session the store did not hold before, or whose title changed, in its directory or a parent's
+    /// child list. The app names worker sessions from it without scanning every session.
+    @ObservationIgnored public var onSessionArrived: (@MainActor (Agent) -> Void)?
 
     @ObservationIgnored private let clientId: String
     @ObservationIgnored private let appVersion: String
@@ -611,7 +614,9 @@ public final class HostStore: Identifiable {
                 }
             }
         }
+        let previousAgents = agents
         agents = nextAgents
+        for agent in nextAgents.values { noteSessionArrived(agent, previous: previousAgents[agent.id]) }
         Task { await loadRecentIdleProviderSubagents() }
         Task { await loadChildSummaries(c) }
 
@@ -672,8 +677,17 @@ public final class HostStore: Identifiable {
     func acceptAgentSnapshot(_ agent: Agent) {
         guard !agent.isBackground, agent.archivedAt == nil else { return }
         if agents[agent.id] != nil || agent.workspaceId.flatMap({ workspaces[$0] }) != nil {
+            let previous = agents[agent.id]
             agents[agent.id] = agent
+            noteSessionArrived(agent, previous: previous)
         }
+    }
+
+    /// Passes a session to `onSessionArrived` when it is new to the store or its title changed. One comparison per
+    /// update; nothing is scanned.
+    func noteSessionArrived(_ agent: Agent, previous: Agent?) {
+        if let previous, previous.title == agent.title { return }
+        onSessionArrived?(agent)
     }
 
     func track(_ response: JSONValue) {
@@ -706,8 +720,11 @@ public final class HostStore: Identifiable {
             if p["kind"]?.stringValue == "remove" {
                 if let id = p["agentId"]?.stringValue { agents[id] = nil }
             } else if let a = p["agent"].flatMap(Agent.init) {
-                let wasRunning = agents[a.id]?.status == .running
-                agents[a.id] = a.isBackground || a.archivedAt != nil ? nil : a
+                let previous = agents[a.id]
+                let wasRunning = previous?.status == .running
+                let kept = !a.isBackground && a.archivedAt == nil
+                agents[a.id] = kept ? a : nil
+                if kept { noteSessionArrived(a, previous: previous) }
                 if wasRunning, a.status != .running { providerSubagentTurnEnded(a.id) }
             }
         case "workspace_update":
@@ -1554,6 +1571,7 @@ public final class HostStore: Identifiable {
         if let e = r["payload"]?["error"], e != .null { throw ActionError.rejected(e.stringValue ?? e["message"]?.stringValue ?? String(localized: "创建失败", bundle: .module)) }
         guard let a = r["payload"]?["agent"].flatMap(Agent.init) else { throw ActionError.rejected(String(localized: "创建失败", bundle: .module)) }
         agents[a.id] = a
+        noteSessionArrived(a, previous: nil)
         return a.id
     }
 

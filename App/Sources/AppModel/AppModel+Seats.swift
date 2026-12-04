@@ -58,15 +58,16 @@ extension AppModel {
         let now = Date()
         seats.expireChecks(now: now)
         if client != nil, !force, !seats.isDue(now: now, frontmost: destination == .seats) {
-            guard seats.readsForUnknownWorkers(WorkerNaming.unknownWorkers(allSessions, runs: seats.workerRuns), now: now) else { return }
+            guard seats.readsForUnknownWorkers(now: now) else { return }
         }
         await seats.refresh(client: client, now: now)
     }
 
-    /// Every session the client holds on every host: each host's directory and the children it read for the
-    /// worker lists, which include workers in background workspaces.
-    private var allSessions: [Agent] {
-        hosts.flatMap { Array($0.agents.values) + $0.childSessions.values.flatMap(\.values) }
+    /// A session a host did not hold before, or whose title changed, in its directory or a parent's child list:
+    /// a worker the readout does not name is noted for the next poll. One title check per session that arrives.
+    func noteSessionArrived(_ agent: Agent) {
+        guard agent.archivedAt == nil, WorkerNaming.isWorkerTitle(agent.title) else { return }
+        seats.noteUnknownWorker(agent.id)
     }
 
     /// How a worker session is named, or nil to show its title as it is.

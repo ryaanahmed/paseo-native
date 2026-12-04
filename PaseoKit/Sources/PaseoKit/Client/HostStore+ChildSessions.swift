@@ -36,7 +36,9 @@ extension HostStore {
         guard let read else { return }
         var children: [String: Agent] = [:]
         for agent in read where Self.isListedChild(agent, of: parentAgentId) { children[agent.id] = agent }
+        let previous = childSessions[parentAgentId] ?? [:]
         childSessions[parentAgentId] = children
+        for agent in children.values { noteSessionArrived(agent, previous: previous[agent.id]) }
     }
 
     /// Reads every page of a child-session query and subscribes to it. The subscription is registered and routed in
@@ -99,7 +101,10 @@ extension HostStore {
         }
         guard let agent = p["agent"].flatMap(Agent.init) else { return }
         if agent.archivedAt != nil { pendingArchive.remove(agent.id) }
-        childSessions[parent, default: [:]][agent.id] = Self.isListedChild(agent, of: parent) ? agent : nil
+        let listed = Self.isListedChild(agent, of: parent)
+        let previous = childSessions[parent]?[agent.id]
+        childSessions[parent, default: [:]][agent.id] = listed ? agent : nil
+        if listed { noteSessionArrived(agent, previous: previous) }
     }
 
     /// What the stock pill lists: a child of this parent that is neither archived nor a background agent.

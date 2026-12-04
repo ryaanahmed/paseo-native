@@ -335,6 +335,7 @@ final class AppModel {
     init(testHosts: [HostStore]) {
         clientId = "sidebar-performance-test"
         hosts = testHosts
+        for host in testHosts { followSessions(of: host) }
     }
     #endif
 
@@ -343,6 +344,7 @@ final class AppModel {
         if let replay = DebugStreamReplay.loadIfRequested() {
             clientId = "isolated-replay"
             hosts = [replay.host]
+            followSessions(of: replay.host)
             sort = .manual
             grouping = .project
             projectOrder = ["project:对照项目", "project:回放项目"]
@@ -1337,6 +1339,11 @@ final class AppModel {
         }
     }
 
+    /// Hears of each session the host adds, so worker sessions are named without a scan of every session.
+    private func followSessions(of store: HostStore) {
+        store.onSessionArrived = { [weak self] agent in self?.noteSessionArrived(agent) }
+    }
+
     private func makeStore(_ offer: PairingOffer, label: String) -> HostStore {
         let progress = AppDefaults.store.data(forKey: "hostReconnectProgress." + offer.serverId)
             .flatMap { try? JSONDecoder().decode(HostReconnectProgress.self, from: $0) }
@@ -1349,6 +1356,7 @@ final class AppModel {
         #if os(macOS)
         store.setFrontmost(NSApp?.isActive ?? true)
         #endif
+        followSessions(of: store)
         store.onAttention = { [weak self, weak store] e in
             Task { [weak self, weak store] in
                 guard let self, let store else { return }

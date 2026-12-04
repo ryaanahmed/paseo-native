@@ -288,6 +288,8 @@ final class SeatsModel {
     private(set) var workerRuns: [String: SeatRun] = [:]
 
     @ObservationIgnored private var lastPoll: Date?
+    /// Worker sessions the lookup lacks that no read has been made for yet, noted as each session arrives.
+    @ObservationIgnored private(set) var unknownWorkers: Set<String> = []
     /// Worker sessions a read has already been made for because the lookup lacked them.
     @ObservationIgnored private var askedForWorkers: Set<String> = []
     @ObservationIgnored private var lastWorkerRead: Date?
@@ -309,13 +311,19 @@ final class SeatsModel {
         return now.timeIntervalSince(lastPoll) >= Self.pollInterval(frontmost: frontmost)
     }
 
-    /// Whether to read now for workers the lookup lacks: once per worker, at most once every 15 seconds. A worker
-    /// held back by the 15 seconds is read for on a later call.
-    func readsForUnknownWorkers(_ unknown: Set<String>, now: Date) -> Bool {
-        let fresh = unknown.subtracting(askedForWorkers)
-        guard !fresh.isEmpty else { return false }
+    /// Notes a worker session the lookup lacks. A worker a read was already made for is not noted again.
+    func noteUnknownWorker(_ agentId: String) {
+        guard workerRuns[agentId] == nil, !askedForWorkers.contains(agentId) else { return }
+        unknownWorkers.insert(agentId)
+    }
+
+    /// Whether to read now for the workers noted as unknown: once per worker, at most once every 15 seconds. A
+    /// worker held back by the 15 seconds is read for on a later call. Compares one date; scans nothing.
+    func readsForUnknownWorkers(now: Date) -> Bool {
+        guard !unknownWorkers.isEmpty else { return false }
         if let lastWorkerRead, now.timeIntervalSince(lastWorkerRead) < Self.newWorkerInterval { return false }
-        askedForWorkers.formUnion(fresh)
+        askedForWorkers.formUnion(unknownWorkers)
+        unknownWorkers.removeAll()
         lastWorkerRead = now
         return true
     }
@@ -341,6 +349,8 @@ final class SeatsModel {
             if fresh != state { state = fresh }
             let runs = WorkerNaming.runs(fresh)
             if runs != workerRuns { workerRuns = runs }
+            // A worker the readout now names needs no read of its own.
+            if !unknownWorkers.isEmpty { unknownWorkers = unknownWorkers.filter { runs[$0] == nil } }
             stateError = nil
             readAt = now
         } catch {
