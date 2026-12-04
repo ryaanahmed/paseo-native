@@ -312,31 +312,50 @@ struct MacComposerTextView: NSViewRepresentable {
 }
 
 /// 高度测量只布局最多 12 行；全文保留在原生编辑器中，可滚动、选中和撤销。
+/// The composer's height for a width: its draft laid out at the font size, between 3 and 12 lines.
+/// SwiftUI asks at more than one width in one layout (a stack's flexibility probe, then the width it
+/// gives), so the last few widths are kept for the current text; a new text or font size clears them.
 @MainActor final class ComposerTextMeasurement {
     private let storage = NSTextStorage()
     private let layout = NSLayoutManager()
     private let container = NSTextContainer(size: .zero)
-    private var lastText = ""
-    private var lastFont: CGFloat = 0
-    private var lastWidth: CGFloat = 0
-    private var cached: CGSize?
+    private var measuredText = ""
+    private var measuredFont: CGFloat = 0
+    private var measuredSizes: [CGFloat: CGSize] = [:]
     init() {
         container.lineFragmentPadding = 0
         storage.addLayoutManager(layout)
         layout.addTextContainer(container)
     }
+
+    #if DEBUG
+    /// Calls and text layouts across all composers, so a test can count them per scroll step.
+    static var calls = 0
+    static var layouts = 0
+    #endif
+
     func size(_ text: String, width: CGFloat, fontSize: CGFloat) -> CGSize {
-        if let cached, text == lastText, width == lastWidth, fontSize == lastFont { return cached }
-        let font = AppFont.platform(size: fontSize)
-        let line = layout.defaultLineHeight(for: font)
-        if text != lastText || fontSize != lastFont {
-            storage.setAttributedString(NSAttributedString(string: text, attributes: [.font: font]))
+        #if DEBUG
+        Self.calls += 1
+        #endif
+        if text != measuredText || fontSize != measuredFont {
+            storage.setAttributedString(NSAttributedString(string: text, attributes: [.font: AppFont.platform(size: fontSize)]))
+            measuredText = text
+            measuredFont = fontSize
+            measuredSizes.removeAll(keepingCapacity: true)
         }
+        if let size = measuredSizes[width] { return size }
+
+        #if DEBUG
+        Self.layouts += 1
+        #endif
+        let line = layout.defaultLineHeight(for: AppFont.platform(size: fontSize))
         container.containerSize = CGSize(width: width, height: ceil(line * 12))
         layout.ensureLayout(for: container)
         let height = max(layout.usedRect(for: container).height, layout.extraLineFragmentRect.maxY)
         let size = CGSize(width: width, height: ceil(min(max(height, line * 3), line * 12)))
-        lastText = text; lastWidth = width; lastFont = fontSize; cached = size
+        if measuredSizes.count >= 4 { measuredSizes.removeAll(keepingCapacity: true) }
+        measuredSizes[width] = size
         return size
     }
 }

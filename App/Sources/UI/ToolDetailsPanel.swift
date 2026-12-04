@@ -48,17 +48,24 @@ struct ToolDetailsPresenter: ViewModifier {
     @Binding var selectedID: String?
     @State private var width: CGFloat = 0
     private var wide: Bool { width >= 900 }
+    private var panelWidth: CGFloat { min(440, width * 0.42) }
+    private var panelOpen: Bool { wide && selectedID != nil }
     private var sheet: Binding<Bool> {
         Binding(get: { selectedID != nil && !wide }, set: { if !$0 && !wide { selectedID = nil } })
     }
     func body(content: Content) -> some View {
         content
             .environment(\.toolDetailsAction, ToolDetailsAction { selectedID = $0 })
-            .safeAreaInset(edge: .trailing, spacing: 0) {
-                if wide, selectedID != nil {
+            // The panel takes a fixed width at the trailing edge and the session view gives up that
+            // width. Padding and an overlay size the session view once, at its own proposal. A
+            // trailing safe-area inset asks the whole session view, composer included, for its
+            // minimum size on every layout, open or closed.
+            .padding(.trailing, panelOpen ? panelWidth + 1 : 0)
+            .overlay(alignment: .trailing) {
+                if panelOpen {
                     HStack(spacing: 0) {
                         Divider()
-                        ToolDetailsPanel(rows: rows, selectedID: $selectedID).frame(width: min(440, width * 0.42))
+                        ToolDetailsPanel(rows: rows, selectedID: $selectedID).frame(width: panelWidth)
                     }
                 }
             }

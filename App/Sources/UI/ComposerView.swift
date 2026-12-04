@@ -335,6 +335,16 @@ struct ComposerView: View {
     }
 }
 
+/// The composer is built from its host, session and workspace; everything else it shows it reads
+/// itself. The session view's body runs on each step of a scroll (its scroll position changes) and
+/// on each chunk of output, and SwiftUI cannot compare this view's fields by itself, so without this
+/// every such pass rebuilt the composer and measured its draft again inside the session's layout.
+extension ComposerView: Equatable {
+    nonisolated static func == (a: ComposerView, b: ComposerView) -> Bool {
+        a.host === b.host && a.agentId == b.agentId && a.workspace == b.workspace
+    }
+}
+
 // 任务区独立观察数据，输入文字变化不再重建它的派生列表。
 private struct ComposerTaskChips: View {
     let host: HostStore
@@ -1074,9 +1084,17 @@ struct ThinkingMenu: View {
     }
 }
 
+/// Presses of the composer's 「⌄」 chip, for the session view that owns the timeline. Made once per
+/// session view, so the environment value carrying it keeps its identity: the composer's chips row
+/// changes when the chip appears or disappears, not on every pass of the session's body.
+@Observable @MainActor final class ScrollToBottomRequests {
+    private(set) var count = 0
+    func request() { count += 1 }
+}
+
 extension EnvironmentValues {
     /// Set while the timeline is scrolled up: the composer shows a 「⌄」 chip at the right of its chips row.
-    @Entry var scrollToBottom: (() -> Void)? = nil
+    @Entry var scrollToBottom: ScrollToBottomRequests? = nil
 }
 
 /// True inside the iPhone「会话设置」sheet: the composer controls render as settings rows instead of capsules.
@@ -1291,7 +1309,7 @@ struct ComposerShell<Chips: View, Controls: View, Trailing: View>: View {
                 HStack(spacing: 8) {
                     ScrollView(.horizontal, showsIndicators: false) { HStack(spacing: 8) { chips }.padding(.vertical, 2) }
                     if let scrollToBottom {
-                        Button(action: scrollToBottom) { Chip { Image(systemName: "chevron.down") } }
+                        Button { scrollToBottom.request() } label: { Chip { Image(systemName: "chevron.down") } }
                             .buttonStyle(.plain)
                             .help("滚动到底部")
                             .accessibilityLabel("滚动到底部")

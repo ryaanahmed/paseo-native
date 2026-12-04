@@ -38,6 +38,7 @@ struct AgentView: View {
     @State private var scrollPosition = ScrollPosition(idType: String.self, edge: .bottom)
     /// Counts jumps to the bottom (open, send, the chip, back to latest); each is one scroll.
     @State private var bottomJumps = 0
+    @State private var bottomRequests = ScrollToBottomRequests()
     @State private var displayCache: DisplayItemCache
     /// One older page at a time.
     @State private var loadingOlder = false
@@ -634,16 +635,15 @@ struct AgentView: View {
                         }
                         .padding()
                     } else {
-                        ComposerView(host: host, agentId: agentId, workspace: workspace)
+                        ComposerView(host: host, agentId: agentId, workspace: workspace).equatable()
                     }
                 }
                 // 「Scroll to bottom」 is a chip at the right end of the composer's chips row (was a round button at
                 // the window's far right edge).
-                .environment(\.scrollToBottom, atBottom && reading.historyWindow == nil ? nil : {
-                    returnToLatest()
-                })
+                .environment(\.scrollToBottom, atBottom && reading.historyWindow == nil ? nil : bottomRequests)
             }
         }
+        .onChange(of: bottomRequests.count) { returnToLatest() }
         .modifier(ToolDetailsPresenter(rows: displayedTimeline?.rows ?? [], selectedID: $toolDetailID))
         .environment(\.hostFileReader, env?.fileReader)
         .onChange(of: galleryInputs, initial: true) { [host, reading] _, _ in
