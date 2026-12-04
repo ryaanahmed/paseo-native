@@ -55,7 +55,15 @@ struct TimelineScroller<Content: View>: View {
                                            jumps: requests.bottomJumps, revision: requests.revision, clip: clip))
             .task(id: requests.pendingHold) {
                 guard let hold = requests.pendingHold else { return }
+                #if DEBUG
+                TimelineFollowCounters.note("hold \(hold.reason) \(hold.anchor.id) top=\(Int(hold.anchor.top))")
+                #endif
                 guard await land(hold.anchor) else { return }
+                // The landing's corrections leave the position holding a point, which SwiftUI applies
+                // again on the next content change unless a scroll it counts as the person's replaced
+                // it: the clip view moved by AppKit after a landing went back on the next output.
+                // A position with no target holds nothing to apply.
+                position = ScrollPosition(idType: String.self)
                 requests.pendingHold = nil
             }
     }
@@ -96,10 +104,15 @@ extension TimelineScroller {
             case .wait, .done:
                 break
             case .reissue:
+                #if DEBUG
+                let shown = viewport.frames.filter { $0.value.maxY > 0 && $0.value.minY < viewport.height }
+                    .sorted { $0.value.minY < $1.value.minY }.prefix(3).map { "\($0.key)@\(Int($0.value.minY))" }
+                TimelineFollowCounters.note("land missing \(anchor.id): offset=\(Int(viewport.offset)) height=\(Int(viewport.height)) content=\(Int(viewport.contentHeight)) frames=\(viewport.frames.count) shown=\(shown)")
+                #endif
                 countScroll("land reissue")
                 position.scrollTo(id: anchor.id, anchor: .top)
             case .scroll(let y):
-                countScroll("land correct")
+                countScroll("land correct minY=\(minY.map { Int($0) } ?? -1) offset=\(Int(offset)) content=\(Int(viewport.contentHeight)) to=\(Int(y))")
                 position.scrollTo(y: y)
             }
         }

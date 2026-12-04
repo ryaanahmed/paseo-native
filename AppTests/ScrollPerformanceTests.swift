@@ -355,7 +355,8 @@ import Testing
         ])
         try await Task.sleep(for: .milliseconds(100))
         session.view.layoutSubtreeIfNeeded()
-        #expect(abs((session.top(of: "Anchor reply 99.") ?? 10_000) - before) < 8)
+        #expect(abs((session.top(of: "Anchor reply 99.") ?? 10_000) - before) < 8,
+                "before=\(before) after=\(String(describing: session.top(of: "Anchor reply 99."))) \(session.geometrySummary) log=\(TimelineFollowCounters.log.suffix(30))")
         session.unmount()
         #expect(await session.settle { session.reading.hasPosition && session.reading.anchor != nil })
         session.reading.restoreOnNextAppearance = true
@@ -365,7 +366,7 @@ import Testing
             return abs(top - before) < 8
         }
         if !restored {
-            print("SCROLL restore before=\(before) after=\(String(describing: session.top(of: "Anchor reply 99."))) anchor=\(String(describing: session.reading.anchor)) restoredOffset=\(String(describing: session.scroll?.contentView.bounds.minY)) atBottom=\(session.reading.atBottom)")
+            print("SCROLL restore before=\(before) after=\(String(describing: session.top(of: "Anchor reply 99."))) anchor=\(String(describing: session.reading.anchor)) restoredOffset=\(String(describing: session.scroll?.contentView.bounds.minY)) atBottom=\(session.reading.atBottom) \(session.geometrySummary) log=\(TimelineFollowCounters.log.suffix(20))")
         }
         #expect(restored)
     }

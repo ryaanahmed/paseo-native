@@ -449,7 +449,8 @@ import Testing
                 s.fixture.top(of: target.marker).map { abs($0 - before) < 2 } ?? false
             })
             print("FARJUMP restore \(restore) before=\(Int(before)) after=\(s.fixture.top(of: target.marker).map { Int($0) } ?? -1)")
-            #expect(restore.done, "\(s.fixture.geometrySummary) anchor=\(String(describing: s.fixture.reading.anchor)) log=\(TimelineFollowCounters.log)")
+            let mountedIDs = s.fixture.display.mounted(s.window).map(\.id)
+            #expect(restore.done, "\(s.fixture.geometrySummary) anchor=\(String(describing: s.fixture.reading.anchor)) mounted=\(s.fixture.display.mountedRange) holdsAnchor=\(mountedIDs.contains(s.fixture.reading.anchor?.id ?? "")) first=\(mountedIDs.prefix(3)) log=\(TimelineFollowCounters.log)")
             #expect(restore.mounted <= TimelineWindow.cap)
 
             // A position saved without an anchor row opens at latest, following.

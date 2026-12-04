@@ -11,7 +11,6 @@ struct AgentView: View {
     var messageNavigation: (@MainActor (AgentRef) -> Void)?
     @AppStorage("timelineDetail", store: AppDefaults.store) private var timelineDetail = TimelineDetail.collapseTurns.rawValue
     @AppStorage("autoExpandReasoning", store: AppDefaults.store) private var autoExpandReasoning = true
-    @AppStorage("restoreSessionReadingPosition", store: AppDefaults.store) private var restoreSessionReadingPosition = false
     private var collapseTurns: Bool { timelineDetail == TimelineDetail.collapseTurns.rawValue }
     private static let bottomID = TimelineScroller<EmptyView>.bottomID
     @State private var toolDetailID: String?
@@ -34,6 +33,10 @@ struct AgentView: View {
     @State private var pendingHold: TimelineHold?
     /// Where the scroller starts; the scroller owns the position after that.
     private let initialScrollPosition: ScrollPosition
+    /// A saved position in the live timeline, restored once the session has opened at latest.
+    @State private var restoreAnchor: TimelineReadingAnchor?
+    /// Waits for the opened list to have rows, then restores `restoreAnchor`; cancelled when the view goes.
+    @State private var restoreTask: Task<Void, Never>?
     /// Counts jumps to the bottom (open, send, the chip, back to latest); each is one scroll.
     @State private var bottomJumps = 0
     @State private var bottomRequests = ScrollToBottomRequests()
@@ -56,12 +59,31 @@ struct AgentView: View {
         // A saved position restores by its anchor row; one saved without a row opens at latest.
         let anchor = restore ? reading.anchor : nil
         _atBottom = State(initialValue: anchor == nil)
-        if let anchor {
-            initialScrollPosition = ScrollPosition(id: anchor.id, anchor: .top)
+        if let anchor, reading.historyWindow != nil {
+            initialScrollPosition = ScrollPosition(idType: String.self)
             _pendingHold = State(initialValue: TimelineHold(anchor: anchor, reason: .restore))
         } else {
+            // A live position restores the way a far jump lands: the session opens at latest, then
+            // the window is replaced around the anchor. An id scroll on a freshly mounted stack
+            // lands several items from its target, and asking again lands in the same place.
             initialScrollPosition = ScrollPosition(idType: String.self, edge: .bottom)
+            _restoreAnchor = State(initialValue: anchor)
         }
+    }
+
+    /// Brings a saved anchor back into the opened session, as `showMessage` does for a jump. An
+    /// anchor no longer among the display items leaves the session at latest.
+    private func restore(_ anchor: TimelineReadingAnchor) {
+        guard reading.historyWindow == nil else { return }
+        liveItems()
+        guard let index = displayCache.index(of: anchor.id) else { return }
+        let list = displayCache.list()
+        if !reading.window.range(in: list).contains(index) {
+            reading.window = .around(index, in: list)
+            viewport.reset()
+        }
+        atBottom = false
+        pendingHold = TimelineHold(anchor: anchor, reason: .restore)
     }
 
     /// The display items of the timeline on screen: the history window's, or the live timeline's.
@@ -747,15 +769,15 @@ struct AgentView: View {
         }
         .onAppear {
             SessionSwitchTrace.mark(agentId, "appear")
-            if (!restoreSessionReadingPosition && !reading.restoreOnNextAppearance) || pendingHold == nil {
-                returnToLatest()
-            } else if let hold = pendingHold, reading.historyWindow == nil {
-                // The saved window holds its anchor; if the rows were regrouped meanwhile, mount the
-                // items around it instead.
-                liveItems()
-                let list = displayCache.list()
-                if let index = displayCache.index(of: hold.anchor.id), !reading.window.range(in: list).contains(index) {
-                    reading.window = .around(index, in: list)
+            if pendingHold == nil { returnToLatest() }
+            if let anchor = restoreAnchor {
+                restoreAnchor = nil
+                // At most 30 frames for the opened list to have a size and rows on screen.
+                restoreTask = Task {
+                    for _ in 0..<30 where viewport.height <= 0 || viewport.frames.isEmpty {
+                        do { try await Task.sleep(for: .milliseconds(16)) } catch { return }
+                    }
+                    restore(anchor)
                 }
             }
             reading.restoreOnNextAppearance = false
@@ -775,6 +797,7 @@ struct AgentView: View {
                 reading.window = TimelineWindow(firstID: first, count: displayCache.mountedRange.count)
             }
             historyTask?.cancel()
+            restoreTask?.cancel()
             viewport.restCheck?.cancel()
             host.closeTimeline(agentId)
         }
