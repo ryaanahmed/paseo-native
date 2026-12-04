@@ -1,0 +1,85 @@
+import Observation
+import PaseoKit
+
+/// What a worker list draws for one or more sessions on a host: their child sessions as an indented tree and their
+/// provider subagents. While a list is on screen it follows the rows, derived once per change of the hosts'
+/// sessions, the children they read, the parents' provider subagents or the worker names.
+@MainActor @Observable final class SessionWorkerList {
+    /// A descendant session, on the host that owns it: archive and detach go to that host.
+    struct Child: Equatable, Identifiable {
+        let serverId: String
+        /// The host's label when the child lives on another host than the list's sessions.
+        let hostTag: String?
+        let agent: Agent
+        /// 0 for a direct child, 1 for a grandchild, and so on.
+        let depth: Int
+        let name: WorkerName?
+        var id: String { serverId + "|" + agent.id }
+
+        /// Finished direct children are the ones `Archive finished` archives.
+        var isFinished: Bool { depth == 0 && (agent.status == .idle || agent.status == .error) }
+    }
+
+    struct ProviderRow: Equatable, Identifiable {
+        let parentId: String
+        let sub: ProviderSubagent
+        var id: String { parentId + "/" + sub.id }
+    }
+
+    struct Rows: Equatable {
+        /// The sessions these rows list the workers of.
+        let parentIds: [String]
+        var children: [Child] = []
+        var providerSubagents: [ProviderRow] = []
+
+        var finishedChildren: [Child] { children.filter(\.isFinished) }
+        var finishedCount: Int { providerSubagents.filter(\.sub.isFinished).count + finishedChildren.count }
+    }
+
+    /// The rows the list's task last derived; nil until it first runs and after it stops.
+    private(set) var followed: Rows?
+
+    /// The rows for `parentIds`: the followed ones, or, before the task first derives them for these sessions,
+    /// the rows as they are now.
+    func rows(model: AppModel, serverId: String, parentIds: [String]) -> Rows {
+        if let followed, followed.parentIds == parentIds { return followed }
+        return Self.make(model: model, serverId: serverId, parentIds: parentIds)
+    }
+
+    /// Keeps `followed` current until the calling task is cancelled.
+    func follow(model: AppModel, serverId: String, parentIds: [String]) async {
+        await followDerivation({ Self.make(model: model, serverId: serverId, parentIds: parentIds) }) { rows in
+            if self.followed != rows { self.followed = rows }
+        }
+        followed = nil
+    }
+
+    /// Every descendant of the sessions, depth first, on any host; then the sessions' provider subagents. Children
+    /// come from each host's directory and from the children the list reads, which include the workers in
+    /// background workspaces that the directory leaves out.
+    static func make(model: AppModel, serverId: String, parentIds: [String]) -> Rows {
+        let hosts = model.hosts.map { h in
+            SessionChildren.HostSessions(serverId: h.id, agents: Array(h.agents.values) + h.childSessions.values.flatMap(\.values),
+                                         pendingArchive: h.pendingArchive)
+        }
+        let labels = Dictionary(model.hosts.map { ($0.id, $0.label) }, uniquingKeysWith: { a, _ in a })
+        var rows = Rows(parentIds: parentIds)
+
+        // Child sessions, each with the worker name the seats readout gives it.
+        for parentId in parentIds {
+            for child in SessionChildren.descendants(of: parentId, on: serverId, hosts: hosts) {
+                guard let label = labels[child.serverId] else { continue }
+                rows.children.append(Child(serverId: child.serverId, hostTag: child.serverId == serverId ? nil : label,
+                                           agent: child.agent, depth: child.depth, name: model.workerName(child.agent)))
+            }
+        }
+
+        // Provider subagents of the sessions themselves.
+        if let host = model.host(serverId) {
+            for parentId in parentIds {
+                rows.providerSubagents += host.providerSubagents(of: parentId).map { ProviderRow(parentId: parentId, sub: $0) }
+            }
+        }
+        return rows
+    }
+}
