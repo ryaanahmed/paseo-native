@@ -140,13 +140,16 @@ import SwiftUI
 
     func install(_ prepared: [TimelineRenderPreparation.Prepared]) {
         for reply in prepared {
-            // A row whose view drew it meanwhile at the same revision keeps what its view built.
-            if let entry = entries[reply.pending.key], entry.revision == reply.pending.revision,
-               entry.markdown.holds(reply.pending.text) { continue }
+            // Keep a newer revision or work the view already did for this revision while we prepared it.
+            if let held = entries[reply.pending.key] {
+                if held.revision > reply.pending.revision { continue }
+                if held.revision == reply.pending.revision, held.markdown.holds(reply.pending.text) { continue }
+            }
             let entry = entry(reply.pending.key, revision: reply.pending.revision)
             entry.markdown.install(reply.pending.text, blocks: reply.blocks)
             #if os(macOS)
             entry.markdown.install(tableCells: reply.tableCells)
+            entry.markdown.install(tables: reply.tables, width: reply.width)
             #endif
             guard let palette = reply.palette else { continue }
             for section in reply.sections {
@@ -160,7 +163,7 @@ import SwiftUI
 }
 
 /// The work `TimelineRenderCache.prepare` does off the main actor: a reply's Markdown parsed, its text
-/// sections built and measured, and on the Mac its table cells measured.
+/// sections built and measured, and on the Mac its tables shaped and laid out.
 enum TimelineRenderPreparation {
     struct Section: @unchecked Sendable {
         let id: Int
@@ -178,6 +181,7 @@ enum TimelineRenderPreparation {
         #if os(macOS)
         /// The cells of the reply's tables, measured at the reply's width.
         let tableCells: [TableCellText.Key: TableCellText.Sizes]
+        let tables: (shaped: [TableCellText.Key: TableCellText.Shaped], geometries: [Int: TableGeometry])
         #endif
     }
 
@@ -207,14 +211,19 @@ enum TimelineRenderPreparation {
             }
             #if os(macOS)
             var tableCells: [TableCellText.Key: TableCellText.Sizes] = [:]
+            var shaped: [TableCellText.Key: TableCellText.Shaped] = [:]
+            var geometries: [Int: TableGeometry] = [:]
             if reply.reply {
-                for block in blocks {
+                let fontSize = TableCellText.fontSize
+                for (section, block) in blocks.enumerated() {
                     guard case .table(let rows, _) = block else { continue }
                     TableCellText.prepare(rows, width: width, into: &tableCells)
+                    geometries[section] = TableGeometry.build(rows: rows, width: width?.rounded(), fontSize: fontSize,
+                                                             shaped: &shaped)
                 }
             }
             result.append(Prepared(pending: reply, blocks: blocks, palette: palette, width: width, sections: sections,
-                                   tableCells: tableCells))
+                                   tableCells: tableCells, tables: (shaped, geometries)))
             #else
             result.append(Prepared(pending: reply, blocks: blocks, palette: palette, width: width, sections: sections))
             #endif

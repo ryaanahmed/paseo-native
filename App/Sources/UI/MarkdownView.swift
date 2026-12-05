@@ -984,6 +984,12 @@ struct CodeBlock: View {
     /// Each table cell's sizes, measured from its text, for every table of this Markdown; a cell no block holds
     /// any more is dropped when the blocks change.
     private var tableCells: [TableCellText.Key: TableCellText.Sizes] = [:]
+    private var tableShaped: [TableCellText.Key: TableCellText.Shaped] = [:]
+    private var tableGeometries: [Int: [TableGeometry]] = [:]
+
+    // A narrow proposal can yield a geometry wider than the proposal if the columns are at their minimum.
+    // Cache by the proposed width and use the geometry's own width when AppKit places it.
+    private var tableInputs: [Int: (rows: [[String]], widths: [CGFloat?])] = [:]
     #endif
 
     func blocks(_ next: String) -> [MarkdownBlock] {
@@ -1040,6 +1046,7 @@ struct CodeBlock: View {
         inlines = inlines.filter { strings.contains($0.key) }
         #if os(macOS)
         tableCells = tableCells.filter { strings.contains($0.key.text) }
+        discardRemovedTables()
         #endif
         return value
     }
@@ -1059,10 +1066,87 @@ struct CodeBlock: View {
         #if os(macOS)
         let strings = Set(blocks.flatMap(\.inlineStrings))
         tableCells = tableCells.filter { strings.contains($0.key.text) }
+        discardRemovedTables()
         #endif
     }
 
     #if os(macOS)
+    /// Installs the geometry built at the reply width, or at its ideal width before the first width is known.
+    func install(tables: (shaped: [TableCellText.Key: TableCellText.Shaped], geometries: [Int: TableGeometry]),
+                 width: CGFloat?) {
+        tableShaped.merge(tables.shaped) { _, prepared in prepared }
+        for (section, geometry) in tables.geometries {
+            guard value.indices.contains(section), case .table(let rows, _) = value[section] else { continue }
+            tableInputs[section] = (rows, [width?.rounded()])
+            tableGeometries[section] = [geometry]
+        }
+        pruneTableShapes()
+    }
+
+    func tableGeometry(section: Int, rows: [[String]], width: CGFloat?) -> TableGeometry {
+        let fontSize = TableCellText.fontSize
+        let width = width?.rounded()
+        var held = tableGeometries[section] ?? []
+        var widths = tableInputs[section]?.widths ?? []
+        let previous = held.last
+        let cellsChanged = tableInputs[section]?.rows != rows || previous?.fontSize != fontSize
+        if cellsChanged {
+            held.removeAll()
+            widths.removeAll()
+        }
+        if let index = held.indices.first(where: { widths[$0] == width || held[$0].width == width }) {
+            let geometry = held[index]
+            // The next insertion evicts the width that was least recently used.
+            if index != held.count - 1 {
+                held.remove(at: index)
+                let offered = widths.remove(at: index)
+                held.append(geometry)
+                widths.append(offered)
+                tableGeometries[section] = held
+                tableInputs[section] = (rows, widths)
+            }
+            return geometry
+        }
+
+        let geometry = TableGeometry.build(rows: rows, width: width, fontSize: fontSize,
+                                           shaped: &tableShaped, reusing: previous)
+        if held.count == 2 {
+            held.removeFirst()
+            widths.removeFirst()
+        }
+        held.append(geometry)
+        widths.append(width)
+        tableGeometries[section] = held
+        tableInputs[section] = (rows, widths)
+        if cellsChanged { pruneTableShapes() }
+        return geometry
+    }
+
+    private func discardRemovedTables() {
+        var removed = false
+        for section in Array(tableGeometries.keys) {
+            if value.indices.contains(section), case .table = value[section] { continue }
+            tableGeometries[section] = nil
+            tableInputs[section] = nil
+            removed = true
+        }
+        if removed { pruneTableShapes() }
+    }
+
+    /// Keep current cells and allow up to two stale cells per held cell while text streams.
+    private func pruneTableShapes() {
+        guard !tableShaped.isEmpty else { return }
+        var live: Set<ObjectIdentifier> = []
+        for widths in tableGeometries.values {
+            // The geometries in a section all hold the same shaped cells.
+            guard let geometry = widths.last else { continue }
+            for cell in geometry.cells { live.insert(ObjectIdentifier(cell)) }
+        }
+        if tableShaped.count > 3 * live.count {
+            tableShaped = tableShaped.filter { live.contains(ObjectIdentifier($0.value)) }
+        }
+    }
+
     /// Takes table cells measured off the main actor. A cell measured here meanwhile keeps its sizes.
     func install(tableCells prepared: [TableCellText.Key: TableCellText.Sizes]) {
         tableCells.merge(prepared) { held, _ in held }

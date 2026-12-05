@@ -121,6 +121,54 @@ import Testing
         #expect(worker.lines.map { $0.map(\.width) } == main.lines.map { $0.map(\.width) })
     }
 
+    @Test func preparedReplyBuildsNothingOnTheMainThread() async throws {
+        let text = "Before the table.\n\n| Name | Count |\n| --- | --- |\n| first | 42 |"
+        let cache = TimelineRenderCache()
+        let width: CGFloat = 500
+        let key = TimelineRenderCache.Key(rowID: "prepared", slot: 0)
+        let pending = TimelineRenderCache.Pending(key: key, revision: 1, text: text, reply: true)
+        let prepared = await Task.detached {
+            TimelineRenderPreparation.prepare([pending], palette: nil, width: width)
+        }.value
+        let offMain = try #require(prepared.first?.tables.geometries[1])
+        cache.install(prepared)
+        let markdown = cache.entry(key, revision: 1).markdown
+
+        let (geometry, metrics) = count {
+            markdown.tableGeometry(section: 1, rows: [["Name", "Count"], ["first", "42"]], width: width)
+        }
+        #expect(geometry.lines[0][0].line === offMain.lines[0][0].line)
+        #expect(metrics.count(of: "tableGeometry") == 0)
+        #expect(metrics.count(of: "tableCellShape") == 0)
+        #expect(metrics.count(of: "tableCellBreak") == 0)
+    }
+
+    @Test func secondWidthIsKeptAndThirdReplacesTheOldest() {
+        let cache = MarkdownRenderCache()
+        let rows = [["Name", "Description"], ["First", "A sentence long enough to wrap at the narrow end."]]
+        _ = cache.tableGeometry(section: 0, rows: rows, width: 500)
+        _ = cache.tableGeometry(section: 0, rows: rows, width: 300)
+        let (_, back) = count { cache.tableGeometry(section: 0, rows: rows, width: 500) }
+        #expect(back.count(of: "tableGeometry") == 0)
+        _ = cache.tableGeometry(section: 0, rows: rows, width: 400)
+        let (_, kept) = count { cache.tableGeometry(section: 0, rows: rows, width: 500) }
+        #expect(kept.count(of: "tableGeometry") == 0)
+        let (_, evicted) = count { cache.tableGeometry(section: 0, rows: rows, width: 300) }
+        #expect(evicted.count(of: "tableGeometry") == 1)
+        #expect(evicted.count(of: "tableCellShape") == 0)
+    }
+
+    @Test func shapedCellsNoLongerHeldAreDropped() {
+        let cache = MarkdownRenderCache()
+        for revision in 0..<8 {
+            _ = cache.tableGeometry(section: 0, rows: [["Header"], ["Cell \(revision)"]], width: 300)
+        }
+        let (_, pruned) = count {
+            cache.tableGeometry(section: 0, rows: [["Header"], ["Cell 0"]], width: 300)
+        }
+        #expect(pruned.count(of: "tableCellShape") == 1)
+    }
+
     private func count<T>(_ body: () -> T) -> (T, TimelineScrollMetrics) {
         let metrics = TimelineScrollMetrics()
         TimelineScrollMetrics.active = metrics
