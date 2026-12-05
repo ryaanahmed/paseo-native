@@ -152,12 +152,14 @@ import Testing
                 }
             }
             // The test's wheel reports no scroll phases, so when its rest is seen is timing: follow can
-            // turn off on a step back down, or on an extending step. One plain step in all.
-            let plainSteps = plain(up) + plain(down)
+            // turn off on a step back down, or on an extending step. One plain step in all. The steps
+            // up and down are one sequence: an extension on the last step up has its hold end on the
+            // first step down.
+            let plainSteps = plain(up + down)
             #expect(plainSteps.filter { $0.sessionBody > 0 }.count <= 1 && plainSteps.allSatisfy { $0.sessionBody <= 2 },
                     "session bodies per step up \(up.map(\.sessionBody)) down \(down.map(\.sessionBody))")
-            #expect((extensions(up) + extensions(down)).allSatisfy { $0 <= 3 },
-                    "session bodies per extension and the step after it \(extensions(up) + extensions(down))")
+            #expect(extensions(up + down).allSatisfy { $0 <= 3 },
+                    "session bodies per extension and the step after it \(extensions(up + down))")
             // Replies are parsed, built and measured off the main actor when they arrive, and kept by
             // the session's render cache: a row coming into view, for the first time or again, parses
             // and measures nothing on the main thread.

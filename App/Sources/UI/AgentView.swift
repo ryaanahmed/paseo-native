@@ -123,7 +123,7 @@ struct AgentView: View {
     private func changeWindow(to next: TimelineWindow) async {
         let from = reading.window
         await displayCache.renders.prepare(displayCache.rows(addedBy: next, to: from),
-                                           skipLast: agent?.status == .running && next.attached, whole: true)
+                                           streaming: streamingRowID(of: timeline), whole: true)
         guard !Task.isCancelled, reading.historyWindow == nil, reading.window == from, pendingHold == nil else { return }
         let anchor = viewport.anchor
         if atBottom { atBottom = false }
@@ -216,6 +216,12 @@ struct AgentView: View {
         historyCache.snapshot(history, live: timeline)
     }
     private var displayedTimeline: AgentTimeline? { reading.historyWindow ?? timeline }
+
+    /// The row whose reply may still be streaming, which preparation leaves to its view: the newest row
+    /// of `shown` while the agent runs.
+    private func streamingRowID(of shown: AgentTimeline?) -> String? {
+        agent?.status == .running ? shown?.rows.last?.id : nil
+    }
     private var hasEarlierHistoryRows: Bool {
         guard let first = reading.historyWindow?.rows.first?.id,
               let sourceFirst = searchableTimeline?.rows.first?.id else { return false }
@@ -737,17 +743,16 @@ struct AgentView: View {
         // they are drawn: the history window's rows, or the reply and message rows the window mounts.
         .task(id: PrepareKey(revision: displayedTimeline?.revision, window: live ? reading.window : nil)) {
             StallRecorder.shared.count(.timelineRevision)
-            let running = agent?.status == .running
             if reading.historyWindow != nil {
                 guard let rows = displayedTimeline?.rows else { return }
-                await displayCache.renders.prepare(rows, skipLast: running)
+                await displayCache.renders.prepare(rows, streaming: streamingRowID(of: displayedTimeline))
                 return
             }
             liveItems()
             let rows = displayCache.mounted(reading.window).compactMap { item -> TimelineRow? in
                 if case .row(let row, _, _) = item { row } else { nil }
             }
-            await displayCache.renders.prepare(rows, skipLast: running && reading.window.attached)
+            await displayCache.renders.prepare(rows, streaming: streamingRowID(of: timeline))
         }
         // Items arrived, went or were regrouped: the window takes them in, trims back to the tail while
         // following, or stops taking them while the person reads higher up. This writes the window,

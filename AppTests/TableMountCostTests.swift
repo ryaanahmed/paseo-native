@@ -143,7 +143,7 @@ private func milliseconds(_ duration: Duration) -> Double {
         defer { fixture.close() }
         // The reading column's default cap is 820. The timeline item supplies four points of padding per side.
         fixture.display.renders.replyWidth = min(Theme.chatMaxWidth, fixture.view.bounds.width - 32) - 8
-        await fixture.display.renders.prepare(timeline.rows, skipLast: false)
+        await fixture.display.renders.prepare(timeline.rows, streaming: nil)
 
         let metrics = TimelineScrollMetrics()
         TimelineScrollMetrics.active = metrics

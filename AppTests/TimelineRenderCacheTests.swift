@@ -127,9 +127,21 @@ import Testing
         cache.palette = ReplyPalette.current(for: environment)
         cache.replyWidth = 600
         let rows = timeline((0..<40).map { "Reply \($0) with **bold** text." }).rows
-        await cache.prepare(Array(rows.suffix(10)), skipLast: false)
-        #expect(cache.pending(rows, skipLast: false).isEmpty, "the end is held, so the walk stops there")
-        #expect(cache.pending(rows, skipLast: false, whole: true).count == 30)
+        await cache.prepare(Array(rows.suffix(10)), streaming: nil)
+        #expect(cache.pending(rows, streaming: nil).isEmpty, "the end is held, so the walk stops there")
+        #expect(cache.pending(rows, streaming: nil, whole: true).count == 30)
+    }
+
+    /// While the agent runs, the rows a window adds above the mounted ones are prepared to their last
+    /// row: only the session's newest row is left to its view, and a slice above it does not hold it.
+    /// The last added row sits right above the row the reader holds in place, so it is drawn at once.
+    @Test func aSliceAboveTheStreamingRowIsPreparedToItsEnd() {
+        let cache = TimelineRenderCache()
+        let rows = timeline((0..<40).map { "Reply \($0) with **bold** text." }).rows
+        let streaming = rows.last?.id
+        let added = Array(rows[10..<20])
+        #expect(cache.pending(added, streaming: streaming, whole: true).map(\.key.rowID) == added.reversed().map(\.id))
+        #expect(cache.pending(rows, streaming: streaming).allSatisfy { $0.key.rowID != streaming })
     }
 
     @Test func preparationCannotReplaceANewerRevision() async {
@@ -155,12 +167,12 @@ import Testing
         cache.palette = ReplyPalette.current(for: environment)
         cache.replyWidth = 600
         var rows = timeline((0..<80).map { "Reply \($0) with **bold** text." })
-        let first = cache.pending(rows.rows, skipLast: false)
+        let first = cache.pending(rows.rows, streaming: nil)
         #expect(first.count == 50)
         #expect(first.first?.key.rowID == rows.rows.last?.id)
 
-        await cache.prepare(rows.rows, skipLast: false)
-        #expect(cache.pending(rows.rows, skipLast: false).isEmpty)
+        await cache.prepare(rows.rows, streaming: nil)
+        #expect(cache.pending(rows.rows, streaming: nil).isEmpty)
         let last = try #require(rows.rows.last)
         guard case .assistantMessage(let text, _) = last.item else { Issue.record("Expected a reply"); return }
         let entry = cache.entry(.init(rowID: last.id, slot: 0), revision: last.revision)
@@ -174,9 +186,10 @@ import Testing
 
         _ = rows.applyStream(["epoch": "fixture", "seq": 80, "event": ["type": "timeline", "item":
             ["type": "assistant_message", "messageId": "reply-80", "text": "An arrived reply."]]])
-        let arrived = cache.pending(rows.rows, skipLast: false)
+        let arrived = cache.pending(rows.rows, streaming: nil)
         #expect(arrived.map(\.key.rowID) == [rows.rows.last?.id])
         // A reply still streaming at the end is left to its view.
-        #expect(cache.pending(rows.rows, skipLast: true).isEmpty)
+        let streaming = rows.rows.last?.id
+        #expect(cache.pending(rows.rows, streaming: streaming).isEmpty)
     }
 }
