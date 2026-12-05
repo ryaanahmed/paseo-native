@@ -135,6 +135,16 @@ public struct AgentTimeline: Sendable {
 
     /// Installs a `fetch_agent_timeline_response` payload. `tail` (or `reset`) replaces everything.
     public mutating func applyPage(_ payload: JSONValue) {
+        applyPage(payload, reconcileOlderRows: false)
+    }
+
+    /// The session's projected page can meet live updates to rows outside the loaded tail.
+    /// The client reduces this page off main so it can reconcile IDs across the seam.
+    mutating func applyProjectedOlderPage(_ payload: JSONValue) {
+        applyPage(payload, reconcileOlderRows: true)
+    }
+
+    private mutating func applyPage(_ payload: JSONValue, reconcileOlderRows: Bool) {
         defer {
             todosRevision = Self.nextRevision.add(1, ordering: .relaxed).newValue
             backgroundTasksRevision = todosRevision
@@ -162,7 +172,8 @@ public struct AgentTimeline: Sendable {
         if direction == "before" {
             var older = AgentTimeline()
             older.indexingRows { timeline in for e in entries { timeline.append(entry: e) } }
-            rows.insert(contentsOf: older.rows, at: 0)
+            if reconcileOlderRows { prependPageRows(older.rows) }
+            else { rows.insert(contentsOf: older.rows, at: 0) }
             backgroundTaskEnds.merge(older.backgroundTaskEnds) { current, _ in current }
             startSeq = pageStart ?? startSeq
             hasOlder = payload["hasOlder"]?.boolValue ?? false
@@ -179,6 +190,35 @@ public struct AgentTimeline: Sendable {
             appendAfter(entries, local: local)
         }
         endSeq = max(local, pageEnd ?? local)
+    }
+
+    private mutating func prependPageRows(_ older: [TimelineRow]) {
+        // A live update can have created a row whose original entry is in this page. Keep
+        // the more recent state at its earlier position. The host merges older pages off main.
+        if older.isEmpty { return }
+        var combined = older
+        combined.reserveCapacity(older.count + rows.count)
+        let earlierPositions = Dictionary(older.enumerated().map { ($0.element.id, $0.offset) },
+                                          uniquingKeysWith: { _, last in last })
+        // The page reducer also folds todo snapshots by turn and adjacent compaction
+        // updates. They may have different sequence IDs on opposite sides of the seam.
+        var earlierTodos: [String?: Int] = [:]
+        for (position, row) in older.enumerated() {
+            if case .todo = row.item { earlierTodos[row.turnId] = position }
+        }
+        for row in rows {
+            if let position = earlierPositions[row.id] {
+                if !row.isPending { combined[position].item = row.item }
+            } else if case .todo = row.item, let position = earlierTodos[row.turnId] {
+                combined[position].item = row.item
+            } else if case .compaction = row.item, let last = combined.indices.last,
+                      case .compaction = combined[last].item {
+                combined[last].item = row.item
+            } else {
+                combined.append(row)
+            }
+        }
+        rows = combined
     }
 
     private mutating func appendAfter(_ entries: [JSONValue], local: Int) {

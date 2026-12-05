@@ -1123,8 +1123,8 @@ public final class HostStore: Identifiable {
             params["cursor"] = cursor
         } else {
             params["direction"] = "tail"
+            // A whole turn can be arbitrarily long. Let backward paging fill in its start.
             params["limit"] = full ? 0 : 40
-            if !full, serverInfo?.hasFeature("wholeTurnTimeline") == true { params["wholeTurns"] = true }
         }
         do {
             for _ in 0..<50 {
@@ -1164,7 +1164,6 @@ public final class HostStore: Identifiable {
                 params["direction"] = "after"
                 params["cursor"] = cursor
                 params["limit"] = nil
-                params["wholeTurns"] = nil
             }
         } catch {
             guard !(await c.isClosed), connection === c, !Task.isCancelled, catchingUp[agentId] === load else { return }
@@ -1277,9 +1276,27 @@ public final class HostStore: Identifiable {
         guard let r = try? await c.request("fetch_agent_timeline_request", [
             "agentId": .string(agentId), "direction": "before", "cursor": cursor, "limit": 40, "projection": "projected",
         ]), let p = r["payload"], connection === c else { return }
-        editTimeline(agentId) { timeline in
+        guard p["error"] == nil || p["error"] == .null else { return }
+        let edit: AgentTimeline.LocalEdit = { timeline in
             guard timeline.startCursor == cursor else { return }
-            timeline.applyPage(p)
+            timeline.applyProjectedOlderPage(p)
+        }
+        while connection === c, !Task.isCancelled {
+            finishReducingStream(agentId)
+            guard let base = timelines[agentId], base.startCursor == cursor, base.hasOlder else { return }
+            let merged = await Task.detached(priority: .userInitiated) {
+                var timeline = base
+                edit(&timeline)
+                return timeline
+            }.value
+            guard connection === c, !Task.isCancelled else { return }
+            finishReducingStream(agentId)
+            guard let latest = timelines[agentId], latest.startCursor == cursor, latest.hasOlder else { return }
+            // A live batch can land during the merge. Reuse the page with the newer base.
+            guard latest.revision == base.revision, latest.endCursor == base.endCursor else { continue }
+            if let load = catchingUp[agentId] { load.localEdits.append(edit) }
+            timelines[agentId] = merged
+            return
         }
     }
 

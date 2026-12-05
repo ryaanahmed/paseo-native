@@ -151,16 +151,16 @@ struct AgentView: View {
     }
 
     /// One older page at a time. It lands above the mounted window, which is keyed by its first
-    /// item, so nothing on screen moves; the rest check then runs once, in case the reader still
-    /// sits at the window's top.
+    /// item. Recheck the edge after the page advances the cursor.
     private func loadOlderPage() {
         guard !loadingOlder, let timeline, timeline.hasOlder else { return }
+        let cursor = timeline.startCursor
         loadingOlder = true
         Task {
             await host.loadOlder(agentId)
             StallRecorder.shared.count(.olderPage)
             loadingOlder = false
-            await edgeCheck()
+            if self.timeline?.startCursor != cursor { await edgeCheck() }
         }
     }
 
@@ -738,12 +738,21 @@ struct AgentView: View {
         // Items arrived, went or were regrouped: the window takes them in, trims back to the tail while
         // following, or stops taking them while the person reads higher up. This writes the window,
         // not what it observes; a trim is made only here, so the same revision keys the follow check.
-        .onChange(of: ArrivalKey(revision: timeline?.revision, collapse: collapseTurns,
-                                 separateReasoning: autoExpandReasoning, running: agent?.status == .running)) {
+        .onChange(of: ArrivalKey(revision: timeline?.revision, startSeq: timeline?.startSeq,
+                                 collapse: collapseTurns, separateReasoning: autoExpandReasoning,
+                                 running: agent?.status == .running)) { old, new in
             guard reading.historyWindow == nil else { return }
             liveItems()
-            reading.window = reading.window.afterArrival(in: displayCache.list(), following: atBottom,
-                                                         visible: viewport.anchor?.id)
+            let list = displayCache.list()
+            var window = reading.window
+            // An older page can merge the first mounted group into an earlier group.
+            // Carry the window across by the old group's first row.
+            if let before = old.startSeq, let after = new.startSeq, after < before,
+               let first = window.firstID, list.index(first) == nil,
+               let replacement = displayCache.regroupedItemID(first) {
+                window.firstID = replacement
+            }
+            reading.window = window.afterArrival(in: list, following: atBottom, visible: viewport.anchor?.id)
         }
         .onChange(of: bottomRequests.count) { returnToLatest() }
         .modifier(ToolDetailsPresenter(rows: displayedTimeline?.rows ?? [], selectedID: $toolDetailID))
@@ -1135,6 +1144,7 @@ private struct PrepareKey: Equatable {
 /// What changes the live display items: new rows, the display settings, a turn starting or ending.
 private struct ArrivalKey: Equatable {
     let revision: Int?
+    let startSeq: Int?
     let collapse: Bool
     let separateReasoning: Bool
     let running: Bool
