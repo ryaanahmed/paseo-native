@@ -68,6 +68,9 @@ import Testing
         #expect(targets[1].project?.id == "app")
         #expect(content.editableProjects[group.id]?.map(\.serverId) == ["actions-local", "actions-remote"])
 
+        local.projects["app"] = Project(["projectId": "app", "projectDisplayName": "app", "projectIconRevision": "icon-2"])!
+        #expect(model.makeSidebar().groups.first { $0.id == group.id }?.project?.iconRevision == "icon-2")
+
         // The most recent workspace moves when another one becomes active.
         local.workspaces["older"] = workspace("older", activity: 30)
         #expect(model.makeSidebar().newSessionTargets[group.id]?.first?.workspace?.id == "older")

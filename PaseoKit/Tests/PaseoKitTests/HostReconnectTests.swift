@@ -222,6 +222,124 @@ import Testing
         #expect(host.agents["child"] == nil)
     }
 
+    @Test func projectListFillsInAfterTheHostAcceptsWorkspaceActions() async throws {
+        let transport = RetryTransport(directoryFixture: true, delayProjects: true, delayPlugins: true)
+        let host = makeHost([transport])
+        defer { host.stop() }
+        host.start()
+        try await eventually { await transport.hasPendingProjectList }
+        try await eventually { await transport.hasPendingPluginCatalog }
+        #expect(host.state == .connected)
+        #expect(host.agents["foreground-1"]?.workspaceId == "workspace-1")
+        #expect(host.projects["project-1"]?.iconRevision == nil)
+        try await host.renameWorkspace("workspace-1", title: "Working before enrichment")
+        #expect(await transport.requests.contains("workspace.title.set.request"))
+        #expect(await transport.hasPendingProjectList)
+        #expect(await transport.hasPendingPluginCatalog)
+
+        await transport.releaseProjects([
+            ["projectId": "project-1", "projectDisplayName": "Enriched", "projectRootPath": "/projects/one",
+             "projectIconRevision": "revision-1"],
+            ["projectId": "worker-project"],
+        ])
+        try await eventually { host.projects["project-1"]?.iconRevision == "revision-1" }
+        #expect(Set(host.projects.keys) == ["project-1", "project-2", "empty"])
+        #expect(host.projects["project-1"]?.displayName == "Enriched")
+        #expect(host.projects["project-1"]?.rootPath == "/projects/one")
+        // The sidebar requests icon bytes when it observes the descriptor's revision.
+        await host.loadProjectIcon(projectId: "project-1", revision: host.projects["project-1"]?.iconRevision)
+        #expect(host.projectIcons["project-1"]?.data == Data([1, 2, 3]))
+        await transport.releasePluginCatalog()
+        try await eventually { host.plugins.map(\.id) == ["fixture-plugin"] }
+    }
+
+    @Test func aProjectListCannotUndoNewerDirectoryState() async throws {
+        let transport = RetryTransport(directoryFixture: true, delayProjects: true)
+        let host = makeHost([transport])
+        defer { host.stop() }
+        host.start()
+        try await eventually { await transport.hasPendingProjectList }
+
+        await transport.push("project.update", [
+            "kind": "upsert", "project": ["projectId": "project-1", "projectDisplayName": "Renamed"],
+        ])
+        // Removing and recreating the same descriptor still supersedes the in-flight snapshot.
+        await transport.push("workspace_update", [
+            "subscriptionId": "workspaces", "kind": "remove", "id": "workspace-2", "removedProjectId": "project-2",
+        ])
+        await transport.push("workspace_update", [
+            "subscriptionId": "workspaces", "kind": "upsert", "workspace": ["id": "workspace-2", "projectId": "project-2"],
+        ])
+        try await eventually { host.projects["project-1"]?.displayName == "Renamed" && host.pushCounts["workspace_update"] == 2 }
+        await transport.releaseProjects([
+            ["projectId": "project-1", "projectDisplayName": "Old name"],
+            ["projectId": "project-2", "projectDisplayName": "Old incarnation"],
+            ["projectId": "empty", "projectIconRevision": "empty-revision"],
+        ])
+        try await eventually { host.projects["empty"]?.iconRevision == "empty-revision" }
+        #expect(host.projects["project-1"]?.displayName == "Renamed")
+        #expect(host.projects["project-2"]?.displayName == "project-2")
+    }
+
+    @Test func aLateProjectListFromAClosedConnectionCannotChangeTheReplacement() async throws {
+        let first = RetryTransport(directoryFixture: true, delayProjects: true)
+        let second = RetryTransport(directoryFixture: true, delayProjects: true)
+        let host = makeHost([first, second])
+        defer { host.stop() }
+        host.start()
+        try await eventually { await first.hasPendingProjectList }
+        await first.close(code: 1001, reason: "test reconnect")
+        try await eventually { await second.hasPendingProjectList }
+        await second.releaseProjects([["projectId": "project-1", "projectIconRevision": "current"]])
+        try await eventually { host.projects["project-1"]?.iconRevision == "current" }
+
+        await first.releaseProjects([["projectId": "project-1", "projectIconRevision": "stale"]])
+        try await host.renameWorkspace("workspace-1", title: "On the replacement")
+        #expect(host.state == .connected)
+        #expect(host.projects["project-1"]?.iconRevision == "current")
+    }
+
+    @Test func aFailedProjectListLeavesTheHostOnline() async throws {
+        let transport = RetryTransport(directoryFixture: true, delayProjects: true)
+        let host = makeHost([transport])
+        defer { host.stop() }
+        host.start()
+        try await eventually { await transport.hasPendingProjectList }
+        await transport.releaseProjects(error: true)
+        try await host.pinWorkspace("workspace-1", pinned: true)
+        #expect(host.state == .connected)
+        #expect(Set(host.projects.keys) == ["project-1", "project-2", "empty"])
+        #expect(await transport.requests.contains("workspace.pin.set.request"))
+    }
+
+    @Test func quickReconnectsShareOneAutomaticProviderRecheck() async throws {
+        let first = RetryTransport(unavailableProvider: "first")
+        let second = RetryTransport(unavailableProvider: "second")
+        let third = RetryTransport(unavailableProvider: "third")
+        let host = makeHost([first, second, third])
+        let refresh = "refresh_providers_snapshot_request"
+        defer { host.stop() }
+        host.start()
+        try await eventually { await first.requests.contains(refresh) }
+        #expect(host.state == .connected)
+        let requests = await first.requests
+        let bootstrapConfig = try #require(requests.firstIndex(of: "get_daemon_config_request"))
+        let automaticRefresh = try #require(requests.firstIndex(of: refresh))
+        #expect(bootstrapConfig < automaticRefresh)
+
+        await first.close(code: 1001, reason: "first reconnect")
+        try await eventually { host.providers.first?["label"]?.stringValue == "second" }
+        await second.close(code: 1001, reason: "second reconnect")
+        try await eventually { host.providers.first?["label"]?.stringValue == "third" }
+        #expect(host.state == .connected)
+        #expect(await first.requests.filter { $0 == refresh }.count == 1)
+        #expect(await second.requests.contains(refresh) == false)
+        #expect(await third.requests.contains(refresh) == false)
+
+        await host.refreshProviders(cwd: nil)
+        #expect(await third.requests.filter { $0 == refresh }.count == 1)
+    }
+
     @Test func manualRetryRestartsImmediatelyButPauseCannotBeBypassed() async throws {
         let driver = RetryDriver()
         let host = makeHost(driver)
@@ -344,10 +462,33 @@ import Testing
         return host
     }
 
-    private func eventually(_ condition: () -> Bool) async throws {
+    private func makeHost(_ transports: [RetryTransport]) -> HostStore {
+        let driver = TestConnections(transports: transports)
+        let host = HostStore(offer: .direct(serverId: "test", endpoint: "localhost:1", useTls: false, password: nil),
+                             label: "test", clientId: "test", appVersion: "test")
+        host.openConnection = { _, hello in try await driver.open(hello) }
+        host.waitToReconnect = { _ in }
+        return host
+    }
+
+    private func eventually(_ condition: () async -> Bool) async throws {
         let deadline = ContinuousClock.now + .seconds(2)
-        while !condition(), ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(1)) }
-        try #require(condition())
+        while !(await condition()), ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(1)) }
+        try #require(await condition())
+    }
+}
+
+private actor TestConnections {
+    var transports: [RetryTransport]
+
+    init(transports: [RetryTransport]) { self.transports = transports }
+
+    func open(_ hello: HelloOptions) async throws -> DaemonConnection {
+        let transport = try #require(transports.first)
+        transports.removeFirst()
+        let connection = DaemonConnection(channel: transport)
+        try await connection.handshake(hello: hello, expectedServerId: "test")
+        return connection
     }
 }
 
@@ -428,11 +569,22 @@ private actor RetryTransport: FrameTransport {
     private(set) var childSummaryRequests: [JSONValue] = []
     private let rejectBootstrap: Bool
     private let directoryFixture: Bool
+    private let delayProjects: Bool
+    private let delayPlugins: Bool
+    private let unavailableProvider: String?
+    private var pendingProjectList: JSONValue?
+    var hasPendingProjectList: Bool { pendingProjectList != nil }
+    private var pendingPluginCatalog: JSONValue?
+    var hasPendingPluginCatalog: Bool { pendingPluginCatalog != nil }
     private let receives: AsyncStream<Void>
     private let received: AsyncStream<Void>.Continuation
-    init(rejectBootstrap: Bool = false, directoryFixture: Bool = false) {
+    init(rejectBootstrap: Bool = false, directoryFixture: Bool = false, delayProjects: Bool = false, delayPlugins: Bool = false,
+         unavailableProvider: String? = nil) {
         self.rejectBootstrap = rejectBootstrap
         self.directoryFixture = directoryFixture
+        self.delayProjects = delayProjects
+        self.delayPlugins = delayPlugins
+        self.unavailableProvider = unavailableProvider
         (receives, received) = AsyncStream.makeStream(of: Void.self)
     }
     func send(_ frame: WireFrame) async throws {
@@ -440,9 +592,27 @@ private actor RetryTransport: FrameTransport {
         guard case .text(let text) = frame else { return }
         let value = try JSONValue.parse(text)
         if value["type"]?.stringValue == "hello" {
-            deliver(["type": "session", "message": ["type": "status", "payload": ["status": "server_info", "serverId": "test"]]])
+            push("status", ["status": "server_info", "serverId": "test", "features": ["projectCustomIcon": true]])
         } else if let request = value["message"], let type = request["type"]?.stringValue, let id = request["requestId"] {
             requests.append(type)
+            if type == "project.list.request", delayProjects {
+                pendingProjectList = id
+                return
+            }
+            if type == "plugin.list.request", delayPlugins {
+                pendingPluginCatalog = id
+                return
+            }
+            if type == "project.icon.get.request" {
+                push("project.icon.get.response", ["requestId": id, "icon": ["data": "AQID"]])
+                return
+            }
+            if type == "get_providers_snapshot_request", let unavailableProvider {
+                push("get_providers_snapshot_response", [
+                    "requestId": id, "entries": [["provider": "codex", "label": .string(unavailableProvider), "status": "unavailable"]],
+                ])
+                return
+            }
             if directoryFixture, let payload = directoryPayload(type, request: request) {
                 var reply = payload
                 reply["requestId"] = id
@@ -454,6 +624,22 @@ private actor RetryTransport: FrameTransport {
             deliver(["type": "session", "message": ["type": .string(reject ? "rpc_error" : type + ".response"),
                 "payload": ["requestId": id, "entries": [], "projects": [], "error": reject ? "test bootstrap failure" : .null]]])
         }
+    }
+
+    func releaseProjects(_ projects: [JSONValue] = [], error: Bool = false) {
+        guard let requestId = pendingProjectList else { return }
+        pendingProjectList = nil
+        if error {
+            push("rpc_error", ["requestId": requestId, "error": "test project list failure"])
+        } else {
+            push("project.list.response", ["requestId": requestId, "projects": .array(projects)])
+        }
+    }
+
+    func releasePluginCatalog() {
+        guard let requestId = pendingPluginCatalog else { return }
+        pendingPluginCatalog = nil
+        push("plugin.list.response", ["requestId": requestId, "plugins": [["id": "fixture-plugin", "status": "running"]]])
     }
     private func directoryPayload(_ type: String, request: JSONValue) -> [String: JSONValue]? {
         let first = request["page"]?["cursor"] == nil

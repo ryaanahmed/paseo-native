@@ -130,7 +130,7 @@ extension HostStore {
         case "status":
             switch p["status"]?.stringValue {
             case "daemon_config_changed": daemonConfig = p["config"]
-            case "plugin_catalog_changed": Task { await loadPlugins() }
+            case "plugin_catalog_changed": schedulePluginCatalogRead()
             default: break
             }
         case "agent.provider_subagents.update":
@@ -328,20 +328,24 @@ extension HostStore {
     }
 
     public func refreshProviders(cwd: String?, only providerIds: [String]? = nil) async {
+        guard let c = connection else { return }
         var p: [String: JSONValue] = [:]
         if let cwd { p["cwd"] = .string(cwd) }
         if let providerIds { p["providers"] = .array(providerIds.map(JSONValue.string)) }
-        _ = try? await connection?.request("refresh_providers_snapshot_request", p)
+        _ = try? await c.request("refresh_providers_snapshot_request", p)
         try? await Task.sleep(for: .seconds(1))
+        guard connection === c, !Task.isCancelled else { return }
         await loadProviders(cwd: cwd)
     }
 
     /// The daemon caches an `unavailable` result with no expiry, so a CLI installed afterwards stays
     /// invisible until something forces a probe. Only those providers are re-probed; ready ones keep their catalog.
     public func recheckUnavailableProviders() async {
+        guard state == .connected, connection != nil, !Task.isCancelled else { return }
         let now = ContinuousClock.now
         let ids = ProviderRecheck.candidates(in: providers)
-        guard connection != nil, !ids.isEmpty, ProviderRecheck.isDue(last: lastProviderRecheck, now: now) else { return }
+        guard !ids.isEmpty, ProviderRecheck.isDue(last: lastProviderRecheck, now: now) else { return }
+        // Keep the cooldown on the host across reconnects. A probe already sent may still be running on the daemon.
         lastProviderRecheck = now
         await refreshProviders(cwd: providersCwd, only: ids)
     }
@@ -624,10 +628,11 @@ extension HostStore {
 
     /// Fetches a project's icon (custom or discovered) unless the cached one has the same revision.
     public func loadProjectIcon(projectId: String, revision: String?) async {
-        guard !projectId.isEmpty, serverInfo?.hasFeature("projectCustomIcon") == true else { return }
+        guard !projectId.isEmpty, serverInfo?.hasFeature("projectCustomIcon") == true, let c = connection else { return }
         if let cached = projectIcons[projectId], cached.revision == revision { return }
         projectIcons[projectId] = (revision, projectIcons[projectId]?.data)
-        guard let r = try? await conn().request("project.icon.get.request", ["projectId": .string(projectId)]),
+        guard let r = try? await c.request("project.icon.get.request", ["projectId": .string(projectId)]),
+              connection === c, projectIcons[projectId]?.revision == revision,
               let p = r["payload"] else { return }
         let data = p["icon"]?["data"]?.stringValue.flatMap { Data(base64Encoded: $0) }
         projectIcons[projectId] = (revision, data)
@@ -820,11 +825,6 @@ public struct PluginInfo: Sendable, Identifiable, Hashable {
 extension HostStore {
     /// The daemon's global plugin switch. Unset counts as off (new daemons), so only `true` runs plugins.
     public var pluginsGloballyEnabled: Bool { daemonConfig?["pluginsEnabled"]?.boolValue == true }
-
-    func loadPlugins() async {
-        guard let r = try? await connection?.request("plugin.list.request") else { return }
-        plugins = (r["payload"]?["plugins"]?.arrayValue ?? []).compactMap(PluginInfo.init)
-    }
 
     // MARK: Worktree setup
 

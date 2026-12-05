@@ -289,6 +289,11 @@ public final class HostStore: Identifiable {
         try await Task.sleep(for: .seconds($0))
     }
     @ObservationIgnored private var heartbeatTask: Task<Void, Never>?
+    @ObservationIgnored private var projectListTask: Task<Void, Never>?
+    /// Only projects that have kept their directory state since the list request began.
+    @ObservationIgnored private var projectsAwaitingEnrichment: Set<String> = []
+    @ObservationIgnored private var pluginCatalogTask: Task<Void, Never>?
+    @ObservationIgnored private var providerRecheckTask: Task<Void, Never>?
     /// The session directory being read again after the connection dropped pushes; cancelled with the connection.
     @ObservationIgnored private var directoryRereadTask: Task<Void, Never>?
     /// A drop arrived while a re-read was in flight, so one more read follows it.
@@ -351,6 +356,7 @@ public final class HostStore: Identifiable {
         runTask = nil
         heartbeatTask?.cancel()
         binaryTask?.cancel()
+        cancelPostConnectReads()
         cancelDirectoryReread()
         latencyMs = nil
         let c = connection
@@ -509,6 +515,9 @@ public final class HostStore: Identifiable {
                 failureStartedAt = nil
                 state = .connected
                 onConnected?()
+                loadProjectList(c)
+                schedulePluginCatalogRead()
+                scheduleProviderRecheck(loadSnapshot: true)
                 scheduleTimelineSync()
                 startHeartbeat()
                 for await message in c.events {
@@ -531,6 +540,7 @@ public final class HostStore: Identifiable {
             if let c = opened {
                 if connection === c {
                     heartbeatTask?.cancel()
+                    cancelPostConnectReads()
                     cancelDirectoryReread()
                     timelineSyncTask?.cancel()
                     timelineSyncTask = nil
@@ -614,18 +624,19 @@ public final class HostStore: Identifiable {
             "notifications": true,
         ])
         track(events)
-        // Model names for every session: the composer's model picker used to load these, but on an iPhone the picker
-        // only exists inside the settings sheet, so labels fell back to raw ids ("claude-opus-5-5").
-        Task {
-            await loadProviders(cwd: nil)
-            await recheckUnavailableProviders()
-        }
-
         let workspacePages = try await directoryPages(c, request: "fetch_workspaces_request", sort: "activity_at")
         let agentPages = try await directoryPages(c, request: "fetch_agents_request", sort: "updated_at",
                                                   filter: Self.agentDirectoryFilter, activeOnly: true)
-        let projectList = try? await c.request("project.list.request")
+        // The sidebar's label choices and the composer's launch profiles need their snapshots at readiness.
+        if serverInfo?.hasFeature("workspaceLabels") == true,
+           let lr = try? await c.request("workspace.label.list.request", ["subscribe": [:]]) {
+            guard connection === c, !Task.isCancelled else { throw CancellationError() }
+            track(lr)
+            labels = (lr["payload"]?["labels"]?.arrayValue ?? []).compactMap(WorkspaceLabel.init)
+        }
+        let config = try? await c.request("get_daemon_config_request")
         guard connection === c, !Task.isCancelled else { throw CancellationError() }
+        if let config { daemonConfig = config["payload"]?["config"] }
 
         // A project in project.list may only have background workspaces. Foreground membership
         // comes from the workspace directory and its explicit list of empty projects.
@@ -639,10 +650,6 @@ public final class HostStore: Identifiable {
                 if let workspace = Workspace(entry) { acceptWorkspace(workspace) }
             }
         }
-        for entry in projectList?["payload"]?["projects"]?.arrayValue ?? [] {
-            if let project = Project(entry), projects[project.id] != nil { projects[project.id] = project }
-        }
-
         let nextAgents = Self.directoryAgents(agentPages)
         let previousAgents = agents
         agents = nextAgents
@@ -650,15 +657,59 @@ public final class HostStore: Identifiable {
         Task { await loadRecentIdleProviderSubagents() }
         Task { await loadChildSummaries(c) }
 
-        if serverInfo?.hasFeature("workspaceLabels") == true,
-           let lr = try? await c.request("workspace.label.list.request", ["subscribe": [:]]) {
-            track(lr)
-            labels = (lr["payload"]?["labels"]?.arrayValue ?? []).compactMap(WorkspaceLabel.init)
-        }
-        if let cr = try? await c.request("get_daemon_config_request") { daemonConfig = cr["payload"]?["config"] }
-        await loadPlugins()
-
         // 时间线在进入 connected 后独立补齐，不阻塞全局状态和通知的事件消费。
+    }
+
+    private func loadProjectList(_ c: DaemonConnection) {
+        projectsAwaitingEnrichment = Set(projects.keys)
+        projectListTask = Task {
+            defer {
+                if connection === c {
+                    projectsAwaitingEnrichment.removeAll()
+                    projectListTask = nil
+                }
+            }
+            guard let reply = try? await c.request("project.list.request"),
+                  connection === c, !Task.isCancelled else { return }
+            var enriched = projects
+            for entry in reply["payload"]?["projects"]?.arrayValue ?? [] {
+                if let project = Project(entry), projectsAwaitingEnrichment.contains(project.id) {
+                    enriched[project.id] = project
+                }
+            }
+            projects = enriched
+        }
+    }
+
+    func schedulePluginCatalogRead() {
+        guard state == .connected, let c = connection else { return }
+        pluginCatalogTask?.cancel()
+        pluginCatalogTask = Task {
+            guard let reply = try? await c.request("plugin.list.request"),
+                  connection === c, !Task.isCancelled else { return }
+            plugins = (reply["payload"]?["plugins"]?.arrayValue ?? []).compactMap(PluginInfo.init)
+        }
+    }
+
+    private func scheduleProviderRecheck(loadSnapshot: Bool = false) {
+        guard state == .connected, let c = connection, providerRecheckTask == nil else { return }
+        providerRecheckTask = Task {
+            defer { if connection === c { providerRecheckTask = nil } }
+            // The host-wide snapshot supplies model display names even when no picker is open.
+            if loadSnapshot { await loadProviders(cwd: nil) }
+            guard connection === c, !Task.isCancelled else { return }
+            await recheckUnavailableProviders()
+        }
+    }
+
+    private func cancelPostConnectReads() {
+        projectListTask?.cancel()
+        projectListTask = nil
+        projectsAwaitingEnrichment.removeAll()
+        pluginCatalogTask?.cancel()
+        pluginCatalogTask = nil
+        providerRecheckTask?.cancel()
+        providerRecheckTask = nil
     }
 
     /// Every page of a directory. `subscribe` asks for its pushes with the first page, as the connect does; a
@@ -760,14 +811,19 @@ public final class HostStore: Identifiable {
     private func acceptWorkspace(_ workspace: Workspace) {
         guard !workspace.isBackground else { return }
         workspaces[workspace.id] = workspace
-        if let project = Project(workspace.raw), projects[project.id] == nil { projects[project.id] = project }
+        if let project = Project(workspace.raw), projects[project.id] == nil { setDirectoryProject(project, id: project.id) }
     }
 
     private func removeWorkspaceFromDirectory(_ id: String) {
         guard let workspace = workspaces.removeValue(forKey: id) else { return }
         if !workspaces.values.contains(where: { $0.projectId == workspace.projectId }) {
-            projects[workspace.projectId] = nil
+            setDirectoryProject(nil, id: workspace.projectId)
         }
+    }
+
+    private func setDirectoryProject(_ project: Project?, id: String) {
+        projectsAwaitingEnrichment.remove(id)
+        if projects[id] != project { projects[id] = project }
     }
 
     // Exact reads can return workers even while discovery excludes them. Only enrich a
@@ -914,8 +970,8 @@ public final class HostStore: Identifiable {
         case "workspace_update":
             if p["kind"]?.stringValue == "remove" {
                 if let id = p["id"]?.stringValue { removeWorkspaceFromDirectory(id) }
-                if let project = p["emptyProject"].flatMap(Project.init) { projects[project.id] = project }
-                if let id = p["removedProjectId"]?.stringValue { projects[id] = nil }
+                if let project = p["emptyProject"].flatMap(Project.init) { setDirectoryProject(project, id: project.id) }
+                if let id = p["removedProjectId"]?.stringValue { setDirectoryProject(nil, id: id) }
             } else if let w = p["workspace"].flatMap(Workspace.init) {
                 acceptWorkspace(w)
             }
@@ -924,10 +980,12 @@ public final class HostStore: Identifiable {
             if let entries = p["entries"]?.arrayValue, !entries.isEmpty { providers = entries }
         case "project.update":
             if p["kind"]?.stringValue == "remove" {
-                if let id = p["projectId"]?.stringValue { projects[id] = nil }
+                if let id = p["projectId"]?.stringValue { setDirectoryProject(nil, id: id) }
             } else if let pr = p["project"].flatMap(Project.init) {
+                // The update takes precedence even while its foreground visibility is being checked.
+                projectsAwaitingEnrichment.remove(pr.id)
                 if workspaces.values.contains(where: { $0.projectId == pr.id }) {
-                    projects[pr.id] = pr
+                    setDirectoryProject(pr, id: pr.id)
                 } else {
                     // Project upserts also carry worker-only parents. Ask the foreground directory
                     // whether this project is visible, including newly registered empty projects.
@@ -938,7 +996,7 @@ public final class HostStore: Identifiable {
                     guard connection === c, !Task.isCancelled, let payload = response?["payload"] else { return }
                     let visible = !(payload["entries"]?.arrayValue ?? []).isEmpty
                         || (payload["emptyProjects"]?.arrayValue ?? []).contains { $0["projectId"]?.stringValue == pr.id }
-                    projects[pr.id] = visible ? pr : nil
+                    setDirectoryProject(visible ? pr : nil, id: pr.id)
                 }
             }
         case "agent_stream":
@@ -1524,7 +1582,7 @@ public final class HostStore: Identifiable {
         if r["payload"]?["errorCode"]?.stringValue == "directory_not_found" { throw ActionError.rejected(String(localized: "目录不存在", bundle: .module)) }
         if let e = r["payload"]?["error"], e != .null { throw ActionError.rejected(e.stringValue ?? String(localized: "添加项目失败", bundle: .module)) }
         let p = r["payload"]?["project"].flatMap(Project.init)
-        if let p { projects[p.id] = p }
+        if let p { setDirectoryProject(p, id: p.id) }
         return p
     }
 
@@ -1545,7 +1603,7 @@ public final class HostStore: Identifiable {
             throw ActionError.rejected(p?["errorCode"]?.stringValue.flatMap { messages[$0] } ?? e.stringValue ?? String(localized: "新建目录失败", bundle: .module))
         }
         let project = p?["project"].flatMap(Project.init)
-        if let project { projects[project.id] = project }
+        if let project { setDirectoryProject(project, id: project.id) }
         return project
     }
 
@@ -1584,28 +1642,32 @@ public final class HostStore: Identifiable {
         let r = try await conn().request("project.github.clone.request", params, timeout: .seconds(300))
         if let e = r["payload"]?["error"], e != .null { throw ActionError.rejected(e.stringValue ?? String(localized: "克隆失败", bundle: .module)) }
         let project = r["payload"]?["project"].flatMap(Project.init)
-        if let project { projects[project.id] = project }
+        if let project { setDirectoryProject(project, id: project.id) }
         return project
     }
 
     /// `name` nil or empty reverts to the name derived from the directory.
     public func renameProject(_ id: String, name: String?) async throws {
-        let r = try await conn().request("project.rename.request", ["projectId": .string(id), "customName": name.flatMap { $0.isEmpty ? nil : .string($0) } ?? .null])
+        let c = try conn()
+        let r = try await c.request("project.rename.request", ["projectId": .string(id), "customName": name.flatMap { $0.isEmpty ? nil : .string($0) } ?? .null])
         if let e = r["payload"]?["error"], e != .null { throw ActionError.rejected(e.stringValue ?? e["message"]?.stringValue ?? String(localized: "重命名失败", bundle: .module)) }
+        if connection === c { projectsAwaitingEnrichment.remove(id) }
     }
 
     /// Sets the project's icon from image bytes (base64; the daemon accepts a square PNG/JPEG/GIF/WebP up to
     /// 1024×1024 and 512 KB), or back to the automatic one when `base64` is nil. Feature `projectCustomIcon`.
     public func setProjectIcon(_ id: String, base64: String?) async throws {
+        let c = try conn()
         let source: JSONValue = base64.map { ["type": "upload", "data": .string($0)] } ?? ["type": "automatic"]
-        try check(try await conn().request("project.icon.set.request", ["projectId": .string(id), "source": source]))
+        try check(try await c.request("project.icon.set.request", ["projectId": .string(id), "source": source]))
+        if connection === c { projectsAwaitingEnrichment.remove(id) }
     }
 
     /// Removes the project from Paseo (files on disk stay).
     public func removeProject(_ id: String) async throws {
         let r = try await conn().request("project.remove.request", ["projectId": .string(id)], timeout: .seconds(120))
         if let e = r["payload"]?["error"], e != .null { throw ActionError.rejected(e.stringValue ?? e["message"]?.stringValue ?? String(localized: "移除失败", bundle: .module)) }
-        projects[id] = nil
+        setDirectoryProject(nil, id: id)
     }
 
     public func renameWorkspace(_ id: String, title: String?) async throws {
@@ -1762,7 +1824,8 @@ public final class HostStore: Identifiable {
     public func loadProviders(cwd: String?) async {
         var params: [String: JSONValue] = [:]
         if let cwd { params["cwd"] = .string(cwd) }
-        guard let r = try? await connection?.request("get_providers_snapshot_request", params) else { return }
+        guard let c = connection, let r = try? await c.request("get_providers_snapshot_request", params),
+              connection === c, !Task.isCancelled else { return }
         providers = r["payload"]?["entries"]?.arrayValue ?? []
         providersCwd = cwd
     }
@@ -1840,7 +1903,7 @@ public final class HostStore: Identifiable {
             if state == .connected, let c = connection {
                 Task { await c.validateOnForeground() }
             } else { retrySoonPreservingBackoff(force: false) }
-            Task { await recheckUnavailableProviders() }
+            scheduleProviderRecheck()
         }
     }
 
