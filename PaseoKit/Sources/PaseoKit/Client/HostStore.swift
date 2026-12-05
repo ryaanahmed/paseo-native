@@ -293,6 +293,7 @@ public final class HostStore: Identifiable {
     /// Only projects that have kept their directory state since the list request began.
     @ObservationIgnored private var projectsAwaitingEnrichment: Set<String> = []
     @ObservationIgnored private var pluginCatalogTask: Task<Void, Never>?
+    @ObservationIgnored private var providerRecheckTask: Task<Void, Never>?
     /// The session directory being read again after the connection dropped pushes; cancelled with the connection.
     @ObservationIgnored private var directoryRereadTask: Task<Void, Never>?
     /// A drop arrived while a re-read was in flight, so one more read follows it.
@@ -516,6 +517,7 @@ public final class HostStore: Identifiable {
                 onConnected?()
                 loadProjectList(c)
                 schedulePluginCatalogRead()
+                scheduleProviderRecheck(loadSnapshot: true)
                 scheduleTimelineSync()
                 startHeartbeat()
                 for await message in c.events {
@@ -622,13 +624,6 @@ public final class HostStore: Identifiable {
             "notifications": true,
         ])
         track(events)
-        // Model names for every session: the composer's model picker used to load these, but on an iPhone the picker
-        // only exists inside the settings sheet, so labels fell back to raw ids ("claude-opus-5-5").
-        Task {
-            await loadProviders(cwd: nil)
-            await recheckUnavailableProviders()
-        }
-
         let workspacePages = try await directoryPages(c, request: "fetch_workspaces_request", sort: "activity_at")
         let agentPages = try await directoryPages(c, request: "fetch_agents_request", sort: "updated_at",
                                                   filter: Self.agentDirectoryFilter, activeOnly: true)
@@ -696,12 +691,25 @@ public final class HostStore: Identifiable {
         }
     }
 
+    private func scheduleProviderRecheck(loadSnapshot: Bool = false) {
+        guard state == .connected, let c = connection, providerRecheckTask == nil else { return }
+        providerRecheckTask = Task {
+            defer { if connection === c { providerRecheckTask = nil } }
+            // The host-wide snapshot supplies model display names even when no picker is open.
+            if loadSnapshot { await loadProviders(cwd: nil) }
+            guard connection === c, !Task.isCancelled else { return }
+            await recheckUnavailableProviders()
+        }
+    }
+
     private func cancelPostConnectReads() {
         projectListTask?.cancel()
         projectListTask = nil
         projectsAwaitingEnrichment.removeAll()
         pluginCatalogTask?.cancel()
         pluginCatalogTask = nil
+        providerRecheckTask?.cancel()
+        providerRecheckTask = nil
     }
 
     /// Every page of a directory. `subscribe` asks for its pushes with the first page, as the connect does; a
@@ -1816,7 +1824,8 @@ public final class HostStore: Identifiable {
     public func loadProviders(cwd: String?) async {
         var params: [String: JSONValue] = [:]
         if let cwd { params["cwd"] = .string(cwd) }
-        guard let r = try? await connection?.request("get_providers_snapshot_request", params) else { return }
+        guard let c = connection, let r = try? await c.request("get_providers_snapshot_request", params),
+              connection === c, !Task.isCancelled else { return }
         providers = r["payload"]?["entries"]?.arrayValue ?? []
         providersCwd = cwd
     }
@@ -1894,7 +1903,7 @@ public final class HostStore: Identifiable {
             if state == .connected, let c = connection {
                 Task { await c.validateOnForeground() }
             } else { retrySoonPreservingBackoff(force: false) }
-            Task { await recheckUnavailableProviders() }
+            scheduleProviderRecheck()
         }
     }
 

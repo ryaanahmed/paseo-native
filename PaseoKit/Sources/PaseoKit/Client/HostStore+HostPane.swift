@@ -328,20 +328,24 @@ extension HostStore {
     }
 
     public func refreshProviders(cwd: String?, only providerIds: [String]? = nil) async {
+        guard let c = connection else { return }
         var p: [String: JSONValue] = [:]
         if let cwd { p["cwd"] = .string(cwd) }
         if let providerIds { p["providers"] = .array(providerIds.map(JSONValue.string)) }
-        _ = try? await connection?.request("refresh_providers_snapshot_request", p)
+        _ = try? await c.request("refresh_providers_snapshot_request", p)
         try? await Task.sleep(for: .seconds(1))
+        guard connection === c, !Task.isCancelled else { return }
         await loadProviders(cwd: cwd)
     }
 
     /// The daemon caches an `unavailable` result with no expiry, so a CLI installed afterwards stays
     /// invisible until something forces a probe. Only those providers are re-probed; ready ones keep their catalog.
     public func recheckUnavailableProviders() async {
+        guard state == .connected, connection != nil, !Task.isCancelled else { return }
         let now = ContinuousClock.now
         let ids = ProviderRecheck.candidates(in: providers)
-        guard connection != nil, !ids.isEmpty, ProviderRecheck.isDue(last: lastProviderRecheck, now: now) else { return }
+        guard !ids.isEmpty, ProviderRecheck.isDue(last: lastProviderRecheck, now: now) else { return }
+        // Keep the cooldown on the host across reconnects. A probe already sent may still be running on the daemon.
         lastProviderRecheck = now
         await refreshProviders(cwd: providersCwd, only: ids)
     }

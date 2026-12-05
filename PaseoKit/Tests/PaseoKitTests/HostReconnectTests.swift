@@ -312,6 +312,34 @@ import Testing
         #expect(await transport.requests.contains("workspace.pin.set.request"))
     }
 
+    @Test func quickReconnectsShareOneAutomaticProviderRecheck() async throws {
+        let first = RetryTransport(unavailableProvider: "first")
+        let second = RetryTransport(unavailableProvider: "second")
+        let third = RetryTransport(unavailableProvider: "third")
+        let host = makeHost([first, second, third])
+        let refresh = "refresh_providers_snapshot_request"
+        defer { host.stop() }
+        host.start()
+        try await eventually { await first.requests.contains(refresh) }
+        #expect(host.state == .connected)
+        let requests = await first.requests
+        let bootstrapConfig = try #require(requests.firstIndex(of: "get_daemon_config_request"))
+        let automaticRefresh = try #require(requests.firstIndex(of: refresh))
+        #expect(bootstrapConfig < automaticRefresh)
+
+        await first.close(code: 1001, reason: "first reconnect")
+        try await eventually { host.providers.first?["label"]?.stringValue == "second" }
+        await second.close(code: 1001, reason: "second reconnect")
+        try await eventually { host.providers.first?["label"]?.stringValue == "third" }
+        #expect(host.state == .connected)
+        #expect(await first.requests.filter { $0 == refresh }.count == 1)
+        #expect(await second.requests.contains(refresh) == false)
+        #expect(await third.requests.contains(refresh) == false)
+
+        await host.refreshProviders(cwd: nil)
+        #expect(await third.requests.filter { $0 == refresh }.count == 1)
+    }
+
     @Test func manualRetryRestartsImmediatelyButPauseCannotBeBypassed() async throws {
         let driver = RetryDriver()
         let host = makeHost(driver)
@@ -543,17 +571,20 @@ private actor RetryTransport: FrameTransport {
     private let directoryFixture: Bool
     private let delayProjects: Bool
     private let delayPlugins: Bool
+    private let unavailableProvider: String?
     private var pendingProjectList: JSONValue?
     var hasPendingProjectList: Bool { pendingProjectList != nil }
     private var pendingPluginCatalog: JSONValue?
     var hasPendingPluginCatalog: Bool { pendingPluginCatalog != nil }
     private let receives: AsyncStream<Void>
     private let received: AsyncStream<Void>.Continuation
-    init(rejectBootstrap: Bool = false, directoryFixture: Bool = false, delayProjects: Bool = false, delayPlugins: Bool = false) {
+    init(rejectBootstrap: Bool = false, directoryFixture: Bool = false, delayProjects: Bool = false, delayPlugins: Bool = false,
+         unavailableProvider: String? = nil) {
         self.rejectBootstrap = rejectBootstrap
         self.directoryFixture = directoryFixture
         self.delayProjects = delayProjects
         self.delayPlugins = delayPlugins
+        self.unavailableProvider = unavailableProvider
         (receives, received) = AsyncStream.makeStream(of: Void.self)
     }
     func send(_ frame: WireFrame) async throws {
@@ -574,6 +605,12 @@ private actor RetryTransport: FrameTransport {
             }
             if type == "project.icon.get.request" {
                 push("project.icon.get.response", ["requestId": id, "icon": ["data": "AQID"]])
+                return
+            }
+            if type == "get_providers_snapshot_request", let unavailableProvider {
+                push("get_providers_snapshot_response", [
+                    "requestId": id, "entries": [["provider": "codex", "label": .string(unavailableProvider), "status": "unavailable"]],
+                ])
                 return
             }
             if directoryFixture, let payload = directoryPayload(type, request: request) {
