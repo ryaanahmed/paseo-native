@@ -143,12 +143,17 @@ enum TableClipboard {
 
     @MainActor static func copyTSV(_ text: String) {
         #if os(macOS)
-        let pb = NSPasteboard.general
-        pb.clearContents()
-        pb.setString(text, forType: .string)
-        pb.setString(text, forType: .init(tsvType))
+        copyTSV(text, to: .general)
         #else
         UIPasteboard.general.items = [[UTType.utf8PlainText.identifier: text, tsvType: text]]
         #endif
     }
+
+    #if os(macOS)
+    @MainActor static func copyTSV(_ text: String, to pb: NSPasteboard) {
+        pb.clearContents()
+        pb.setString(text, forType: .string)
+        pb.setString(text, forType: .init(tsvType))
+    }
+    #endif
 }

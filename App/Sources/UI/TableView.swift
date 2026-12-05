@@ -20,7 +20,11 @@ final class TableView: NSView, NSUserInterfaceValidations {
     private var linkTracking: NSTrackingArea?
     private var reportSelection = false
     var openLink: ((URL) -> Void)?
+    var openInApp: ((URL) -> Void)?
     var selectionChanged: ((Bool) -> Void)?
+    /// Where the table's copy actions write. A test gives it a private pasteboard.
+    var pasteboard = NSPasteboard.general
+    private var menuURL: URL?
 
     #if DEBUG
     private(set) var tallestDirtyRect: CGFloat = 0
@@ -214,7 +218,7 @@ final class TableView: NSView, NSUserInterfaceValidations {
         return string.substring(with: selection)
     }
 
-    @objc func copy(_ sender: Any?) { copy(to: .general) }
+    @objc func copy(_ sender: Any?) { copy(to: pasteboard) }
 
     func copy(to pasteboard: NSPasteboard) {
         guard let text = selectedText() else { return }
@@ -222,8 +226,76 @@ final class TableView: NSView, NSUserInterfaceValidations {
         pasteboard.setString(text, forType: .string)
     }
 
+    /// The cells the copy actions take: the whole table.
+    private var copiedCells: TableCellRange? {
+        let columns = rows.map(\.count).max() ?? 0
+        guard !rows.isEmpty, columns > 0 else { return nil }
+        return TableCellRange(anchor: .init(row: 0, column: 0), end: .init(row: rows.count - 1, column: columns - 1))
+    }
+
+    @objc func copyMarkdown(_ sender: Any?) {
+        guard let range = copiedCells else { return }
+        pasteboard.clearContents()
+        pasteboard.setString(range.markdown(from: rows), forType: .string)
+    }
+
+    @objc func copyTabSeparated(_ sender: Any?) {
+        guard let range = copiedCells else { return }
+        TableClipboard.copyTSV(range.text(from: rows), to: pasteboard)
+    }
+
+    // The menu is built when the right button is pressed, so it costs nothing before that.
+    override func menu(for event: NSEvent) -> NSMenu? {
+        contextMenu(at: convert(event.locationInWindow, from: nil))
+    }
+
+    /// A web link under the point offers what a link in reply text offers; selected text offers a copy; the
+    /// table's copy actions close the menu.
+    func contextMenu(at point: CGPoint) -> NSMenu {
+        let menu = NSMenu()
+        menuURL = nil
+        if let url = link(at: point), ["http", "https"].contains(url.scheme?.lowercased() ?? "") {
+            menuURL = url
+            if openInApp != nil {
+                menu.addItem(menuItem(String(localized: "应用内打开", bundle: AppBuild.resources), #selector(openMenuLinkInApp)))
+            }
+            menu.addItem(menuItem(String(localized: "默认浏览器打开", bundle: AppBuild.resources), #selector(openMenuLinkExternally)))
+            menu.addItem(menuItem(String(localized: "复制链接", bundle: AppBuild.resources), #selector(copyMenuLink)))
+            menu.addItem(.separator())
+        }
+        if selection != nil {
+            menu.addItem(menuItem(String(localized: "复制", bundle: AppBuild.resources), #selector(copy(_:))))
+        }
+        if copiedCells != nil {
+            menu.addItem(menuItem(String(localized: "复制为 Markdown", bundle: AppBuild.resources), #selector(copyMarkdown(_:))))
+            menu.addItem(menuItem(String(localized: "复制为表格", bundle: AppBuild.resources), #selector(copyTabSeparated(_:))))
+        }
+        return menu
+    }
+
+    private func menuItem(_ title: String, _ action: Selector) -> NSMenuItem {
+        let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
+        item.target = self
+        return item
+    }
+
+    @objc private func openMenuLinkInApp() { if let menuURL { openInApp?(menuURL) } }
+    @objc private func openMenuLinkExternally() { if let menuURL { NSWorkspace.shared.open(menuURL) } }
+    @objc private func copyMenuLink() {
+        guard let menuURL else { return }
+        pasteboard.clearContents()
+        pasteboard.setString(menuURL.absoluteString, forType: .string)
+    }
+
     func validateUserInterfaceItem(_ item: any NSValidatedUserInterfaceItem) -> Bool {
-        item.action == #selector(copy(_:)) && selection != nil
+        guard let action = item.action else { return false }
+        switch action {
+        case #selector(copy(_:)): return selection != nil
+        case #selector(copyMarkdown(_:)), #selector(copyTabSeparated(_:)): return copiedCells != nil
+        case #selector(openMenuLinkInApp): return menuURL != nil && openInApp != nil
+        case #selector(openMenuLinkExternally), #selector(copyMenuLink): return menuURL != nil
+        default: return false
+        }
     }
 }
 
@@ -235,12 +307,14 @@ struct NativeTable: NSViewRepresentable {
     @Environment(\.self) private var environment
     @Environment(\.openURL) private var openURL
     @Environment(\.findQuery) private var findQuery
+    @Environment(\.linkActions) private var links
     @Binding var selecting: Bool
 
     func makeNSView(context: Context) -> TableView { TableView() }
 
     func updateNSView(_ view: TableView, context: Context) {
         view.openLink = { openURL($0) }
+        view.openInApp = links?.openInApp
         view.selectionChanged = { selecting = $0 }
         view.update(cache: cache, section: section, rows: rows, aligns: aligns,
                     palette: ReplyPalette.current(for: environment), query: findQuery)

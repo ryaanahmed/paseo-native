@@ -235,6 +235,67 @@ import Testing
         #expect(metrics.count(of: "tableCellDraw") > 0)
     }
 
+    @Test func menuOverAWebLinkOffersItsThreeActions() async throws {
+        let mount = TableTestMount(width: 500, height: 300)
+        defer { mount.close() }
+        let text = "| Links |\n| --- |\n| See [the guide](https://example.com/guide) or `Sources/App.swift` today. |"
+        var inApp: [URL] = []
+        let links = LinkActions(open: OpenURLAction { _ in .handled }, openInApp: { inApp.append($0) })
+        mount.show(MarkdownView(text: text).linkActions(links))
+        await mount.layout()
+        let table = try #require(onlyTable(in: mount.view))
+        let pasteboard = NSPasteboard.withUniqueName()
+        defer { pasteboard.releaseGlobally() }
+        table.pasteboard = pasteboard
+        let guide = try #require(URL(string: "https://example.com/guide"))
+
+        let menu = try #require(table.menu(for: rightClick(at: textPoint(table, row: 1, at: 6), in: table)))
+        #expect(menu.items.map(\.title) == ["应用内打开", "默认浏览器打开", "复制链接", "", "复制为 Markdown", "复制为表格"])
+        for item in menu.items where !item.isSeparatorItem {
+            #expect(item.target === table)
+            #expect(table.validateUserInterfaceItem(item), "\(item.title) is enabled")
+        }
+        menu.performActionForItem(at: 0)
+        #expect(inApp == [guide])
+        menu.performActionForItem(at: 2)
+        #expect(pasteboard.string(forType: .string) == guide.absoluteString)
+
+        // A file link and plain text offer only the table's copy actions.
+        let geometry = try #require(table.geometry)
+        let file = (geometry.cells[1].text.string as NSString).range(of: "Sources").location
+        for point in [try textPoint(table, row: 1, at: file + 2), try textPoint(table, row: 0, at: 1)] {
+            let plain = try #require(table.menu(for: rightClick(at: point, in: table)))
+            #expect(plain.items.map(\.title) == ["复制为 Markdown", "复制为表格"])
+        }
+    }
+
+    @Test func menuOffersCopyForTheSelectionOrTheTable() async throws {
+        let mount = TableTestMount(width: 500, height: 300)
+        defer { mount.close() }
+        mount.show(MarkdownView(text: "| Head | Other |\n| --- | --- |\n| alpha beta | gamma |"))
+        await mount.layout()
+        let table = try #require(onlyTable(in: mount.view))
+        let pasteboard = NSPasteboard.withUniqueName()
+        defer { pasteboard.releaseGlobally() }
+        table.pasteboard = pasteboard
+        let start = try textPoint(table, row: 1, at: 0)
+
+        let whole = try #require(table.menu(for: rightClick(at: start, in: table)))
+        #expect(whole.items.map(\.title) == ["复制为 Markdown", "复制为表格"])
+        whole.performActionForItem(at: 0)
+        #expect(pasteboard.string(forType: .string) == "| Head | Other |\n| --- | --- |\n| alpha beta | gamma |")
+        whole.performActionForItem(at: 1)
+        #expect(pasteboard.string(forType: .string) == "Head\tOther\nalpha beta\tgamma")
+        #expect(pasteboard.string(forType: .init(TableClipboard.tsvType)) == "Head\tOther\nalpha beta\tgamma")
+
+        table.select(from: start, to: try textPoint(table, row: 1, at: 5))
+        let selected = try #require(table.menu(for: rightClick(at: start, in: table)))
+        #expect(selected.items.map(\.title) == ["复制", "复制为 Markdown", "复制为表格"])
+        #expect(table.validateUserInterfaceItem(selected.items[0]))
+        selected.performActionForItem(at: 0)
+        #expect(pasteboard.string(forType: .string) == "alpha")
+    }
+
     @Test func tallTableMemory() async throws {
         let mount = TableTestMount(width: 812, height: 1000)
         defer { mount.close() }
@@ -260,6 +321,13 @@ import Testing
         let x = CTLineGetOffsetForStringIndex(line.line, index, nil)
         let cell = geometry.rect(of: .init(row: row, column: 0))
         return CGPoint(x: cell.minX + 12 + x + 0.1, y: cell.midY)
+    }
+
+    private func rightClick(at point: CGPoint, in table: TableView) throws -> NSEvent {
+        let window = try #require(table.window)
+        return try #require(NSEvent.mouseEvent(with: .rightMouseDown, location: table.convert(point, to: nil),
+                                               modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber,
+                                               context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
     }
 
     private func send(_ type: NSEvent.EventType, at point: CGPoint, to table: TableView, clicks: Int = 1) throws {
