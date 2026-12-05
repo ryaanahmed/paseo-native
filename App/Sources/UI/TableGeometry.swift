@@ -193,13 +193,13 @@ struct TableGeometry: @unchecked Sendable {
                 rowEdges.append(rowEdges[row] + ceil(CGFloat(tallest) * lineHeight) + TableCellText.padding.height)
             }
         }
-        return Self(width: columnEdges.last ?? 0, fontSize: fontSize, columns: columns, columnEdges: columnEdges,
+        return Self(width: width?.rounded() ?? columnEdges.last ?? 0, fontSize: fontSize, columns: columns, columnEdges: columnEdges,
                     rowEdges: rowEdges, cells: cells, lines: lines, lineHeight: lineHeight,
                     ascent: CTFontGetAscent(font as CTFont), hasLinks: hasLinks)
     }
 
     func cell(at point: CGPoint) -> TableCellPosition? {
-        guard let row = Self.index(at: point.y, in: rowEdges),
+        guard point.x < width, let row = Self.index(at: point.y, in: rowEdges),
               let column = Self.index(at: point.x, in: columnEdges) else { return nil }
         return TableCellPosition(row: row, column: column)
     }
@@ -309,7 +309,12 @@ struct TableGeometry: @unchecked Sendable {
                 let cell = TableCellPosition(row: row, column: column)
                 let index = row * columns + column
                 let placed = lines[index]
+                guard !placed.isEmpty else { continue }
                 let top = textTop(cell, lineCount: placed.count)
+                // Fallback glyphs can overhang the font's line metrics or advance width.
+                context.saveGState()
+                context.clip(to: rect(of: cell).insetBy(dx: TableCellText.padding.width / 2,
+                                                        dy: TableCellText.padding.height / 2))
                 for (number, line) in placed.enumerated() {
                     let x = lineX(line, cell: cell, aligns: aligns)
                     let y = top + CGFloat(number) * lineHeight
@@ -331,6 +336,7 @@ struct TableGeometry: @unchecked Sendable {
                         CTLineDraw(line.line, context)
                     }
                 }
+                context.restoreGState()
             }
         }
         context.restoreGState()

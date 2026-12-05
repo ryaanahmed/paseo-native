@@ -92,6 +92,7 @@ struct ReplyPalette: @unchecked Sendable {
     /// The colours reply text draws with: the theme's text colours and the syntax colours.
     private static let knownColors: [Color] = [
         Theme.foreground, Theme.muted, Theme.surface2, Theme.accentBright,
+        Theme.border, Theme.accent, Theme.textSelection, Theme.dotWarning,
         SyntaxHighlight.keyword, SyntaxHighlight.string, SyntaxHighlight.comment, SyntaxHighlight.number, SyntaxHighlight.type,
     ]
 

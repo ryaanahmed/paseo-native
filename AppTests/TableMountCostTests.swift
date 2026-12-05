@@ -11,7 +11,7 @@ import Testing
 
 /// The study's table fixture: a short name, inline code, a sentence that wraps, bold or plain; `rows` counts
 /// the header.
-private func studyTable(columns: Int, rows: Int) -> String {
+func studyTable(columns: Int, rows: Int) -> String {
     func row(_ index: Int) -> String {
         let cells = (0..<columns).map { column -> String in
             switch column % 4 {

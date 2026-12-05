@@ -24,11 +24,11 @@ struct MarkdownView: View {
             if continuousSelection {
                 ForEach(ReplyTextSection.split(renderCache.blocks(text))) { section in
                     if section.isText { ReplyTextView(blocks: section.blocks, section: section.id) }
-                    else { view(for: section.blocks[0]) }
+                    else { view(for: section.blocks[0], section: section.id) }
                 }
             } else {
-                ForEach(Array(renderCache.blocks(text).enumerated()), id: \.offset) { _, block in
-                    view(for: block)
+                ForEach(Array(renderCache.blocks(text).enumerated()), id: \.offset) { index, block in
+                    view(for: block, section: index)
                 }
             }
         }
@@ -36,7 +36,7 @@ struct MarkdownView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    @ViewBuilder private func view(for block: MarkdownBlock) -> some View {
+    @ViewBuilder private func view(for block: MarkdownBlock, section: Int) -> some View {
         switch block {
         case .heading(let level, let s):
             inline(s).font(.ui(size: Theme.content + CGFloat(max(0, 4 - level)) * 1.5, weight: .bold))
@@ -63,7 +63,7 @@ struct MarkdownView: View {
         case .code(let lang, let code):
             CodeBlock(code: code, language: lang)
         case .table(let rows, let aligns):
-            MarkdownTable(rows: rows, aligns: aligns, measures: tableMeasures, cell: { tableCell(TableCellText.markdown($0)) })
+            table(rows: rows, aligns: aligns, section: section)
         case .rule:
             Divider()
         case .image(let alt, let url):
@@ -74,6 +74,26 @@ struct MarkdownView: View {
             else { Text(reference.marker).font(.ui(size: Theme.content)) }
         }
     }
+
+    @ViewBuilder private func table(rows: [[String]], aligns: [TextAlignment], section: Int) -> some View {
+        #if os(macOS) && DEBUG
+        if let table = Self.tableOverride {
+            table(rows, aligns, section, renderCache)
+        } else {
+            grid(rows: rows, aligns: aligns)
+        }
+        #else
+        grid(rows: rows, aligns: aligns)
+        #endif
+    }
+
+    private func grid(rows: [[String]], aligns: [TextAlignment]) -> some View {
+        MarkdownTable(rows: rows, aligns: aligns, measures: tableMeasures, cell: { tableCell(TableCellText.markdown($0)) })
+    }
+
+    #if os(macOS) && DEBUG
+    static var tableOverride: (([[String]], [TextAlignment], Int, MarkdownRenderCache) -> AnyView)?
+    #endif
 
     /// Where a table's cell sizes come from. On the Mac they are measured from each cell's text and kept with the
     /// reply's parsed Markdown; on iOS, where no test compares them with what the cells draw, each cell is asked.
@@ -987,8 +1007,7 @@ struct CodeBlock: View {
     private var tableShaped: [TableCellText.Key: TableCellText.Shaped] = [:]
     private var tableGeometries: [Int: [TableGeometry]] = [:]
 
-    // A narrow proposal can yield a geometry wider than the proposal if the columns are at their minimum.
-    // Cache by the proposed width and use the geometry's own width when AppKit places it.
+    // An ideal-width proposal arrives without a width; AppKit places it at the width it gets back.
     private var tableInputs: [Int: (rows: [[String]], widths: [CGFloat?])] = [:]
     #endif
 
