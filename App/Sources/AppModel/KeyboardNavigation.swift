@@ -3,14 +3,16 @@ import Observation
 import PaseoKit
 
 // Single-key navigation on the Mac. Outside a text field the window is in nav mode: single keys move through
-// the app (i Inbox, s Seats, j/k rows, J/K the next session with something new). In a text field, a sheet, a
-// popover or a control that takes the arrow keys it is in text mode, and every key goes where it went before.
+// the app (i Inbox, s Seats, j/k rows, J/K the next session with something new, Tab the next pane). In a text
+// field, a sheet, a popover or a control that takes the arrow keys it is in text mode, and every key goes where it
+// went before. The Inbox is one pane that shows its index or one conversation, the reader, each with its own keys.
 // `NavKeys.action` decides what a key does from the mode, the focused pane and the page in front; the store
 // below holds the focused pane and each list's highlighted row; `AppModel.performNav` carries an action out.
 
-/// Where nav mode's keys go: the sidebar's session list, or the page in the detail column.
+/// Where nav mode's keys go: the sidebar's session list, or the page in the detail column. The right pane (changes
+/// and files) takes the keys only as its own list: while it has them the window is in text mode.
 enum NavPane: Equatable {
-    case sidebar, main
+    case sidebar, main, right
 }
 
 /// Whether a key may be a nav key: in a text field (or anything else that owns input) it never is.
@@ -18,14 +20,15 @@ enum NavMode: Equatable {
     case nav, text
 }
 
-/// The page in the detail column, as far as the keys care.
+/// The page in the detail column, as far as the keys care. `inbox` is the Inbox's index; `inboxReader` is the
+/// Inbox showing one conversation, or the new message form, in place of the index.
 enum NavMainPage: Equatable {
-    case timeline, inbox, seats, other
+    case timeline, inbox, inboxReader, seats, other
 }
 
-/// The lists that draw a highlighted row.
+/// The lists that draw a highlighted row. `inboxMessages` is the reader's messages.
 enum NavList: String {
-    case sidebar, inbox, seats
+    case sidebar, inbox, inboxMessages, seats
 }
 
 /// One key press as the key table reads it.
@@ -41,6 +44,8 @@ struct NavKeyPress: Equatable {
     static let escapeKeyCode: UInt16 = 53
     static let returnKeyCode: UInt16 = 36
     static let enterKeyCode: UInt16 = 76
+    static let tabKeyCode: UInt16 = 48
+    static let spaceKeyCode: UInt16 = 49
     static let downKeyCode: UInt16 = 125
     static let upKeyCode: UInt16 = 126
 }
@@ -49,16 +54,31 @@ struct NavKeyPress: Equatable {
 enum NavAction: Equatable {
     case openInbox
     case openSeats
-    /// Moves the focused list's highlight by this many rows.
+    /// Moves the focused list's highlight by this many rows; in the reader, by messages.
     case move(Int)
-    /// Scrolls the session's timeline.
+    /// Scrolls the session's timeline, or the reader.
     case scroll(TimelineKeyScrolls.Move)
-    /// The top and the bottom of the main pane: its first and last row, or the timeline's top and newest message.
+    /// The top and the bottom of the main pane: its first and last row or message, or the timeline's top and newest
+    /// message.
     case first
     case last
     /// Opens the highlighted row, as a click on it does.
     case activate
     case focus(NavPane)
+    /// Tab (+1) and Shift+Tab (-1): the next or previous pane that is shown.
+    case cyclePane(Int)
+    /// `/` in the index: the keyboard goes to the filter.
+    case filterIndex
+    /// Switches the index between the open conversations and Done.
+    case toggleDone
+    /// n and p in the reader: the next or previous conversation in the index's order.
+    case nextConversation(Int)
+    /// u in the reader: back to the index, with the conversation highlighted.
+    case backToIndex
+    /// A number in the reader: answers the open card's option at once.
+    case answer(Int)
+    /// e in the reader: closes the conversation and returns to the index.
+    case archive
     /// Opens the next (+1) or previous (-1) session in the sidebar that has something new for him.
     case nextAttention(Int)
     /// The last `nextAttention` again.
@@ -75,6 +95,8 @@ enum NavKeys {
     static let lineStep: CGFloat = 60
     /// How many rows Ctrl+D and Ctrl+U move in a list; Ctrl+F and Ctrl+B move twice as many.
     static let halfPageRows = 5
+    /// How far Space pages the reader: most of its height, so the line read last stays in view.
+    static let readerPage: CGFloat = 0.9
 
     /// The key table. Nil leaves the key to whatever had it before: everything in text mode but Esc, anything with
     /// ⌘ or ⌥ held, and Ctrl with anything but D, U, F and B.
@@ -84,6 +106,8 @@ enum NavKeys {
             return key.keyCode == NavKeyPress.escapeKeyCode && !key.control && !key.shift ? .leaveText : nil
         }
         let lists = main == .inbox || main == .seats
+        // The reader's own keys answer only while the main pane has the keys.
+        let reader = main == .inboxReader && pane == .main
 
         // Paging in the main pane, the only keys taken with Ctrl held.
         if key.control {
@@ -96,13 +120,17 @@ enum NavKeys {
             case "b": pages = -1
             default: return nil
             }
-            if main == .timeline { return .scroll(.pages(pages)) }
+            if main == .timeline || main == .inboxReader { return .scroll(.pages(pages)) }
             if lists { return .move(Int(pages * 2) * halfPageRows) }
             return nil
         }
 
         // Keys named by their code, where the characters are a control or function character.
         switch key.keyCode {
+        case NavKeyPress.tabKeyCode:
+            return .cyclePane(key.shift ? -1 : 1)
+        case NavKeyPress.spaceKeyCode:
+            return reader ? .scroll(.pages(key.shift ? -readerPage : readerPage)) : nil
         case NavKeyPress.downKeyCode, NavKeyPress.upKeyCode:
             if key.shift { return nil }
             return row(key.keyCode == NavKeyPress.downKeyCode ? 1 : -1, pane: pane, main: main)
@@ -125,19 +153,40 @@ enum NavKeys {
         case "J": return .nextAttention(1)
         case "K": return .nextAttention(-1)
         case ".": return .repeatJump
-        case "r": return main == .timeline || main == .inbox ? .reply : nil
+        case "r": return main == .timeline || main == .inboxReader ? .reply : nil
         case "g": return main == .other ? nil : .first
         case "G": return main == .other ? nil : .last
         case "?": return .showShortcuts
-        default: return nil
+        default: break
         }
+
+        // The Inbox's index and its reader.
+        if main == .inbox {
+            switch key.characters {
+            case "o": return pane == .main ? .activate : nil
+            case "/": return .filterIndex
+            case "d": return .toggleDone
+            default: return nil
+            }
+        }
+        if main == .inboxReader {
+            switch key.characters {
+            case "u": return .backToIndex
+            case "n": return reader ? .nextConversation(1) : nil
+            case "p": return reader ? .nextConversation(-1) : nil
+            case "e": return reader ? .archive : nil
+            case "1", "2", "3", "4", "5", "6", "7", "8", "9": return reader ? .answer(Int(key.characters)!) : nil
+            default: return nil
+            }
+        }
+        return nil
     }
 
     /// j and k, Down and Up: a row in the sidebar or a list, a few lines in a timeline.
     private static func row(_ delta: Int, pane: NavPane, main: NavMainPage) -> NavAction? {
         if pane == .sidebar { return .move(delta) }
         switch main {
-        case .inbox, .seats: return .move(delta)
+        case .inbox, .inboxReader, .seats: return .move(delta)
         case .timeline: return .scroll(.points(CGFloat(delta) * lineStep))
         case .other: return nil
         }
@@ -147,17 +196,26 @@ enum NavKeys {
     /// boxes are text views, which the window's own test finds; the message pane takes only number keys.
     static func controlHoldsKeys(_ focus: InboxFocus?) -> Bool {
         switch focus {
-        case nil, .messages, .text, .subject: false
+        case nil, .text, .subject: false
         case .to, .send, .delivery, .closeAfterSending, .discuss, .done, .option: true
         }
     }
 
     /// The highlight moved by `delta` rows within `ids`, stopping at either end. With no highlight, or one no
-    /// longer listed, a move starts at the first row.
-    static func moved(from current: String?, in ids: [String], by delta: Int) -> String? {
+    /// longer listed, a move starts at `start`: the first row unless the list says otherwise.
+    static func moved(from current: String?, in ids: [String], by delta: Int, start: String? = nil) -> String? {
         guard !ids.isEmpty else { return nil }
-        guard let current, let index = ids.firstIndex(of: current) else { return ids[0] }
+        guard let current, let index = ids.firstIndex(of: current) else { return start ?? ids[0] }
         return ids[min(max(index + delta, 0), ids.count - 1)]
+    }
+
+    /// The pane Tab (+1) or Shift+Tab (-1) moves to among those shown, wrapping around. A pane that is not shown
+    /// counts as the main pane.
+    static func nextPane(from current: NavPane, shown: [NavPane], direction: Int) -> NavPane {
+        guard !shown.isEmpty else { return current }
+        let at = shown.firstIndex(of: current) ?? shown.firstIndex(of: .main) ?? 0
+        let n = shown.count
+        return shown[((at + direction) % n + n) % n]
     }
 }
 
@@ -186,7 +244,15 @@ struct TimelineKeyTarget {
     var pane = NavPane.main
     var sidebarRow: NavSidebarRow?
     var inboxRow: String?
+    /// The reader's highlighted message, by message id.
+    var messageRow: String?
     var seatRow: String?
+
+    /// The conversations n and p walk: the index's conversations as it listed them when the reader opened, so a
+    /// conversation he answers keeps its place while he works down the list.
+    @ObservationIgnored var readerOrder: [String] = []
+    /// The reader on screen takes Space and the paging keys.
+    @ObservationIgnored private(set) var readerScrolls: TimelineKeyScrolls?
 
     /// The direction of the last J or K, for `.`.
     @ObservationIgnored var lastJump: Int?
@@ -207,11 +273,19 @@ struct TimelineKeyTarget {
 
     func timeline(_ ref: AgentRef) -> TimelineKeyTarget? { timelines[ref] }
 
+    /// The Inbox's reader came on screen, or went away; a later reader may have taken its place.
+    func showReader(_ scrolls: TimelineKeyScrolls) { readerScrolls = scrolls }
+
+    func hideReader(_ scrolls: TimelineKeyScrolls) {
+        if readerScrolls === scrolls { readerScrolls = nil }
+    }
+
     /// The row a list draws as highlighted: only the focused pane's list shows one.
     func highlighted(_ list: NavList, page: NavMainPage) -> String? {
         switch list {
         case .sidebar: pane == .sidebar ? sidebarRow?.id : nil
         case .inbox: pane == .main && page == .inbox ? inboxRow : nil
+        case .inboxMessages: pane == .main && page == .inboxReader ? messageRow : nil
         case .seats: pane == .main && page == .seats ? seatRow : nil
         }
     }
@@ -245,17 +319,6 @@ struct TimelineKeyTarget {
             }
         }
         return result
-    }
-
-    /// The Inbox list's rows in the order it draws them: waiting on him, his sessions' questions, waiting on seats,
-    /// discussions, and the closed ones while they are shown.
-    static func inboxRows(_ groups: InboxGroups, showClosed: Bool) -> [String] {
-        var ids = groups.waitingOnYou.map { "c:" + $0.id }
-        ids += groups.prompts.map { "p:" + $0.id }
-        ids += groups.waitingOnSeats.map { "c:" + $0.id }
-        ids += groups.discussions.map { "d:" + $0.id }
-        if showClosed { ids += groups.closed.map { "c:" + $0.id } }
-        return ids
     }
 
     /// The sessions with something new for him, in sidebar order: each group's rows in turn, and each row's unread

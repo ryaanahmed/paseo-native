@@ -66,9 +66,9 @@ actor SwitchingInboxPlugin: InboxTransport {
                  "messages": .array((1...count).map { message(id, $0) })])
     }
 
-    /// The conversation's scroll view: the one right of the list pane.
+    /// The conversation's scroll view: the tallest one, as the reply box's is at most 200 points.
     static func conversationScroll(in view: NSView) -> NSScrollView? {
-        InboxConversationTests.scrollViews(in: view).first { $0.convert($0.bounds, to: nil).minX > 300 }
+        InboxConversationTests.scrollViews(in: view).max { $0.frame.height < $1.frame.height }
     }
 
     /// What a failed opening looked like, or nil when rows show and the newest message's bottom is in view.

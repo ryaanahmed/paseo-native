@@ -54,6 +54,8 @@ private struct NavRowOutline: View {
 struct NavListFollower: View {
     let list: NavList
     let proxy: ScrollViewProxy
+    /// Where the row lands; nil scrolls it just into view.
+    var anchor: UnitPoint? = nil
     @Environment(AppModel.self) private var model
 
     var body: some View {
@@ -61,7 +63,7 @@ struct NavListFollower: View {
         Color.clear
             .onChange(of: model.keyboard.highlighted(list, page: model.navMainPage)) { _, id in
                 guard let id else { return }
-                proxy.scrollTo(KeyboardNavigation.scrollID(list, id))
+                proxy.scrollTo(KeyboardNavigation.scrollID(list, id), anchor: anchor)
             }
         #else
         Color.clear

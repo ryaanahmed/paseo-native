@@ -319,7 +319,8 @@ private struct MacPanes<Sidebar: View, Main: View>: View {
             PaneDivider(.horizontal)
             HStack(spacing: 0) {
                 if sidebarShown {
-                    sidebar.frame(width: sidebarWidth)
+                    // Tab moves the keys to the sidebar while it is shown.
+                    sidebar.frame(width: sidebarWidth).background(NavPaneAnchor(pane: .sidebar))
                     PaneResizeHandle(width: $sidebarWidth, range: 240...420, column: .leading) {}
                 }
                 // Zed's editor background; without it dark mode shows the system window grey beside Zed's colours.

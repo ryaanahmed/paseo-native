@@ -16,9 +16,14 @@ import Testing
     static let escape = key("\u{1b}", code: NavKeyPress.escapeKeyCode)
 
     /// Every key the table names, with Shift where the key is a capital or `?`.
-    static let allKeys: [NavKeyPress] = ["i", "s", "j", "k", "h", "l", "r", "g", "."].map { key($0) }
+    static let tab = key("\t", code: NavKeyPress.tabKeyCode)
+    static let backTab = key("\u{19}", code: NavKeyPress.tabKeyCode, shift: true)
+    static let space = key(" ", code: NavKeyPress.spaceKeyCode)
+
+    static let allKeys: [NavKeyPress] = ["i", "s", "j", "k", "h", "l", "r", "g", ".", "o", "/", "d", "n", "p", "u", "e", "1", "9"]
+        .map { key($0) }
         + ["J", "K", "G", "?"].map { key($0, shift: true) }
-        + [down, up, enter, escape]
+        + [down, up, enter, escape, tab, backTab, space]
         + ["d", "u", "f", "b"].map { key($0, control: true) }
 
     struct Row: CustomStringConvertible {
@@ -64,7 +69,8 @@ import Testing
         row(key("."), .main, .inbox, .repeatJump),
         // r: the reply of what is shown, where there is one.
         row(key("r"), .main, .timeline, .reply),
-        row(key("r"), .sidebar, .inbox, .reply),
+        row(key("r"), .sidebar, .inboxReader, .reply),
+        row(key("r"), .main, .inbox, nil),
         row(key("r"), .main, .seats, nil),
         // g and G: the main pane's ends, whichever pane has the keys.
         row(key("g"), .main, .timeline, .first),
@@ -98,8 +104,8 @@ import Testing
 
     @Test func textModeTakesOnlyEsc() {
         for key in Self.allKeys {
-            for pane in [NavPane.sidebar, .main] {
-                for main in [NavMainPage.timeline, .inbox, .seats, .other] {
+            for pane in [NavPane.sidebar, .main, .right] {
+                for main in [NavMainPage.timeline, .inbox, .inboxReader, .seats, .other] {
                     let expected: NavAction? = key == Self.escape ? .leaveText : nil
                     #expect(NavKeys.action(key, mode: .text, pane: pane, main: main) == expected, "\(key.characters)")
                 }
@@ -249,7 +255,7 @@ import Testing
         #expect(keys.highlighted(.inbox, page: .inbox) == nil)
     }
 
-    @Test func inboxRowsInTheListsOrder() throws {
+    @Test func inboxRowsInTheIndexsOrder() throws {
         func conversation(_ id: String, _ state: String) throws -> InboxConversation {
             try #require(InboxConversation(try JSONValue.parse(#"{"id":"\#(id)","kind":"mail","subject":"s","seat":"Engine","state":"\#(state)"}"#)))
         }
@@ -257,8 +263,8 @@ import Testing
         groups.waitingOnYou = [try conversation("w1", "waiting_on_you")]
         groups.waitingOnSeats = [try conversation("s1", "waiting_on_seat")]
         groups.closed = [try conversation("x1", "closed")]
-        #expect(KeyboardNavigation.inboxRows(groups, showClosed: false) == ["c:w1", "c:s1"])
-        #expect(KeyboardNavigation.inboxRows(groups, showClosed: true) == ["c:w1", "c:s1", "c:x1"])
+        #expect(InboxIndex.make(groups, done: false, filter: "").ids == ["c:w1", "c:s1"])
+        #expect(InboxIndex.make(groups, done: true, filter: "").ids == ["c:x1"])
     }
 }
 

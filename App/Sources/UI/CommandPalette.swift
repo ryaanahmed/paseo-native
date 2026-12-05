@@ -368,6 +368,7 @@ struct ShortcutsHelpView: View {
             ("j / k  ↓ / ↑", String(localized: "Next / previous row; in a session, scroll a few lines", bundle: AppBuild.resources)),
             ("↩", String(localized: "Open the highlighted row", bundle: AppBuild.resources)),
             ("h / l", String(localized: "Move the keys to the sidebar / the main pane", bundle: AppBuild.resources)),
+            ("⇥ / ⇧⇥", String(localized: "Next / previous pane: sidebar, main pane, changes and files", bundle: AppBuild.resources)),
             ("J / K", String(localized: "Open the next / previous session with something new", bundle: AppBuild.resources)),
             (".", String(localized: "Repeat the last J or K", bundle: AppBuild.resources)),
             ("r", String(localized: "Reply: the session's composer or the card's reply box", bundle: AppBuild.resources)),
@@ -376,6 +377,17 @@ struct ShortcutsHelpView: View {
             ("⌃F / ⌃B", String(localized: "A page down / up", bundle: AppBuild.resources)),
             ("Esc", String(localized: "Leave a text field", bundle: AppBuild.resources)),
             ("?", String(localized: "This list", bundle: AppBuild.resources)),
+        ]), (String(localized: "In the Inbox", bundle: AppBuild.resources), [
+            ("j / k", String(localized: "Next / previous conversation; in a conversation, message", bundle: AppBuild.resources)),
+            ("↩ / o", String(localized: "Open the highlighted conversation", bundle: AppBuild.resources)),
+            ("g g / G", String(localized: "First / last", bundle: AppBuild.resources)),
+            ("/", String(localized: "Filter the list; Esc clears the filter", bundle: AppBuild.resources)),
+            ("d", String(localized: "Switch between the open conversations and Done", bundle: AppBuild.resources)),
+            ("n / p", String(localized: "Next / previous conversation without leaving it", bundle: AppBuild.resources)),
+            ("u", String(localized: "Back to the list", bundle: AppBuild.resources)),
+            ("1…9", String(localized: "Answer the card's option at once", bundle: AppBuild.resources)),
+            ("e", String(localized: "Close the conversation into Done", bundle: AppBuild.resources)),
+            ("Space / ⇧Space", String(localized: "Page down / up", bundle: AppBuild.resources)),
         ])]
         #else
         return []

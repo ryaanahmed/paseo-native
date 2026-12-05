@@ -8,6 +8,8 @@ import PaseoKit
 extension Notification.Name {
     /// The open Inbox conversation puts the keyboard in its reply box.
     static let focusInboxReply = Notification.Name("paseo.focusInboxReply")
+    /// The Inbox's index puts the keyboard in its filter.
+    static let focusInboxFilter = Notification.Name("paseo.focusInboxFilter")
 }
 
 extension AppModel {
@@ -15,7 +17,7 @@ extension AppModel {
     var navMainPage: NavMainPage {
         switch destination {
         case .agent: .timeline
-        case .inbox: inbox.isShown ? .inbox : .other
+        case .inbox: inbox.isShown ? (inbox.selection == nil ? .inbox : .inboxReader) : .other
         case .seats: inbox.isShown ? .seats : .other
         default: .other
         }
@@ -37,7 +39,7 @@ extension AppModel {
         case .move(let delta):
             moveHighlight(by: delta)
         case .scroll(let move):
-            shownTimeline?.scrolls.request(move)
+            if navMainPage == .inboxReader { keys.readerScrolls?.request(move) } else { shownTimeline?.scrolls.request(move) }
         case .first, .last:
             let last = action == .last
             switch navMainPage {
@@ -46,6 +48,9 @@ extension AppModel {
             case .inbox:
                 let rows = navInboxRows
                 keys.inboxRow = last ? rows.last : rows.first
+            case .inboxReader:
+                let messages = inbox.open?.messages ?? []
+                keys.messageRow = last ? messages.last?.id : messages.first?.id
             case .seats:
                 let rows = seatsPage.cards.map(\.id)
                 keys.seatRow = last ? rows.last : rows.first
@@ -61,7 +66,7 @@ extension AppModel {
                 let rows = navSidebarRows
                 keys.sidebarRow = rows.first { !$0.isChild && (navRowIsSelected($0) || destination == .agent($0.ref)) }
                     ?? rows.first { $0.id == keys.sidebarRow?.id } ?? rows.first
-            } else if navMainPage == .inbox, keys.inboxRow == nil {
+            } else if navMainPage == .inbox, !(keys.inboxRow.map({ navInboxRows.contains($0) }) ?? false) {
                 keys.inboxRow = defaultInboxRow()
             } else if navMainPage == .seats, keys.seatRow == nil {
                 keys.seatRow = seatsPage.cards.first?.id
@@ -75,9 +80,33 @@ extension AppModel {
             keys.pane = .main
             switch navMainPage {
             case .timeline: NotificationCenter.default.post(name: .focusComposer, object: nil)
-            case .inbox: if case .conversation = inbox.selection { NotificationCenter.default.post(name: .focusInboxReply, object: nil) }
+            case .inboxReader: if case .conversation = inbox.selection { NotificationCenter.default.post(name: .focusInboxReply, object: nil) }
             default: break
             }
+        case .cyclePane(let direction):
+            // The window's key monitor moves the keyboard into and out of the right pane; here the shown panes
+            // are the sidebar and the main pane.
+            performNav(.focus(NavKeys.nextPane(from: keys.pane, shown: [.sidebar, .main], direction: direction)))
+        case .filterIndex:
+            keys.pane = .main
+            NotificationCenter.default.post(name: .focusInboxFilter, object: nil)
+        case .toggleDone:
+            inbox.showDone.toggle()
+            keys.pane = .main
+            // The rows change with the next derivation; the first j or k starts at the top.
+            keys.inboxRow = nil
+        case .nextConversation(let direction):
+            guard case .conversation(let id) = inbox.selection,
+                  let next = InboxIndex.step(from: id, in: keys.readerOrder, by: direction) else { return }
+            openInboxConversation(next, order: keys.readerOrder)
+        case .backToIndex:
+            keys.pane = .main
+            if case .conversation(let id) = inbox.selection { keys.inboxRow = "c:" + id }
+            inbox.showIndex()
+        case .answer(let option):
+            answerInboxCard(option)
+        case .archive:
+            archiveInboxConversation()
         case .showShortcuts:
             NotificationCenter.default.post(name: .showShortcuts, object: nil)
         case .leaveText:
@@ -99,7 +128,7 @@ extension AppModel {
         }
     }
 
-    var navInboxRows: [String] { KeyboardNavigation.inboxRows(inboxGroups, showClosed: inbox.showClosed) }
+    var navInboxRows: [String] { inboxGroups.index.ids }
 
     /// The sidebar's test for its selected row: a workspace row while any of its tabs is shown, a session without a
     /// workspace while it is shown.
@@ -134,6 +163,10 @@ extension AppModel {
         }
         switch navMainPage {
         case .inbox: keys.inboxRow = NavKeys.moved(from: keys.inboxRow, in: navInboxRows, by: delta)
+        case .inboxReader:
+            // The reader opens at the newest message, so the first j or k starts there.
+            let ids = (inbox.open?.messages ?? []).map(\.id)
+            keys.messageRow = NavKeys.moved(from: keys.messageRow, in: ids, by: delta, start: ids.last)
         case .seats: keys.seatRow = NavKeys.moved(from: keys.seatRow, in: seatsPage.cards.map(\.id), by: delta)
         case .timeline, .other: break
         }
@@ -155,22 +188,12 @@ extension AppModel {
         }
         switch navMainPage {
         case .inbox:
-            guard let id = keys.inboxRow else { return }
-            let groups = inboxGroups
-            if id.hasPrefix("c:") {
-                let conversation = String(id.dropFirst(2))
-                Task { await inbox.select(conversation, client: inboxClient()) }
-            } else if id.hasPrefix("p:"), let prompt = groups.prompts.first(where: { "p:" + $0.id == id }) {
-                open(prompt.ref)
-                revealDetail += 1
-            } else if id.hasPrefix("d:"), let discussion = groups.discussions.first(where: { "d:" + $0.id == id }) {
-                open(discussion.ref)
-                revealDetail += 1
-            }
+            guard let id = keys.inboxRow, let row = inboxGroups.index.rows.first(where: { $0.id == id }) else { return }
+            openInboxRow(row)
         case .seats:
             guard let card = seatsPage.cards.first(where: { $0.id == keys.seatRow }) else { return }
             openSeatSession(card)
-        case .timeline, .other:
+        case .timeline, .inboxReader, .other:
             break
         }
     }
