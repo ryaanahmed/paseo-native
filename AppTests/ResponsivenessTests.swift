@@ -96,8 +96,11 @@ import Testing
         let window = offscreenWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 700), styleMask: [.borderless])
         window.isReleasedWhenClosed = false
         defer { window.close() }
+        // The retired SwiftUI text view is laid out on 300 lines only: at 12,000 lines its layout
+        // alone took 1,779 seconds on a quiet Mac, and the figure is a baseline, not a product path.
+        let oldSample = legacyNumbered(source.split(separator: "\n").prefix(300).joined(separator: "\n"))
         let oldView = NSHostingView(rootView: ScrollView([.vertical, .horizontal]) {
-            Text(old).font(.system(size: Theme.code, design: .monospaced)).textSelection(.enabled).padding(14)
+            Text(oldSample).font(.system(size: Theme.code, design: .monospaced)).textSelection(.enabled).padding(14)
         })
         oldView.sizingOptions = []
         let oldLayout = clock.measure {
@@ -151,7 +154,7 @@ import Testing
             .offsetBy(dx: native.textContainerOrigin.x, dy: native.textContainerOrigin.y)
         #expect(targetRect.intersects(native.visibleRect))
         #expect(native.selectedRange() == selected)
-        print("RESPONSIVENESS file12000 oldPrepare=\(oldPrepare) oldLayout=\(oldLayout) newPrepareBackground=\(prepareCPU) awaitWall=\(prepare) newLayout=\(layout)")
+        print("RESPONSIVENESS file12000 oldPrepare=\(oldPrepare) oldLayout300=\(oldLayout) newPrepareBackground=\(prepareCPU) awaitWall=\(prepare) newLayout=\(layout)")
     }
 
 
