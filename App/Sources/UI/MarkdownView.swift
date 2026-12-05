@@ -63,7 +63,7 @@ struct MarkdownView: View {
         case .code(let lang, let code):
             CodeBlock(code: code, language: lang)
         case .table(let rows, let aligns):
-            MarkdownTable(rows: rows, aligns: aligns, measures: tableMeasures, cell: { inline(TableCellText.markdown($0)) })
+            MarkdownTable(rows: rows, aligns: aligns, measures: tableMeasures, cell: { tableCell(TableCellText.markdown($0)) })
         case .rule:
             Divider()
         case .image(let alt, let url):
@@ -85,8 +85,31 @@ struct MarkdownView: View {
         #endif
     }
 
+    #if DEBUG
+    /// Set by a test: every table cell is built the full way, as one with a web link is.
+    static var fullTableCells = false
+    #endif
+
     private func inline(_ s: String) -> some View {
-        HoverableMarkdownText(attributed: renderCache.inline(s, query: findQuery) {
+        HoverableMarkdownText(attributed: attributed(s)).equatable()
+    }
+
+    /// A table cell's text. A cell with a web link gets the link's hover preview, keyboard access, context menu
+    /// and VoiceOver actions; a cell without one is plain text, which has none of those to give, and costs a
+    /// table of hundreds of cells far less to mount. File and command links open on a click in both.
+    @ViewBuilder private func tableCell(_ s: String) -> some View {
+        let text = attributed(s)
+        #if DEBUG
+        let full = Self.fullTableCells || !HoverableMarkdownText.webURLs(in: text).isEmpty
+        #else
+        let full = !HoverableMarkdownText.webURLs(in: text).isEmpty
+        #endif
+        if full { HoverableMarkdownText(attributed: text).equatable() }
+        else { PlainMarkdownText(attributed: text).equatable() }
+    }
+
+    private func attributed(_ s: String) -> AttributedString {
+        renderCache.inline(s, query: findQuery) {
             var attributed = InlineMarkdown.parse(s)
             FileLink.annotate(&attributed)
             // Keep links recognizable without relying on color alone.
@@ -95,8 +118,7 @@ struct MarkdownView: View {
             }
             highlight(&attributed, findQuery)
             return attributed
-        })
-        .equatable()
+        }
     }
 }
 
@@ -139,7 +161,11 @@ private struct HoverableMarkdownText: View, Equatable {
 
     nonisolated static func == (a: Self, b: Self) -> Bool { a.attributed == b.attributed }
 
-    private var text: Text {
+    private var text: Text { Self.text(attributed) }
+
+    /// One `Text` per attribute run, web links marked for the renderer. A cell's text is built this way with or
+    /// without a web link, so both draw the same pixels.
+    static func text(_ attributed: AttributedString) -> Text {
         attributed.runs.reduce(Text("")) { result, run in
             let part = Text(AttributedString(attributed[run.range]))
             if let url = run.link, ["http", "https"].contains(url.scheme?.lowercased() ?? "") {
@@ -149,7 +175,10 @@ private struct HoverableMarkdownText: View, Equatable {
         }
     }
 
-    private var webURLs: [URL] {
+    private var webURLs: [URL] { Self.webURLs(in: attributed) }
+
+    /// The text's distinct web links, in order: what the hover preview, the menu and VoiceOver offer.
+    static func webURLs(in attributed: AttributedString) -> [URL] {
         var seen = Set<URL>()
         return attributed.runs.compactMap { run in
             guard let url = run.link, ["http", "https"].contains(url.scheme?.lowercased() ?? ""),
@@ -278,6 +307,36 @@ private struct HoverableMarkdownText: View, Equatable {
         keyboardPresentation = true
         presented = true
         return .handled
+    }
+}
+
+/// Draws text run by run, as `WebLinkRenderer` does, recording nothing.
+private struct RunRenderer: TextRenderer {
+    func draw(layout: Text.Layout, in context: inout GraphicsContext) {
+        for line in layout {
+            for run in line { context.draw(run) }
+        }
+    }
+}
+
+/// Text with no web link: native and selectable, its file and command links opened by a click through the
+/// environment as any text's are. It is what `HoverableMarkdownText` is for such text, without the parts that
+/// act only on a web link (focus, keys, hover, popover, VoiceOver actions) and their state. Equal while its text
+/// is equal.
+private struct PlainMarkdownText: View, Equatable {
+    let attributed: AttributedString
+
+    var body: some View {
+        #if DEBUG
+        let _ = TimelineScrollMetrics.active?.count("markdownTextBody")
+        #endif
+        #if os(macOS)
+        HoverableMarkdownText.text(attributed).textRenderer(RunRenderer())
+            // The same empty menu `HoverableMarkdownText` has without a web link, so a right click does what it did.
+            .contextMenu { ForEach([URL](), id: \.self) { _ in EmptyView() } }
+        #else
+        Text(attributed)
+        #endif
     }
 }
 
