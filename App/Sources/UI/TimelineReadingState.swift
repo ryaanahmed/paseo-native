@@ -78,6 +78,8 @@ struct TimelineHold: Equatable {
     var offset: CGFloat = 0
     var height: CGFloat = 0
     var contentHeight: CGFloat = 0
+    /// The display whose first geometry this viewport already reported.
+    var openGeometry: SessionOpenPhases.Display?
     /// The edge check a scroll's rest schedules, or an edge button's extension; one at a time,
     /// cancelled by a scroll that starts and when the view goes.
     var restCheck: Task<Void, Never>?

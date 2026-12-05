@@ -12,13 +12,17 @@ public struct PaseoApp: App {
     static let mainWindowId = "main"
 
     public init() {
+        #if os(macOS)
+        let entry = SuspendingClock.now
+        if !AppDefaults.isTesting {
+            StallRecorder.shared.beginLaunch(at: entry)
+            StallRecorder.shared.start(at: entry)
+        }
+        #endif
         AppFont.registerRenderingDefaults()
         AppBuild.prepareDevelopmentPreferences()
         #if os(macOS)
-        if !AppDefaults.isTesting {
-            StallRecorder.shared.start()
-            StallRecorder.shared.observeUserEvents()
-        }
+        if !AppDefaults.isTesting { StallRecorder.shared.observeUserEvents() }
         #endif
         #if DEBUG
         let model = AppDefaults.isTesting ? AppModel(testHosts: []) : AppModel()

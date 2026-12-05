@@ -69,8 +69,10 @@ public actor DaemonConnection {
     private struct PendingRequest {
         let type: String
         let continuation: CheckedContinuation<JSONValue, Error>
+        let open: SessionOpenPhases.Request?
     }
     private var pending: [String: PendingRequest] = [:]
+    private var pendingOpenResponses = 0
     /// Streaming RPCs: `….update` messages sharing the request id before the final response.
     private var updateHandlers: [String: @Sendable (JSONValue) -> Void] = [:]
     private func isResponse(_ type: String, status: String?, to request: String) -> Bool {
@@ -266,8 +268,17 @@ public actor DaemonConnection {
     public func request(_ type: String, _ params: [String: JSONValue] = [:], timeout: Duration = .seconds(60),
                         onUpdate: (@Sendable (JSONValue) -> Void)? = nil, requestId: String? = nil,
                         afterSend: (@Sendable () async throws -> Void)? = nil) async throws -> JSONValue {
+        try await request(type, params, timeout: timeout, open: nil, onUpdate: onUpdate,
+                          requestId: requestId, afterSend: afterSend)
+    }
+
+    func request(_ type: String, _ params: [String: JSONValue], timeout: Duration, open: SessionOpenPhases.Request?,
+                 onUpdate: (@Sendable (JSONValue) -> Void)? = nil, requestId: String? = nil,
+                 afterSend: (@Sendable () async throws -> Void)? = nil) async throws -> JSONValue {
         try Task.checkCancellation()
         if let closedReason { throw DaemonConnectionError.closed(closedReason) }
+        if open != nil { pendingOpenResponses += 1 }
+        defer { if open != nil { pendingOpenResponses -= 1 } }
         let requestId = requestId ?? UUID().uuidString.lowercased()
         if let onUpdate { updateHandlers[requestId] = onUpdate }
         var message = params
@@ -283,7 +294,7 @@ public actor DaemonConnection {
         defer { timeoutTask.cancel(); sendTask?.cancel() }
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { cont in
-                pending[requestId] = PendingRequest(type: type, continuation: cont)
+                pending[requestId] = PendingRequest(type: type, continuation: cont, open: open)
                 sendTask = Task {
                     do {
                         try Task.checkCancellation()
@@ -340,7 +351,13 @@ public actor DaemonConnection {
                 binaryHandler?(data)
                 continue
             }
-            guard case .text(let text) = frame, let m = try? JSONValue.parse(text) else { continue }
+            guard case .text(let text) = frame else { continue }
+            // Time decode only while an open request is waiting. Reuse the decoder's UTF-8
+            // buffer size for the wire count once the response ID identifies its request.
+            let decodeStart = pendingOpenResponses > 0 ? SuspendingClock.now : nil
+            let data = Data(text.utf8)
+            guard let m = try? JSONDecoder().decode(JSONValue.self, from: data) else { continue }
+            let decodeTime = decodeStart.map { $0.duration(to: .now) }
             guard m["type"]?.stringValue == "session", let inner = m["message"], let type = inner["type"]?.stringValue else { continue }
             if type.hasSuffix(".update"), let requestId = inner["payload"]?["requestId"]?.stringValue, let handler = updateHandlers[requestId] {
                 handler(inner)
@@ -355,6 +372,11 @@ public actor DaemonConnection {
                         code: p?["code"]?.stringValue,
                         message: p?["error"]?.stringValue ?? "unknown error")))
                 } else {
+                    if let open = request.open {
+                        SessionOpenPhases.decoded(open, bytes: data.count,
+                                                  entries: inner["payload"]?["entries"]?.arrayValue?.count ?? 0,
+                                                  duration: decodeTime ?? .zero)
+                    }
                     resolve(requestId, .success(inner))
                 }
                 continue

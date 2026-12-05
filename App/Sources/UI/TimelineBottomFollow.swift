@@ -1,3 +1,4 @@
+import PaseoKit
 import SwiftUI
 #if os(macOS)
 import AppKit
@@ -27,6 +28,7 @@ struct TimelineFollowGeometry: Equatable {
     var offset: CGFloat
     var height: CGFloat
     var viewport: CGFloat
+    var openDisplay: SessionOpenPhases.Display?
 
     static let tolerance: CGFloat = 32
 
@@ -47,9 +49,10 @@ struct TimelineFollowGeometry: Equatable {
         self.offset = offset; self.height = height; self.viewport = viewport
     }
 
-    init(_ geometry: ScrollGeometry) {
+    init(_ geometry: ScrollGeometry, openDisplay: SessionOpenPhases.Display? = nil) {
         self.init(offset: geometry.contentOffset.y, height: geometry.contentSize.height,
                   viewport: geometry.containerSize.height)
+        self.openDisplay = openDisplay
     }
 }
 

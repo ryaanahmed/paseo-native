@@ -21,7 +21,7 @@ import AppKit
 ///
 /// Started on macOS only (`PaseoApp.init`). On iOS the type compiles and its counts go nowhere.
 final class StallRecorder: Sendable {
-    static let shared = StallRecorder(directory: defaultDirectory)
+    static let shared = StallRecorder(directory: defaultDirectory, capturesSessionOpen: true)
 
     static var defaultDirectory: URL {
         FileManager.default.urls(for: .libraryDirectory, in: .userDomainMask)[0]
@@ -67,11 +67,12 @@ final class StallRecorder: Sendable {
     let repeatReport: Duration
     let keptLines: Int
 
+    private let capturesSessionOpen: Bool
     private let state: OSAllocatedUnfairLock<State>
     private let clock = SuspendingClock()
 
     init(directory: URL, tick: Duration = .milliseconds(250), heartbeatInterval: Duration = .seconds(1), firstReport: Duration = .seconds(5),
-         secondReport: Duration = .seconds(30), repeatReport: Duration = .seconds(60), keptLines: Int = 200) {
+         secondReport: Duration = .seconds(30), repeatReport: Duration = .seconds(60), keptLines: Int = 200, capturesSessionOpen: Bool = false) {
         self.directory = directory
         self.tick = tick
         self.heartbeatInterval = heartbeatInterval
@@ -79,6 +80,7 @@ final class StallRecorder: Sendable {
         self.secondReport = secondReport
         self.repeatReport = repeatReport
         self.keptLines = keptLines
+        self.capturesSessionOpen = capturesSessionOpen
         state = OSAllocatedUnfairLock(initialState: State(lastHeartbeat: SuspendingClock.now, nextReport: firstReport))
     }
 
@@ -169,11 +171,26 @@ final class StallRecorder: Sendable {
     }
     #endif
 
+    // MARK: Launch
+
+    func beginLaunch(at entry: SuspendingClock.Instant) {
+        state.withLock { $0.crumb.launch = LaunchPhases(entry: entry) }
+    }
+
+    func launch(_ phase: LaunchPhases.Phase) {
+        let now = clock.now
+        state.withLock { $0.crumb.launch?.mark(phase, at: now) }
+    }
+
+    func keychainLoaded() {
+        let now = clock.now
+        state.withLock { $0.crumb.launch?.keychainLoaded(at: now) }
+    }
+
     // MARK: Heartbeat
 
     /// Starts the background thread. Call once.
-    func start() {
-        let now = clock.now
+    func start(at now: SuspendingClock.Instant = .now) {
         state.withLock {
             $0.running = true
             $0.lastHeartbeat = now
@@ -199,7 +216,7 @@ final class StallRecorder: Sendable {
         state.withLock {
             let gap = $0.lastHeartbeat.duration(to: now)
             if gap >= firstReport {
-                $0.recovery = Recovery(length: gap, crumb: $0.crumb, at: now, wallTime: Date())
+                $0.recovery = Recovery(length: gap, crumb: $0.crumb, open: capturesSessionOpen ? SessionOpenPhases.snapshot() : nil, at: now, wallTime: Date())
             }
             $0.lastHeartbeat = now
             $0.heartbeatPending = false
@@ -223,7 +240,7 @@ final class StallRecorder: Sendable {
                 $0.recovery = nil
                 let gap = $0.lastHeartbeat.duration(to: now)
                 if gap >= $0.nextReport {
-                    due.stall = Stall(length: gap, crumb: $0.crumb)
+                    due.stall = Stall(length: gap, crumb: $0.crumb, open: capturesSessionOpen ? SessionOpenPhases.snapshot() : nil)
                     $0.nextReport = nextReport(after: $0.nextReport)
                 }
                 if !$0.heartbeatPending, gap >= heartbeatInterval {
@@ -240,10 +257,10 @@ final class StallRecorder: Sendable {
             // Lines are built and written here, off the main thread.
             var lines: [StallLine] = []
             if let recovery = due.recovery {
-                lines.append(line(.recovered, length: recovery.length, crumb: recovery.crumb, at: recovery.at, wallTime: recovery.wallTime))
+                lines.append(line(.recovered, length: recovery.length, crumb: recovery.crumb, open: recovery.open, at: recovery.at, wallTime: recovery.wallTime))
             }
             if let stall = due.stall {
-                lines.append(line(.stall, length: stall.length, crumb: stall.crumb, at: now, wallTime: Date()))
+                lines.append(line(.stall, length: stall.length, crumb: stall.crumb, open: stall.open, at: now, wallTime: Date()))
             }
             if !lines.isEmpty { write(lines) }
         }
@@ -257,7 +274,7 @@ final class StallRecorder: Sendable {
 
     // MARK: Lines
 
-    private func line(_ kind: StallLine.Kind, length: Duration, crumb: Breadcrumb, at now: SuspendingClock.Instant,
+    private func line(_ kind: StallLine.Kind, length: Duration, crumb: Breadcrumb, open: SessionOpenPhases.Snapshot?, at now: SuspendingClock.Instant,
                       wallTime: Date) -> StallLine {
         StallLine(
             kind: kind, seconds: Self.seconds(length), wallTime: wallTime.formatted(.iso8601),
@@ -267,8 +284,9 @@ final class StallRecorder: Sendable {
             followingBottom: crumb.followingBottom, textSelected: crumb.textSelected,
             lastAction: crumb.lastAction,
             lastActionAgeSeconds: crumb.lastActionAt.map { Self.seconds($0.duration(to: now)) },
-            footprintMB: Self.footprintBytes().map { Int($0 / 1_048_576) },
-            counts: crumb.counts, viewportHeights: crumb.viewportHeights)
+            footprintMB: SessionOpenPhases.footprintMB(),
+            counts: crumb.counts, viewportHeights: crumb.viewportHeights,
+            launch: crumb.launch?.line(at: now), open: open?.line(at: now))
     }
 
     private static let logger = Logger(subsystem: Bundle.main.bundleIdentifier ?? "Paseo", category: "stalls")
@@ -298,18 +316,6 @@ final class StallRecorder: Sendable {
 
     private static func seconds(_ duration: Duration) -> Double {
         ((duration / .seconds(1)) * 10).rounded() / 10
-    }
-
-    /// The process's physical footprint, the figure Activity Monitor shows as memory.
-    static func footprintBytes() -> UInt64? {
-        var info = task_vm_info_data_t()
-        var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<integer_t>.size)
-        let result = withUnsafeMutablePointer(to: &info) {
-            $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) {
-                task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count)
-            }
-        }
-        return result == KERN_SUCCESS ? info.phys_footprint : nil
     }
 }
 
@@ -360,6 +366,10 @@ struct StallLine: Codable, Equatable, Sendable {
     var counts: StallCounts
     /// The last eight viewport heights written, oldest first. Kept across heartbeats.
     var viewportHeights: [Double]
+    /// Phase, milestone milliseconds from entry, and Keychain call count and milliseconds.
+    var launch: String?
+    /// Phase, request kind, wire bytes/entries/pages, milestone milliseconds and footprints.
+    var open: String?
 }
 
 private struct Breadcrumb: Sendable {
@@ -374,6 +384,7 @@ private struct Breadcrumb: Sendable {
     var lastActionAt: SuspendingClock.Instant?
     var counts = StallCounts()
     var viewportHeights: [Double] = []
+    var launch: LaunchPhases?
 
     mutating func count(_ counter: StallRecorder.Counter, value: CGFloat?) {
         switch counter {
@@ -405,11 +416,13 @@ private struct Due: Sendable {
 private struct Stall: Sendable {
     var length: Duration
     var crumb: Breadcrumb
+    var open: SessionOpenPhases.Snapshot?
 }
 
 private struct Recovery: Sendable {
     var length: Duration
     var crumb: Breadcrumb
+    var open: SessionOpenPhases.Snapshot?
     var at: SuspendingClock.Instant
     var wallTime: Date
 }
