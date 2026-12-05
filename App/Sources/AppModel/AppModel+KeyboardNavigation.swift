@@ -83,6 +83,10 @@ extension AppModel {
             case .inboxReader: if case .conversation = inbox.selection { NotificationCenter.default.post(name: .focusInboxReply, object: nil) }
             default: break
             }
+        case .cyclePane(let direction):
+            // The window's key monitor moves the keyboard into and out of the right pane; here the shown panes
+            // are the sidebar and the main pane.
+            performNav(.focus(NavKeys.nextPane(from: keys.pane, shown: [.sidebar, .main], direction: direction)))
         case .filterIndex:
             keys.pane = .main
             NotificationCenter.default.post(name: .focusInboxFilter, object: nil)

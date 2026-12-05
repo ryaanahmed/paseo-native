@@ -3,14 +3,16 @@ import Observation
 import PaseoKit
 
 // Single-key navigation on the Mac. Outside a text field the window is in nav mode: single keys move through
-// the app (i Inbox, s Seats, j/k rows, J/K the next session with something new). In a text field, a sheet, a
-// popover or a control that takes the arrow keys it is in text mode, and every key goes where it went before. The Inbox is one pane that shows its index or one conversation, the reader, each with its own keys.
+// the app (i Inbox, s Seats, j/k rows, J/K the next session with something new, Tab the next pane). In a text
+// field, a sheet, a popover or a control that takes the arrow keys it is in text mode, and every key goes where it
+// went before. The Inbox is one pane that shows its index or one conversation, the reader, each with its own keys.
 // `NavKeys.action` decides what a key does from the mode, the focused pane and the page in front; the store
 // below holds the focused pane and each list's highlighted row; `AppModel.performNav` carries an action out.
 
-/// Where nav mode's keys go: the sidebar's session list, or the page in the detail column.
+/// Where nav mode's keys go: the sidebar's session list, or the page in the detail column. The right pane (changes
+/// and files) takes the keys only as its own list: while it has them the window is in text mode.
 enum NavPane: Equatable {
-    case sidebar, main
+    case sidebar, main, right
 }
 
 /// Whether a key may be a nav key: in a text field (or anything else that owns input) it never is.
@@ -42,6 +44,7 @@ struct NavKeyPress: Equatable {
     static let escapeKeyCode: UInt16 = 53
     static let returnKeyCode: UInt16 = 36
     static let enterKeyCode: UInt16 = 76
+    static let tabKeyCode: UInt16 = 48
     static let spaceKeyCode: UInt16 = 49
     static let downKeyCode: UInt16 = 125
     static let upKeyCode: UInt16 = 126
@@ -62,6 +65,8 @@ enum NavAction: Equatable {
     /// Opens the highlighted row, as a click on it does.
     case activate
     case focus(NavPane)
+    /// Tab (+1) and Shift+Tab (-1): the next or previous pane that is shown.
+    case cyclePane(Int)
     /// `/` in the index: the keyboard goes to the filter.
     case filterIndex
     /// Switches the index between the open conversations and Done.
@@ -122,6 +127,8 @@ enum NavKeys {
 
         // Keys named by their code, where the characters are a control or function character.
         switch key.keyCode {
+        case NavKeyPress.tabKeyCode:
+            return .cyclePane(key.shift ? -1 : 1)
         case NavKeyPress.spaceKeyCode:
             return reader ? .scroll(.pages(key.shift ? -readerPage : readerPage)) : nil
         case NavKeyPress.downKeyCode, NavKeyPress.upKeyCode:
@@ -200,6 +207,15 @@ enum NavKeys {
         guard !ids.isEmpty else { return nil }
         guard let current, let index = ids.firstIndex(of: current) else { return start ?? ids[0] }
         return ids[min(max(index + delta, 0), ids.count - 1)]
+    }
+
+    /// The pane Tab (+1) or Shift+Tab (-1) moves to among those shown, wrapping around. A pane that is not shown
+    /// counts as the main pane.
+    static func nextPane(from current: NavPane, shown: [NavPane], direction: Int) -> NavPane {
+        guard !shown.isEmpty else { return current }
+        let at = shown.firstIndex(of: current) ?? shown.firstIndex(of: .main) ?? 0
+        let n = shown.count
+        return shown[((at + direction) % n + n) % n]
     }
 }
 

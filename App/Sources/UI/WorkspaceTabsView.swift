@@ -79,6 +79,10 @@ struct WorkspaceTabsView: View {
                     draggedExplorerWidth = nil
                 }
                 explorer(workspace).frame(width: draggedExplorerWidth ?? explorerWidth)
+                    #if os(macOS)
+                    // Tab moves the keyboard to its list while it is shown.
+                    .background(NavPaneAnchor(pane: .right))
+                    #endif
                     .transition(.move(edge: .trailing))
             }
         }

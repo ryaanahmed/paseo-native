@@ -39,9 +39,16 @@ import SwiftUI
     /// One key: nil when nav mode took it, the event itself for the window to dispatch as before.
     func handle(_ event: NSEvent) -> NSEvent? {
         guard let window = event.window, windows.contains(window), let model else { return event }
-        let mode = mode(of: window, controlHoldsKeys: model.keyboard.controlHoldsKeys)
-        // Text mode: nothing is read from the event but its key code.
-        if mode == .text && event.keyCode != NavKeyPress.escapeKeyCode { return event }
+        let keys = model.keyboard
+        let mode = mode(of: window, controlHoldsKeys: keys.controlHoldsKeys)
+        if mode == .text {
+            if let taken = rightPaneKey(event, in: window, model: model) { return taken ? nil : event }
+            // Text mode: nothing is read from the event but its key code.
+            if event.keyCode != NavKeyPress.escapeKeyCode { return event }
+        } else if keys.pane == .right {
+            // A click took the keyboard from the right pane's list: the main pane has the keys again.
+            keys.pane = .main
+        }
 
         let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
         let press = NavKeyPress(characters: event.charactersIgnoringModifiers ?? "", keyCode: event.keyCode,
@@ -51,8 +58,87 @@ import SwiftUI
             return event
         }
         if action == .leaveText { return leaveText(event, in: window, model: model) }
+        if case .cyclePane(let direction) = action {
+            cyclePane(direction, in: window, model: model)
+            return nil
+        }
         model.performNav(action)
         return nil
+    }
+
+    // MARK: Panes
+
+    /// Tab and Shift+Tab: the next or previous pane that is shown, wrapping around. The sidebar and the main pane
+    /// take nav mode's keys; the right pane takes the keyboard as its own list, whose selected row is its mark.
+    /// The right pane counts as shown only while it shows a list (Changes or Files).
+    func cyclePane(_ direction: Int, in window: NSWindow, model: AppModel) {
+        let anchors = paneAnchors(in: window)
+        var shown: [NavPane] = []
+        if anchors[.sidebar] != nil { shown.append(.sidebar) }
+        shown.append(.main)
+        let rightList = anchors[.right].flatMap { list(in: $0, window: window) }
+        if rightList != nil { shown.append(.right) }
+
+        let keys = model.keyboard
+        let next = NavKeys.nextPane(from: keys.pane, shown: shown, direction: direction)
+        if next == .right, let rightList {
+            window.makeFirstResponder(rightList)
+            keys.pane = .right
+            return
+        }
+        if keys.pane == .right { window.makeFirstResponder(nil) }
+        model.performNav(.focus(next))
+    }
+
+    /// Tab, Shift+Tab and Esc while the right pane's list has the keyboard, which is text mode: Tab and Shift+Tab
+    /// move to the next pane, and Esc gives the keys to the main pane. Nil for every other key, and for a list
+    /// anywhere else; true when the key was taken. Only these three keys look for the pane, so other keys cost a
+    /// type check.
+    private func rightPaneKey(_ event: NSEvent, in window: NSWindow, model: AppModel) -> Bool? {
+        let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        let escape = event.keyCode == NavKeyPress.escapeKeyCode
+        guard event.keyCode == NavKeyPress.tabKeyCode || (escape && !flags.contains(.shift)),
+              flags.intersection([.command, .option, .control]).isEmpty,
+              let list = window.firstResponder as? NSTableView,
+              let anchor = paneAnchors(in: window)[.right], Self.contains(anchor, list) else { return nil }
+        model.keyboard.pane = .right
+        if event.keyCode == NavKeyPress.tabKeyCode {
+            cyclePane(flags.contains(.shift) ? -1 : 1, in: window, model: model)
+        } else {
+            window.makeFirstResponder(nil)
+            model.performNav(.leaveText)
+        }
+        return true
+    }
+
+    /// The panes the window shows, by the anchor each one carries. One walk of the window's views per Tab.
+    private func paneAnchors(in window: NSWindow) -> [NavPane: NSView] {
+        var found: [NavPane: NSView] = [:]
+        func walk(_ view: NSView) {
+            if let anchor = view as? NavPaneAnchor.AnchorView, !anchor.isHiddenOrHasHiddenAncestor { found[anchor.pane] = anchor }
+            for sub in view.subviews { walk(sub) }
+        }
+        if let content = window.contentView { walk(content) }
+        return found
+    }
+
+    /// The first list drawn inside a pane: a SwiftUI list is an AppKit table view.
+    private func list(in anchor: NSView, window: NSWindow) -> NSTableView? {
+        func walk(_ view: NSView) -> NSTableView? {
+            if view.isHidden { return nil }
+            if let table = view as? NSTableView, Self.contains(anchor, table) { return table }
+            for sub in view.subviews { if let table = walk(sub) { return table } }
+            return nil
+        }
+        return window.contentView.flatMap(walk)
+    }
+
+    /// Whether `view` is drawn inside the pane `anchor` covers. The anchor is the pane's background, beside its
+    /// content rather than above it, so the test is by place in the window.
+    private static func contains(_ anchor: NSView, _ view: NSView) -> Bool {
+        let pane = anchor.convert(anchor.bounds, to: nil)
+        let frame = view.convert(view.visibleRect.isEmpty ? view.bounds : view.visibleRect, to: nil)
+        return pane.contains(NSPoint(x: frame.midX, y: frame.midY))
     }
 
     /// Nav mode while nothing that takes typing or the arrow keys has the keyboard. A sheet, a popover and the
@@ -103,6 +189,24 @@ import SwiftUI
             if window.firstResponder !== text { model.performNav(.leaveText) }
         }
         return event
+    }
+}
+
+/// Marks the place of a pane Tab can move to: put behind the pane, as its background.
+struct NavPaneAnchor: NSViewRepresentable {
+    let pane: NavPane
+
+    func makeNSView(context: Context) -> AnchorView {
+        let view = AnchorView()
+        view.pane = pane
+        return view
+    }
+
+    func updateNSView(_ view: AnchorView, context: Context) { view.pane = pane }
+
+    final class AnchorView: NSView {
+        var pane = NavPane.main
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
     }
 }
 

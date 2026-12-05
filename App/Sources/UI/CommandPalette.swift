@@ -368,6 +368,7 @@ struct ShortcutsHelpView: View {
             ("j / k  ↓ / ↑", String(localized: "Next / previous row; in a session, scroll a few lines", bundle: AppBuild.resources)),
             ("↩", String(localized: "Open the highlighted row", bundle: AppBuild.resources)),
             ("h / l", String(localized: "Move the keys to the sidebar / the main pane", bundle: AppBuild.resources)),
+            ("⇥ / ⇧⇥", String(localized: "Next / previous pane: sidebar, main pane, changes and files", bundle: AppBuild.resources)),
             ("J / K", String(localized: "Open the next / previous session with something new", bundle: AppBuild.resources)),
             (".", String(localized: "Repeat the last J or K", bundle: AppBuild.resources)),
             ("r", String(localized: "Reply: the session's composer or the card's reply box", bundle: AppBuild.resources)),

@@ -16,12 +16,14 @@ import Testing
     static let escape = key("\u{1b}", code: NavKeyPress.escapeKeyCode)
 
     /// Every key the table names, with Shift where the key is a capital or `?`.
+    static let tab = key("\t", code: NavKeyPress.tabKeyCode)
+    static let backTab = key("\u{19}", code: NavKeyPress.tabKeyCode, shift: true)
     static let space = key(" ", code: NavKeyPress.spaceKeyCode)
 
     static let allKeys: [NavKeyPress] = ["i", "s", "j", "k", "h", "l", "r", "g", ".", "o", "/", "d", "n", "p", "u", "e", "1", "9"]
         .map { key($0) }
         + ["J", "K", "G", "?"].map { key($0, shift: true) }
-        + [down, up, enter, escape, space]
+        + [down, up, enter, escape, tab, backTab, space]
         + ["d", "u", "f", "b"].map { key($0, control: true) }
 
     struct Row: CustomStringConvertible {
@@ -102,7 +104,7 @@ import Testing
 
     @Test func textModeTakesOnlyEsc() {
         for key in Self.allKeys {
-            for pane in [NavPane.sidebar, .main] {
+            for pane in [NavPane.sidebar, .main, .right] {
                 for main in [NavMainPage.timeline, .inbox, .inboxReader, .seats, .other] {
                     let expected: NavAction? = key == Self.escape ? .leaveText : nil
                     #expect(NavKeys.action(key, mode: .text, pane: pane, main: main) == expected, "\(key.characters)")

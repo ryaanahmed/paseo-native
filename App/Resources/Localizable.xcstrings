@@ -14288,6 +14288,22 @@
         }
       }
     },
+    "Next / previous pane: sidebar, main pane, changes and files": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Next / previous pane: sidebar, main pane, changes and files"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "下一个 / 上一个区域：侧栏、主区域、改动与文件"
+          }
+        }
+      }
+    },
     "In the Inbox": {
       "localizations": {
         "en": {

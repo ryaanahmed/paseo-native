@@ -421,7 +421,28 @@ actor IndexInboxPlugin: InboxTransport {
         #expect(model.makeInboxGroups().index.ids.isEmpty)
     }
 
-    // MARK: Which pane has the keys
+    // MARK: Panes
+
+    @Test func tabCyclesThePanesShownAndWraps() {
+        let all: [NavPane] = [.sidebar, .main, .right]
+        #expect(NavKeys.nextPane(from: .sidebar, shown: all, direction: 1) == .main)
+        #expect(NavKeys.nextPane(from: .main, shown: all, direction: 1) == .right)
+        #expect(NavKeys.nextPane(from: .right, shown: all, direction: 1) == .sidebar)
+        #expect(NavKeys.nextPane(from: .sidebar, shown: all, direction: -1) == .right)
+        // Without the right pane, Tab goes between the sidebar and the main pane.
+        #expect(NavKeys.nextPane(from: .main, shown: [.sidebar, .main], direction: 1) == .sidebar)
+        // A pane no longer shown counts as the main pane.
+        #expect(NavKeys.nextPane(from: .right, shown: [.sidebar, .main], direction: 1) == .sidebar)
+        #expect(NavKeys.nextPane(from: .sidebar, shown: [.main], direction: 1) == .main)
+
+        // Tab and Shift+Tab are pane keys in nav mode on every page, and text in a text field.
+        for page in [NavMainPage.timeline, .inbox, .inboxReader, .seats, .other] {
+            #expect(NavKeys.action(Self.key("\t", code: NavKeyPress.tabKeyCode), mode: .nav, pane: .main, main: page) == .cyclePane(1))
+            #expect(NavKeys.action(Self.key("\u{19}", code: NavKeyPress.tabKeyCode, shift: true), mode: .nav, pane: .sidebar,
+                                   main: page) == .cyclePane(-1))
+            #expect(NavKeys.action(Self.key("\t", code: NavKeyPress.tabKeyCode), mode: .text, pane: .main, main: page) == nil)
+        }
+    }
 
     @Test func theReadersKeysWaitForTheMainPane() {
         for key in ["n", "p", "e", "3"] {

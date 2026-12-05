@@ -5,7 +5,7 @@ import Testing
 @testable import PaseoKit
 @testable import PaseoUI
 
-/// The inbox's index and reader with real views in the inbox tests' window, which is never
+/// The inbox's index and reader, and Tab between panes, with real views in the inbox tests' window, which is never
 /// put on screen. Each key goes first to the key monitor, as the application sends it, and to the window only when
 /// the monitor returns it.
 @MainActor @Suite(.serialized) struct InboxNavigationWindowTests {
@@ -23,9 +23,107 @@ import Testing
         await InboxKeyboardTests.settle()
     }
 
+    static func tab(_ monitor: NavKeyMonitor, _ window: NSWindow, backward: Bool = false) async {
+        await press(monitor, window, backward ? "\u{19}" : "\t", keyCode: NavKeyPress.tabKeyCode, shift: backward)
+    }
+
     /// A key typed as text: its key code does not matter to the monitor in text mode.
     static func type(_ monitor: NavKeyMonitor, _ window: NSWindow, _ text: String) async {
         for c in text { await press(monitor, window, String(c), keyCode: 0) }
+    }
+
+    // MARK: Tab between panes
+
+    /// A sidebar, a main pane with a text field, and a right pane with a list, each pane behind its anchor as the
+    /// window puts them.
+    private struct PanesFixture: View {
+        let rightShown: Bool
+        @State private var text = ""
+
+        var body: some View {
+            HStack(spacing: 0) {
+                Color.white.frame(width: 240).background(NavPaneAnchor(pane: .sidebar))
+                VStack {
+                    TextField("Field", text: $text)
+                    Spacer()
+                }
+                .frame(maxWidth: .infinity)
+                if rightShown {
+                    List(["one", "two", "three"], id: \.self) { Text($0) }
+                        .frame(width: 300)
+                        .background(NavPaneAnchor(pane: .right))
+                }
+            }
+        }
+    }
+
+    @Test func tabAndShiftTabCycleTheSidebarTheMainPaneAndTheRightPanesList() async throws {
+        let model = AppModel(testHosts: [])
+        let (window, view) = await InboxKeyboardTests.show(PanesFixture(rightShown: true).environment(model))
+        defer { window.contentView = nil }
+        let monitor = NavKeyMonitor()
+        monitor.register(window, model: model)
+        let list = try #require(InboxKeyboardTests.find(NSTableView.self, in: view))
+        window.makeFirstResponder(nil)
+        model.keyboard.pane = .main
+
+        // Main → right: the list takes the keyboard, which is text mode, so its own keys work.
+        await Self.tab(monitor, window)
+        #expect(model.keyboard.pane == .right)
+        #expect(window.firstResponder === list)
+        #expect(monitor.mode(of: window, controlHoldsKeys: false) == .text)
+        // An arrow is the list's, not nav mode's.
+        let down = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [.function, .numericPad], timestamp: 0,
+                                    windowNumber: window.windowNumber, context: nil, characters: "\u{F701}",
+                                    charactersIgnoringModifiers: "\u{F701}", isARepeat: false, keyCode: NavKeyPress.downKeyCode)!
+        #expect(monitor.handle(down) === down)
+
+        // Right → sidebar, wrapping round; the list lets go of the keyboard.
+        await Self.tab(monitor, window)
+        #expect(model.keyboard.pane == .sidebar)
+        #expect(window.firstResponder !== list)
+        #expect(monitor.mode(of: window, controlHoldsKeys: false) == .nav)
+        await Self.tab(monitor, window)
+        #expect(model.keyboard.pane == .main)
+
+        // Shift+Tab walks back: sidebar, then right.
+        await Self.tab(monitor, window, backward: true)
+        #expect(model.keyboard.pane == .sidebar)
+        await Self.tab(monitor, window, backward: true)
+        #expect(model.keyboard.pane == .right)
+        #expect(window.firstResponder === list)
+
+        // Esc in the list gives the keys to the main pane.
+        await Self.press(monitor, window, "\u{1b}", keyCode: NavKeyPress.escapeKeyCode)
+        #expect(model.keyboard.pane == .main)
+        #expect(window.firstResponder !== list)
+        #expect(monitor.mode(of: window, controlHoldsKeys: false) == .nav)
+
+        // In a text field Tab keeps its meaning: the monitor returns it to the window.
+        let field = try #require(InboxKeyboardTests.find(NSTextField.self, in: view))
+        window.makeFirstResponder(field)
+        #expect(monitor.mode(of: window, controlHoldsKeys: false) == .text)
+        let tab = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+                                   windowNumber: window.windowNumber, context: nil, characters: "\t",
+                                   charactersIgnoringModifiers: "\t", isARepeat: false, keyCode: NavKeyPress.tabKeyCode)!
+        #expect(monitor.handle(tab) === tab)
+        #expect(model.keyboard.pane == .main)
+    }
+
+    @Test func withoutTheRightPaneTabGoesBetweenTheSidebarAndTheMainPane() async throws {
+        let model = AppModel(testHosts: [])
+        let (window, _) = await InboxKeyboardTests.show(PanesFixture(rightShown: false).environment(model))
+        defer { window.contentView = nil }
+        let monitor = NavKeyMonitor()
+        monitor.register(window, model: model)
+        window.makeFirstResponder(nil)
+        model.keyboard.pane = .main
+        await Self.tab(monitor, window)
+        #expect(model.keyboard.pane == .sidebar)
+        await Self.tab(monitor, window)
+        #expect(model.keyboard.pane == .main)
+        await Self.tab(monitor, window, backward: true)
+        #expect(model.keyboard.pane == .sidebar)
     }
 
     // MARK: The index and the reader
