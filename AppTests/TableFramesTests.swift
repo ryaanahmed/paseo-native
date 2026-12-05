@@ -4,11 +4,9 @@ import Testing
 @testable import PaseoKit
 @testable import PaseoUI
 
-// A table's cell sizes come from measuring each cell's text, not from asking its view. These tests check that
-// the measured sizes are the ones the cells' views give, over text whose fonts fall back (Chinese, emoji), inline
-// code, links, bold, italic and line breaks, at two widths and two font size settings; that the table draws the
-// same either way; that a drag finds the cell the layout placed; and that cells measured off the main actor are
-// the ones a mounted table uses.
+// A table's geometry is built off the main actor when a reply is prepared. These tests check that a mounted
+// table uses the prepared geometry without laying anything out again, and that a session's table is offered
+// the reply's width. The fixture cells here are shared with the geometry and view tests.
 
 /// Cells whose sizes are easy to get wrong: fallback fonts, emoji sequences, inline code, links, styles, `<br>`,
 /// a word longer than its column, and an empty cell.
@@ -81,125 +79,7 @@ func tableFrameFixture() -> String {
     func close() { window.close() }
 }
 
-/// One size a cell's view gave, beside the size measured from its text.
-struct TableSizeCheck {
-    let key: TableCellSize
-    /// The width the cell was offered; nil for its one-line width.
-    let width: CGFloat?
-    let asked: CGSize
-    let measured: CGFloat
-
-    /// The view's answer as the layout rounds it, in the dimension that was measured.
-    var askedRounded: CGFloat { width == nil ? ceil(asked.width) : ceil(asked.height) }
-    var agrees: Bool { askedRounded == measured }
-    var description: String {
-        "\(key.header ? "header " : "")\(String(reflecting: key.text)) font=\(key.fontSize) "
-            + (width.map { "height at \($0): " } ?? "one-line width: ") + "view \(asked) measured \(measured)"
-    }
-}
-
-/// Mounts `content` with every cell's view asked as well as measured, and returns what was compared.
-@MainActor func checkingTableSizes(_ body: () async throws -> Void) async rethrows -> [TableSizeCheck] {
-    final class Records: @unchecked Sendable { var checks: [TableSizeCheck] = [] }
-    let records = Records()
-    TableLayout.check = { key, width, asked, measured in
-        records.checks.append(TableSizeCheck(key: key, width: width, asked: asked, measured: measured))
-    }
-    defer { TableLayout.check = nil }
-    try await body()
-    return records.checks
-}
-
-/// Runs `body` with the font size setting at `step`, then restores it.
-@MainActor func withFontStep<T>(_ step: Int, _ body: () async throws -> T) async rethrows -> T {
-    let key = "fontStep"
-    let old = AppDefaults.store.object(forKey: key)
-    AppDefaults.store.set(step, forKey: key)
-    defer { AppDefaults.store.set(old, forKey: key) }
-    return try await body()
-}
-
 @Suite(.serialized) @MainActor struct TableFramesTests {
-    /// Every cell's one-line width and its height at its column's width, measured from its text, equal what its
-    /// view gives, at two table widths and two font size settings. Each table then draws pixel for pixel as it
-    /// does when every view is asked, so no cell is clipped or padded.
-    @Test(arguments: [0, 2]) func measuredSizesAreTheDrawnSizes(fontStep: Int) async throws {
-        try await withFontStep(fontStep) {
-            MarkdownView.useTableGrid = true
-            defer { MarkdownView.useTableGrid = false }
-            let text = tableFrameFixture()
-            for width in [CGFloat(812), 480] {
-                var asked: Data?
-                let checks = try await checkingTableSizes {
-                    let mounted = Mounted(MarkdownView(text: text), width: width, height: 2000)
-                    defer { mounted.close() }
-                    await mounted.settle()
-                    asked = try mounted.png()
-                }
-                let measured = Mounted(MarkdownView(text: text), width: width, height: 2000)
-                defer { measured.close() }
-                await measured.settle()
-                let drawn = try measured.png()
-
-                let cells = Set(checks.map(\.key))
-                let disagreements = checks.filter { !$0.agrees }
-                for check in disagreements { print("TABLEFRAMES disagree width=\(width) \(check.description)") }
-                print("TABLEFRAMES fontStep=\(fontStep) width=\(width) cells=\(cells.count) compared=\(checks.count) disagree=\(disagreements.count)")
-                #expect(cells.count >= tableFrameFixtureCells.count, "width \(width): only \(cells.count) cells were compared")
-                #expect(checks.contains { $0.width != nil }, "width \(width): no height was compared")
-                #expect(disagreements.isEmpty, "width \(width): \(disagreements.count) of \(checks.count) sizes disagree")
-
-                // A Bool, so a failure does not diff two images byte by byte.
-                let same = asked == drawn
-                if !same {
-                    let directory = FileManager.default.temporaryDirectory
-                    try asked?.write(to: directory.appendingPathComponent("paseo-tableframes-\(fontStep)-\(Int(width))-asked.png"))
-                    try drawn.write(to: directory.appendingPathComponent("paseo-tableframes-\(fontStep)-\(Int(width))-measured.png"))
-                }
-                #expect(same, "width \(width): the table drew differently from measured sizes; images in \(FileManager.default.temporaryDirectory.path)")
-            }
-        }
-    }
-
-    /// A point finds the cell it falls in; a point on the line between two cells belongs to the later one, and a
-    /// point outside the table to none.
-    @Test func placementFindsTheCellUnderAPoint() {
-        let placement = TablePlacement()
-        #expect(placement.cell(at: CGPoint(x: 1, y: 1)) == nil)
-        placement.record(widths: [100, 50.5, 80], heights: [30, 44])
-        #expect(placement.cell(at: CGPoint(x: 0, y: 0)) == TableCellPosition(row: 0, column: 0))
-        #expect(placement.cell(at: CGPoint(x: 99.9, y: 29.9)) == TableCellPosition(row: 0, column: 0))
-        #expect(placement.cell(at: CGPoint(x: 100, y: 30)) == TableCellPosition(row: 1, column: 1))
-        #expect(placement.cell(at: CGPoint(x: 150.4, y: 50)) == TableCellPosition(row: 1, column: 1))
-        #expect(placement.cell(at: CGPoint(x: 150.5, y: 50)) == TableCellPosition(row: 1, column: 2))
-        #expect(placement.cell(at: CGPoint(x: 230.5, y: 10)) == nil)
-        #expect(placement.cell(at: CGPoint(x: 10, y: 74)) == nil)
-        #expect(placement.cell(at: CGPoint(x: -1, y: 10)) == nil)
-    }
-
-    /// The layout records the column widths and row heights it placed the cells with, which add up to the
-    /// table's size: the frames a drag hit-tests are the frames the cells were placed in.
-    @Test func layoutRecordsWhereItPlacesCells() async throws {
-        let placement = TablePlacement()
-        let sizes: [CGSize] = [.init(width: 60, height: 20), .init(width: 90, height: 24), .init(width: 40, height: 50),
-                               .init(width: 30, height: 18), .init(width: 70, height: 20), .init(width: 20, height: 22)]
-        let grid = TableLayout(columns: 3, placement: placement) {
-            ForEach(sizes.indices, id: \.self) { i in
-                Color.clear.frame(idealWidth: sizes[i].width, maxWidth: .infinity, idealHeight: sizes[i].height)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-        }
-        let mounted = Mounted(grid.frame(width: 400, alignment: .topLeading), width: 400, height: 300)
-        defer { mounted.close() }
-        await mounted.settle()
-        #expect(placement.heights == [50, 22])
-        #expect(placement.widths.count == 3)
-        #expect(abs(placement.widths.reduce(0, +) - 400) < 0.001, "columns \(placement.widths) do not fill the table")
-        // The extra width goes to the columns in proportion to their one-line widths (60, 90, 40).
-        #expect(placement.widths[1] > placement.widths[0] && placement.widths[0] > placement.widths[2])
-        #expect(placement.cell(at: CGPoint(x: placement.widths[0] + 1, y: 51)) == TableCellPosition(row: 1, column: 1))
-    }
-
     /// Mounting at the prepared width uses the very lines that were built by the preparation task.
     @Test func preparedTableMeasuresNothingWhenMounted() async throws {
         let width: CGFloat = 760

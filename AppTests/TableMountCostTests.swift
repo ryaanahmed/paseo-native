@@ -101,31 +101,23 @@ private func milliseconds(_ duration: Duration) -> Double {
     @Test(arguments: [[5, 10], [8, 60]]) func tableMountWork(size: [Int]) async throws {
         let columns = size[0], rows = size[1]
         let text = TableText(studyTable(columns: columns, rows: rows))
-        for grid in [true, false] {
-            MarkdownView.useTableGrid = grid
-            defer { MarkdownView.useTableGrid = false }
-            let mount = TableTestMount(width: 812, height: 700)
-            defer { mount.close() }
-            let metrics = TimelineScrollMetrics()
-            TimelineScrollMetrics.active = metrics
-            defer { TimelineScrollMetrics.active = nil }
-            let start = threadCPU()
-            mount.show(TableTextView(table: text))
-            await mount.layout()
-            let cpu = Double(threadCPU() - start) / 1e6
-            let views = viewCount(mount.view)
-            print("TABLEMOUNT \(columns)x\(rows) grid=\(grid) views=\(views) cpu=\(cpu)ms \(metrics.summary)")
-            if grid {
-                #expect(metrics.count(of: "markdownTextBody") >= columns * rows)
-            } else {
-                #expect(metrics.count(of: "markdownTextBody") == 0)
-                #expect(metrics.count(of: "tableCellMeasure") == 0)
-                #expect(views <= 10)
-                let table = try #require(tableViews(in: mount.view).first)
-                #expect(table.geometry?.rowEdges.count == rows + 1)
-                #expect(table.geometry?.columns == columns)
-            }
-        }
+        let mount = TableTestMount(width: 812, height: 700)
+        defer { mount.close() }
+        let metrics = TimelineScrollMetrics()
+        TimelineScrollMetrics.active = metrics
+        defer { TimelineScrollMetrics.active = nil }
+        let start = threadCPU()
+        mount.show(TableTextView(table: text))
+        await mount.layout()
+        let cpu = Double(threadCPU() - start) / 1e6
+        let views = viewCount(mount.view)
+        print("TABLEMOUNT \(columns)x\(rows) views=\(views) cpu=\(cpu)ms \(metrics.summary)")
+        #expect(metrics.count(of: "markdownTextBody") == 0)
+        #expect(metrics.count(of: "tableCellMeasure") == 0)
+        #expect(views <= 10)
+        let table = try #require(tableViews(in: mount.view).first)
+        #expect(table.geometry?.rowEdges.count == rows + 1)
+        #expect(table.geometry?.columns == columns)
     }
 
     @Test func sessionOpensWithATableWithin15MillisecondsOfProse() async throws {
@@ -134,19 +126,16 @@ private func milliseconds(_ duration: Duration) -> Double {
             let withTable = "Before the table.\n\n" + studyTable(columns: 8, rows: 60) + "\n\nAfter the table."
             var holds: [Double] = []
             for round in 1...3 {
-                let plain = try await sessionOpening(reply: noTable, table: false, grid: false)
-                let drawn = try await sessionOpening(reply: withTable, table: true, grid: false)
+                let plain = try await sessionOpening(reply: noTable, table: false)
+                let drawn = try await sessionOpening(reply: withTable, table: true)
                 holds.append(milliseconds(drawn - plain))
                 print("TABLEOPEN round=\(round) addedHold=\(holds.last ?? 0)ms")
             }
-            _ = try await sessionOpening(reply: withTable, table: true, grid: true)
             #expect(holds.sorted()[1] <= 15, "paired longest-hold deltas in ms: \(holds)")
         }
     }
 
-    private func sessionOpening(reply: String, table: Bool, grid: Bool) async throws -> Duration {
-        MarkdownView.useTableGrid = grid
-        defer { MarkdownView.useTableGrid = false }
+    private func sessionOpening(reply: String, table: Bool) async throws -> Duration {
         // Leave a short reply in the viewport below the fixture. The offscreen lazy stack can otherwise
         // discard the representable when its only reply is taller than the viewport.
         let timeline = tableSession([reply, "The latest reply."])
@@ -165,7 +154,7 @@ private func milliseconds(_ duration: Duration) -> Double {
         let mountHold = mountStart.duration(to: .now)
         var mountedTable: TableView?
         _ = await fixture.settle(passes: 30) {
-            if table, !grid, mountedTable == nil {
+            if table, mountedTable == nil {
                 mountedTable = tableViews(in: fixture.view).first { $0.geometry != nil }
             }
             return false
@@ -176,8 +165,8 @@ private func milliseconds(_ duration: Duration) -> Double {
         let bitmap = try #require(fixture.view.bitmapImageRepForCachingDisplay(in: fixture.view.bounds))
         fixture.view.cacheDisplay(in: fixture.view.bounds, to: bitmap)
         let tables = tableViews(in: fixture.view)
-        print("TABLEOPEN table=\(table) grid=\(grid) hold=\(milliseconds(hold))ms cpu=\(cpu)ms mountedTables=\(tables.count) \(metrics.summary)")
-        if table, !grid {
+        print("TABLEOPEN table=\(table) hold=\(milliseconds(hold))ms cpu=\(cpu)ms mountedTables=\(tables.count) \(metrics.summary)")
+        if table {
             let geometry = try #require(mountedTable?.geometry)
             #expect(geometry.rowEdges.count == 61)
             #expect(metrics.count(of: "tableCellShape") == 0)

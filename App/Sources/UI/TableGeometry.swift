@@ -120,7 +120,11 @@ struct TableGeometry: @unchecked Sendable {
         #endif
         let columns = rows.map(\.count).max() ?? 0
         let font = AppFont.platform(size: fontSize)
-        let lineHeight = TableCellText.size(NSAttributedString(string: "Xg", attributes: [.font: font]), width: nil).height
+        // String drawing's line height without font leading: every line as tall as the table font's, also where
+        // Chinese or emoji fall back to a taller font.
+        let lineHeight = NSAttributedString(string: "Xg", attributes: [.font: font])
+            .boundingRect(with: CGSize(width: 10_000_000, height: 10_000_000), options: [.usesLineFragmentOrigin], context: nil)
+            .height
         var cells: [TableCellText.Shaped] = []
         cells.reserveCapacity(rows.count * columns)
         var ideals = [CGFloat](repeating: 0, count: columns)

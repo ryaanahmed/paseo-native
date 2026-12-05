@@ -139,17 +139,9 @@ import Testing
         let mount = TableTestMount(width: 812, height: 1500)
         defer { mount.close() }
         let text = tableFrameFixture()
-        let gridMount = TableTestMount(width: 812, height: 1500)
-        defer { gridMount.close() }
-        MarkdownView.useTableGrid = true
-        defer { MarkdownView.useTableGrid = false }
-        gridMount.show(MarkdownView(text: text), scheme: scheme)
-        await gridMount.layout()
         let name = scheme == .light ? "light" : "dark"
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("paseo-tablebuild", isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        try gridMount.png().write(to: folder.appendingPathComponent("\(name)-grid.png"))
-        MarkdownView.useTableGrid = false
         mount.show(MarkdownView(text: text), scheme: scheme)
         await mount.layout()
         try mount.png().write(to: folder.appendingPathComponent("\(name)-drawn.png"))

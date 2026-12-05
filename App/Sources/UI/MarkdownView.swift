@@ -75,61 +75,24 @@ struct MarkdownView: View {
         }
     }
 
+    /// The Mac draws a table in one AppKit view; iOS keeps a grid of one text view per cell.
     @ViewBuilder private func table(rows: [[String]], aligns: [TextAlignment], section: Int) -> some View {
         #if os(iOS)
-        grid(rows: rows, aligns: aligns)
+        MarkdownTable(rows: rows, aligns: aligns, cell: { tableCell(TableCellText.markdown($0)) })
         #elseif os(macOS)
-        #if DEBUG
-        if Self.useTableGrid {
-            grid(rows: rows, aligns: aligns)
-        } else {
-            DrawnMarkdownTable(rows: rows, aligns: aligns, section: section, cache: renderCache)
-        }
-        #else
         DrawnMarkdownTable(rows: rows, aligns: aligns, section: section, cache: renderCache)
         #endif
-        #endif
     }
 
-    #if os(iOS) || DEBUG
-    private func grid(rows: [[String]], aligns: [TextAlignment]) -> some View {
-        MarkdownTable(rows: rows, aligns: aligns, measures: tableMeasures, cell: { tableCell(TableCellText.markdown($0)) })
-    }
-
-    #if os(macOS) && DEBUG
-    // Keep the previous grid available to compare pixels and check its legacy size cache.
-    static var useTableGrid = false
-    #endif
-
-    /// Where a table's cell sizes come from. On the Mac they are measured from each cell's text and kept with the
-    /// reply's parsed Markdown; on iOS, where no test compares them with what the cells draw, each cell is asked.
-    private var tableMeasures: MarkdownRenderCache? {
-        #if os(macOS)
-        renderCache
-        #else
-        nil
-        #endif
-    }
-
-    #if DEBUG
-    /// Set by a test: every table cell is built the full way, as one with a web link is.
-    static var fullTableCells = false
-    #endif
-
+    #if os(iOS)
     /// A table cell's text. A cell with a web link gets the link's hover preview, keyboard access, context menu
     /// and VoiceOver actions; a cell without one is plain text, which has none of those to give, and costs a
     /// table of hundreds of cells far less to mount. File and command links open on a click in both.
     @ViewBuilder private func tableCell(_ s: String) -> some View {
         let text = attributed(s)
-        #if DEBUG
-        let full = Self.fullTableCells || !HoverableMarkdownText.webURLs(in: text).isEmpty
-        #else
-        let full = !HoverableMarkdownText.webURLs(in: text).isEmpty
-        #endif
-        if full { HoverableMarkdownText(attributed: text).equatable() }
+        if !HoverableMarkdownText.webURLs(in: text).isEmpty { HoverableMarkdownText(attributed: text).equatable() }
         else { PlainMarkdownText(attributed: text).equatable() }
     }
-
     #endif
 
     private func inline(_ s: String) -> some View {
@@ -338,20 +301,10 @@ private struct HoverableMarkdownText: View, Equatable {
     }
 }
 
-/// Draws text run by run, as `WebLinkRenderer` does, recording nothing.
-private struct RunRenderer: TextRenderer {
-    func draw(layout: Text.Layout, in context: inout GraphicsContext) {
-        for line in layout {
-            for run in line { context.draw(run) }
-        }
-    }
-}
-
-#if os(iOS) || DEBUG
+#if os(iOS)
 /// Text with no web link: native and selectable, its file and command links opened by a click through the
 /// environment as any text's are. It is what `HoverableMarkdownText` is for such text, without the parts that
-/// act only on a web link (focus, keys, hover, popover, VoiceOver actions) and their state. Equal while its text
-/// is equal.
+/// act only on a web link and their state. Equal while its text is equal.
 private struct PlainMarkdownText: View, Equatable {
     let attributed: AttributedString
 
@@ -359,22 +312,15 @@ private struct PlainMarkdownText: View, Equatable {
         #if DEBUG
         let _ = TimelineScrollMetrics.active?.count("markdownTextBody")
         #endif
-        #if os(macOS)
-        HoverableMarkdownText.text(attributed).textRenderer(RunRenderer())
-            // The same empty menu `HoverableMarkdownText` has without a web link, so a right click does what it did.
-            .contextMenu { ForEach([URL](), id: \.self) { _ in EmptyView() } }
-        #else
         Text(attributed)
-        #endif
     }
 }
 
-/// Bordered table like the official app: short columns keep their natural width, long ones wrap.
+/// Bordered table like the official app: short columns keep their natural width, long ones wrap. The iOS
+/// table: one text view per cell, each asked for its size.
 struct MarkdownTable<Cell: View>: View {
     let rows: [[String]]
     let aligns: [TextAlignment]
-    /// Measures each cell's text for the layout; nil asks each cell's view for its size.
-    var measures: MarkdownRenderCache? = nil
     let cell: (String) -> Cell
 
     private var columns: Int { rows.map(\.count).max() ?? 0 }
@@ -419,7 +365,7 @@ struct MarkdownTable<Cell: View>: View {
 
     private var grid: some View {
         let fontSize = TableCellText.fontSize
-        return TableLayout(columns: columns, measures: measures, placement: placement) {
+        return TableLayout(columns: columns, placement: placement) {
             ForEach(Array(rows.enumerated()), id: \.offset) { r, row in
                 ForEach(0..<columns, id: \.self) { c in
                     let align = c < aligns.count ? aligns[c] : .leading
@@ -506,10 +452,6 @@ struct TableCellSize: Hashable {
     var header: Bool
     var fontSize: CGFloat
     var displayScale: CGFloat
-
-    /// What a size measured from the cell's text depends on; the screen's scale matters only to a size the
-    /// cell's view gives.
-    var measured: TableCellText.Key { .init(text: text, header: header, fontSize: fontSize) }
 }
 
 struct TableCellSizeKey: LayoutValueKey {
@@ -519,21 +461,13 @@ struct TableCellSizeKey: LayoutValueKey {
 /// Row-major grid. Columns that fit get their one-line width; the remaining width is shared
 /// equally among the wider ones (water-filling), never going below a readable minimum.
 ///
-/// With `measures`, a cell's size is measured from its text and the cell's view is never asked; without, the
-/// view is asked. Either way each cell's size is kept by its `TableCellSizeKey` across changes to the cells,
-/// so a table that gains a row looks up only the new cells, plus the cells of any column whose width the new
-/// row changes.
+/// Each cell's view is asked for its size, which is kept by its `TableCellSizeKey` across changes to the
+/// cells, so a table that gains a row asks only the new cells, plus the cells of any column whose width the
+/// new row changes.
 struct TableLayout: Layout {
     let columns: Int
     var minColumn = TableColumns.minColumn
-    var measures: MarkdownRenderCache? = nil
     var placement: TablePlacement? = nil
-
-    #if DEBUG
-    /// Set by a test: each cell's view is asked as well as measured, the view's answer is used, and both go
-    /// here (the key, the offered width or nil for one line, the view's size, the measured width or height).
-    nonisolated(unsafe) static var check: (@MainActor (TableCellSize, CGFloat?, CGSize, CGFloat) -> Void)?
-    #endif
 
     /// One cell's measured sizes. A window resize offers many widths, so only a few heights are kept.
     struct CellSizes {
@@ -595,15 +529,6 @@ struct TableLayout: Layout {
         }
     }
 
-    #if os(macOS)
-    // Cell alignment is local to the grid. Merging the cells' guides would place them again.
-    func explicitAlignment(of guide: HorizontalAlignment, in bounds: CGRect, proposal: ProposedViewSize,
-                           subviews: Subviews, cache: inout Cache) -> CGFloat? { nil }
-
-    func explicitAlignment(of guide: VerticalAlignment, in bounds: CGRect, proposal: ProposedViewSize,
-                           subviews: Subviews, cache: inout Cache) -> CGFloat? { nil }
-    #endif
-
     private func measure(_ available: CGFloat?, _ subviews: Subviews,
                          _ cells: inout [TableCellSize: CellSizes]) -> ([CGFloat], [CGFloat]) {
         guard columns > 0 else { return ([], []) }
@@ -641,41 +566,14 @@ struct TableLayout: Layout {
         return height
     }
 
-    /// A cell's one-line width: measured from its text, or asked of its view where there are no measures.
+    /// A cell's one-line width, asked of its view.
     private func cellIdealWidth(_ cell: LayoutSubview, _ key: TableCellSize) -> CGFloat {
-        #if os(macOS)
-        if let measures {
-            let measured = MainActor.assumeIsolated { measures.tableCellIdealWidth(key.measured) }
-            #if DEBUG
-            if let check = Self.check {
-                let asked = requestSize(cell, .unspecified)
-                MainActor.assumeIsolated { check(key, nil, asked, measured) }
-                return ceil(asked.width)
-            }
-            #endif
-            return measured
-        }
-        #endif
-        return ceil(requestSize(cell, .unspecified).width)
+        ceil(requestSize(cell, .unspecified).width)
     }
 
-    /// A cell's height at a column width: measured from its text, or asked of its view where there are no measures.
+    /// A cell's height at a column width, asked of its view.
     private func cellHeight(_ cell: LayoutSubview, _ key: TableCellSize, at width: CGFloat) -> CGFloat {
-        let proposal = ProposedViewSize(width: width, height: nil)
-        #if os(macOS)
-        if let measures {
-            let measured = MainActor.assumeIsolated { measures.tableCellHeight(key.measured, width: width) }
-            #if DEBUG
-            if let check = Self.check {
-                let asked = requestSize(cell, proposal)
-                MainActor.assumeIsolated { check(key, width, asked, measured) }
-                return ceil(asked.height)
-            }
-            #endif
-            return measured
-        }
-        #endif
-        return ceil(requestSize(cell, proposal).height)
+        ceil(requestSize(cell, ProposedViewSize(width: width, height: nil)).height)
     }
 
     /// Asks a cell's view for its size; the only place the table does.
@@ -685,35 +583,6 @@ struct TableLayout: Layout {
         defer { TimelineScrollMetrics.mainThreadRecord("tableCellSize", since: start) }
         #endif
         return cell.sizeThatFits(proposal)
-    }
-}
-
-#endif
-
-/// How a table shares its width among its columns. Plain arithmetic, so a table's frames can be worked out
-/// off the main actor as well as by its layout.
-enum TableColumns {
-    /// The narrowest a wrapping column gets.
-    static let minColumn: CGFloat = 64
-
-    /// The width of each column, from the widest one-line width of its cells and the width the table is
-    /// offered (nil or infinite: each column at its one-line width).
-    static func widths(ideal: [CGFloat], available: CGFloat?, minColumn: CGFloat) -> [CGFloat] {
-        let total = ideal.reduce(0, +)
-        guard let available, available.isFinite else { return ideal }
-        if total <= available {
-            // Stretch to the full width, extra space going to the wider columns.
-            let extra = available - total
-            return ideal.map { $0 + extra * $0 / max(total, 1) }
-        }
-        let floors = ideal.map { min($0, minColumn) }
-        var lo: CGFloat = 0, hi = ideal.max() ?? 0
-        for _ in 0..<30 {
-            let cap = (lo + hi) / 2
-            let sum = zip(ideal, floors).map { max($1, min($0, cap)) }.reduce(0, +)
-            if sum > available { hi = cap } else { lo = cap }
-        }
-        return zip(ideal, floors).map { max($1, min($0, lo)) }
     }
 }
 
@@ -745,14 +614,39 @@ final class TablePlacement {
         return nil
     }
 }
+#endif
 
-/// A table cell's text measured without its view. The cell draws its Markdown as `Text` in the table font,
-/// semibold in the header, with the inline styles of its runs; bold, italic and code choose a run's font, and
-/// fonts are all a size depends on (links, colours and a find highlight change none). String drawing measures
-/// the same characters in those fonts, so a table's frames are known before any cell's view exists, and can be
-/// worked out off the main actor.
+/// How a table shares its width among its columns. Plain arithmetic, so a table's frames can be worked out
+/// off the main actor as well as by its layout.
+enum TableColumns {
+    /// The narrowest a wrapping column gets.
+    static let minColumn: CGFloat = 64
+
+    /// The width of each column, from the widest one-line width of its cells and the width the table is
+    /// offered (nil or infinite: each column at its one-line width).
+    static func widths(ideal: [CGFloat], available: CGFloat?, minColumn: CGFloat) -> [CGFloat] {
+        let total = ideal.reduce(0, +)
+        guard let available, available.isFinite else { return ideal }
+        if total <= available {
+            // Stretch to the full width, extra space going to the wider columns.
+            let extra = available - total
+            return ideal.map { $0 + extra * $0 / max(total, 1) }
+        }
+        let floors = ideal.map { min($0, minColumn) }
+        var lo: CGFloat = 0, hi = ideal.max() ?? 0
+        for _ in 0..<30 {
+            let cap = (lo + hi) / 2
+            let sum = zip(ideal, floors).map { max($1, min($0, cap)) }.reduce(0, +)
+            if sum > available { hi = cap } else { lo = cap }
+        }
+        return zip(ideal, floors).map { max($1, min($0, lo)) }
+    }
+}
+
+/// What a table cell's text is drawn from: its Markdown, whether it is in the header, and the table font's
+/// size. The Mac shapes it once per key (`TableCellText.Shaped`) and lays it out at any width from that.
 enum TableCellText {
-    /// What a cell's measured size depends on besides the width it is offered.
+    /// What a cell's shaped text depends on besides the width it is offered.
     struct Key: Hashable {
         var text: String
         var header: Bool
@@ -767,78 +661,6 @@ enum TableCellText {
 
     /// A cell's Markdown as its text view parses it: `<br>` breaks the line.
     static func markdown(_ cell: String) -> String { cell.replacingOccurrences(of: "<br>", with: "\n") }
-
-    #if os(macOS)
-    /// A cell's sizes, padding included: its one-line width and its height at up to four cell widths. `text`
-    /// is the cell's text in its fonts, kept to measure a height at another width.
-    struct Sizes: @unchecked Sendable {
-        let text: NSAttributedString
-        var idealWidth: CGFloat
-        var heights: [CGFloat: CGFloat] = [:]
-    }
-
-    /// The cell's characters with the font each run draws in.
-    static func measurable(_ parsed: AttributedString, header: Bool, fontSize: CGFloat) -> NSAttributedString {
-        let result = NSMutableAttributedString()
-        for run in parsed.runs {
-            let intent = run.inlinePresentationIntent ?? []
-            let weight: NSFont.Weight = intent.contains(.stronglyEmphasized) ? .bold : header ? .semibold : .regular
-            var font = AppFont.platform(size: fontSize, weight: weight)
-            if intent.contains(.emphasized),
-               let italic = CTFontCreateCopyWithSymbolicTraits(font as CTFont, 0, nil, .traitItalic, .traitItalic) {
-                font = italic as NSFont
-            }
-            result.append(NSAttributedString(string: String(parsed[run.range].characters), attributes: [.font: font]))
-        }
-        return result
-    }
-
-    /// The text's size when its lines may be `width` wide, or on one line when `width` is nil. String drawing's
-    /// measure without font leading is the one that agrees with what the cell's `Text` draws: every line as tall as
-    /// the table font's, also where Chinese or emoji fall back to a taller font. TextKit's layout manager makes
-    /// those lines taller. It is safe on any thread.
-    static func size(_ text: NSAttributedString, width: CGFloat?) -> CGSize {
-        text.boundingRect(with: CGSize(width: width ?? 10_000_000, height: 10_000_000), options: [.usesLineFragmentOrigin],
-                          context: nil).size
-    }
-
-    /// A cell's text and its one-line width.
-    static func sizes(_ key: Key, parsed: AttributedString) -> Sizes {
-        let text = measurable(parsed, header: key.header, fontSize: key.fontSize)
-        return Sizes(text: text, idealWidth: ceil(size(text, width: nil).width) + padding.width)
-    }
-
-    /// A cell's height, padding included, when the cell is `cellWidth` wide.
-    static func height(_ text: NSAttributedString, cellWidth: CGFloat) -> CGFloat {
-        ceil(size(text, width: max(0, cellWidth - padding.width)).height) + padding.height
-    }
-
-    /// Every cell of a table measured as its layout will need it: each cell's one-line width, and, when the
-    /// table's width is known, each cell's height at the width its column gets. Runs on any thread; `cells`
-    /// already holding a cell's sizes skips it.
-    static func prepare(_ rows: [[String]], width: CGFloat?, into cells: inout [Key: Sizes]) {
-        let columns = rows.map(\.count).max() ?? 0
-        guard columns > 0 else { return }
-        let size = fontSize
-        let keys = rows.enumerated().map { r, row in
-            (0..<columns).map { c in Key(text: c < row.count ? row[c] : "", header: r == 0, fontSize: size) }
-        }
-        var ideal = [CGFloat](repeating: 0, count: columns)
-        for row in keys {
-            for (c, key) in row.enumerated() {
-                if cells[key] == nil { cells[key] = sizes(key, parsed: InlineMarkdown.parse(markdown(key.text))) }
-                ideal[c] = max(ideal[c], cells[key]!.idealWidth)
-            }
-        }
-        guard let width else { return }
-        let widths = TableColumns.widths(ideal: ideal, available: width, minColumn: TableColumns.minColumn)
-        for row in keys {
-            for (c, key) in row.enumerated() where cells[key]!.heights[widths[c]] == nil {
-                cells[key]!.heights[widths[c]] = height(cells[key]!.text, cellWidth: widths[c])
-            }
-        }
-    }
-    #endif
 }
 
 struct CodeBlock: View {
@@ -909,9 +731,7 @@ struct CodeBlock: View {
     }
     private var openCode: OpenCode?
     #if os(macOS)
-    /// Each table cell's sizes, measured from its text, for every table of this Markdown; a cell no block holds
-    /// any more is dropped when the blocks change.
-    private var tableCells: [TableCellText.Key: TableCellText.Sizes] = [:]
+    /// Each table's shaped cells, and its geometry at the last two widths, by the table's section index.
     private var tableShaped: [TableCellText.Key: TableCellText.Shaped] = [:]
     private var tableGeometries: [Int: [TableGeometry]] = [:]
 
@@ -972,7 +792,6 @@ struct CodeBlock: View {
         let strings = Set(value.flatMap(\.inlineStrings))
         inlines = inlines.filter { strings.contains($0.key) }
         #if os(macOS)
-        tableCells = tableCells.filter { strings.contains($0.key.text) }
         discardRemovedTables()
         #endif
         return value
@@ -991,8 +810,6 @@ struct CodeBlock: View {
         openCode = nil
         inlines.removeAll()
         #if os(macOS)
-        let strings = Set(blocks.flatMap(\.inlineStrings))
-        tableCells = tableCells.filter { strings.contains($0.key.text) }
         discardRemovedTables()
         #endif
     }
@@ -1074,47 +891,6 @@ struct CodeBlock: View {
         }
     }
 
-    /// Takes table cells measured off the main actor. A cell measured here meanwhile keeps its sizes.
-    func install(tableCells prepared: [TableCellText.Key: TableCellText.Sizes]) {
-        tableCells.merge(prepared) { held, _ in held }
-    }
-
-    /// A table cell's one-line width, padding included.
-    func tableCellIdealWidth(_ key: TableCellText.Key) -> CGFloat {
-        tableCellSizes(key).idealWidth
-    }
-
-    /// A table cell's height, padding included, when the cell is `width` wide.
-    func tableCellHeight(_ key: TableCellText.Key, width: CGFloat) -> CGFloat {
-        var sizes = tableCellSizes(key)
-        if let height = sizes.heights[width] { return height }
-        #if DEBUG
-        let metrics = TimelineScrollMetrics.active
-        let start = metrics?.start()
-        defer { if let start { metrics?.record("tableCellMeasure", since: start) } }
-        #endif
-        let height = TableCellText.height(sizes.text, cellWidth: width)
-        if sizes.heights.count >= 4 { sizes.heights.removeAll() }
-        sizes.heights[width] = height
-        tableCells[key] = sizes
-        return height
-    }
-
-    /// A cell's text in its fonts and its one-line width, measured the first time the cell is asked for.
-    /// Its parsed Markdown is the one the cell's view drew, when the view parsed it first.
-    private func tableCellSizes(_ key: TableCellText.Key) -> TableCellText.Sizes {
-        if let sizes = tableCells[key] { return sizes }
-        #if DEBUG
-        let metrics = TimelineScrollMetrics.active
-        let start = metrics?.start()
-        defer { if let start { metrics?.record("tableCellMeasure", since: start) } }
-        #endif
-        let markdown = TableCellText.markdown(key.text)
-        let parsed = inlines[markdown]?.value ?? InlineMarkdown.parse(markdown)
-        let sizes = TableCellText.sizes(key, parsed: parsed)
-        tableCells[key] = sizes
-        return sizes
-    }
     #endif
 
     func inline(_ text: String, query: String, _ make: () -> AttributedString) -> AttributedString {
