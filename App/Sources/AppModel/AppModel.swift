@@ -260,6 +260,8 @@ final class AppModel {
     let inbox = InboxModel()
     /// The inbox list's groups, derived by `followInboxGroups()` while the inbox is on screen.
     var inboxGroups = InboxGroups()
+    /// Tests' fake `sa-inbox` plugin, used in place of the inbox host's connection.
+    @ObservationIgnored var inboxClientForTests: InboxClient?
     /// The seats' readout, from the same plugin as the inbox.
     let seats = SeatsModel()
     /// Where the Mac's single-key navigation is: the focused pane and each list's highlighted row.

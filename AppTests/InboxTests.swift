@@ -18,6 +18,9 @@ actor FakeInboxPlugin: InboxTransport {
 
     func setFailing(_ value: Bool) { failing = value }
 
+    /// What a method answers from now on, as the plugin's state moves on.
+    func set(_ method: String, _ output: JSONValue) { outputs[method] = output }
+
     func invoke(_ method: String, _ input: [String: JSONValue]) async throws -> JSONValue {
         calls.append(Call(method: method, input: input))
         if failing { throw HostStore.ActionError.rejected("plugin sa-inbox not found") }
@@ -802,8 +805,8 @@ actor FakeInboxPlugin: InboxTransport {
                 == [.text, .delivery, .closeAfterSending, .discuss])
         let card = InboxTabOrder.conversation(options: [1, 2, 3], canAnswer: true, canSend: true, canClose: true)
         #expect(card == [.option(1), .option(2), .option(3), .text, .send, .delivery, .closeAfterSending, .discuss, .done])
-        // The message pane, where number keys answer, is not in the order: Tab from it goes to the first option.
-        #expect(InboxTabOrder.next(after: .messages, in: card, backward: false) == .option(1))
+        // From nothing focused, Tab goes to the first option.
+        #expect(InboxTabOrder.next(after: nil, in: card, backward: false) == .option(1))
         #expect(InboxTabOrder.next(after: .done, in: card, backward: false) == .option(1))
         #expect(InboxTabOrder.next(after: .option(1), in: card, backward: true) == .done)
         // While a call is in flight the answer buttons are disabled and skipped.

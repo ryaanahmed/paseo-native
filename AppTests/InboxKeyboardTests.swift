@@ -126,9 +126,13 @@ import Testing
         defer { window.contentView = nil }
         let editor = try #require(Self.find(NSTextView.self, in: view))
 
-        // The message pane has the keyboard; Tab goes through answers 1, 2 and 3, then the text box.
+        // From the text box, where r puts the keyboard, Shift+Tab goes back through answers 3, 2 and 1, which the
+        // hosting view draws, and Tab comes forward through them to the text box.
+        NotificationCenter.default.post(name: .focusInboxReply, object: nil)
+        #expect(await Self.until { window.firstResponder === editor })
+        for _ in 0..<3 { await Self.tab(window, backward: true) }
         #expect(await Self.until { window.firstResponder === view })
-        for _ in 0..<4 { await Self.tab(window) }
+        for _ in 0..<3 { await Self.tab(window) }
         #expect(await Self.until { window.firstResponder === editor })
 
         // Tab to the delivery menu (Send is disabled with no text): Space and the arrows move its choice.
