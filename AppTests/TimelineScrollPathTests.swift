@@ -19,6 +19,8 @@ import Testing
         var textLayout = 0
         var displayRows = 0
         var rows = 0
+        /// The rest check changed the mounted window during the step.
+        var extended = false
 
         @MainActor init(_ metrics: TimelineScrollMetrics) {
             sessionBody = metrics.count(of: "sessionBody")
@@ -36,7 +38,7 @@ import Testing
         var textWork: Int { markdown + inline + document + highlight + textLayout }
 
         var description: String {
-            "body=\(sessionBody) scroller=\(scrollerBody) md=\(markdown) inline=\(inline) doc=\(document) hl=\(highlight) layout=\(textLayout) display=\(displayRows) rowBodies=\(rows)"
+            "\(extended ? "extended " : "")body=\(sessionBody) scroller=\(scrollerBody) md=\(markdown) inline=\(inline) doc=\(document) hl=\(highlight) layout=\(textLayout) display=\(displayRows) rowBodies=\(rows)"
         }
     }
 
@@ -77,7 +79,9 @@ import Testing
             // Appended rows at the bottom while following: a finished tool row, then a reply.
             watchdog.enter("append")
             var appends: [Step] = []
+            var appendMounted: [Int] = []
             for i in 0..<8 {
+                fixture.display.resetMountedCounts()
                 appends.append(await measure {
                     if i.isMultiple(of: 2) {
                         stream(["type": "tool_call", "callId": .string("append-\(i)"), "name": "shell", "status": "completed",
@@ -87,8 +91,9 @@ import Testing
                     }
                     await fixture.pump(.milliseconds(120))
                 })
+                appendMounted.append(fixture.display.mostMounted)
             }
-            for (i, step) in appends.enumerated() { print("SCROLLPATH append \(i) \(step)") }
+            for (i, step) in appends.enumerated() { print("SCROLLPATH append \(i) \(step) mounted=\(appendMounted[i])") }
             let followed = await fixture.settle { fixture.distanceFromBottom - bottom < 40 }
             print("SCROLLPATH followed=\(followed) passes=\(fixture.settledPasses) \(fixture.geometrySummary)")
             #expect(followed, "the appended rows are followed to the bottom")
@@ -99,10 +104,12 @@ import Testing
             watchdog.enter("wheel up")
             var up: [Step] = []
             for i in 0..<40 {
+                let window = fixture.display.mountedRange
                 up.append(await measure {
                     fixture.wheel(500)
                     await fixture.pump(.milliseconds(100))
                 })
+                up[i].extended = fixture.display.mountedRange != window
                 print("SCROLLPATH up \(i) \(up[i]) \(fixture.geometrySummary)")
             }
             #expect(fixture.distanceFromBottom > 15_000)
@@ -110,10 +117,12 @@ import Testing
             watchdog.enter("wheel back down")
             var down: [Step] = []
             for i in 0..<40 {
+                let window = fixture.display.mountedRange
                 down.append(await measure {
                     fixture.wheel(-500)
                     await fixture.pump(.milliseconds(100))
                 })
+                down[i].extended = fixture.display.mountedRange != window
                 print("SCROLLPATH down \(i) \(down[i]) \(fixture.geometrySummary)")
             }
             watchdog.expectNoStall()
@@ -129,11 +138,26 @@ import Testing
             #expect((up + down).allSatisfy { $0.rows <= 30 }, "row bodies per step \((up + down).map(\.rows))")
             // Follow turns off once, on the step where the wheel comes to rest away from the bottom,
             // and the session view draws that (the chip). Which step that is depends on when the rest
-            // check runs: on a busy machine it has run as late as the second step back down. So the
-            // expectation is on the count over the whole walk: one step, no other.
-            let walk = up + down
-            #expect(walk.filter { $0.sessionBody > 0 }.count <= 1 && walk.allSatisfy { $0.sessionBody <= 2 },
+            // check runs, so the expectation is on the count: one step, no other. A step whose rest
+            // extends the mounted window draws the session view for the new slice, at most three times
+            // (the slice, and the hold that keeps the read row in place). The hold runs up to 16
+            // ticks of 16 ms, so it can end in the 100 ms step after the extension: the two steps are
+            // counted together.
+            func plain(_ steps: [Step]) -> [Step] {
+                steps.indices.filter { !steps[$0].extended && ($0 == 0 || !steps[$0 - 1].extended) }.map { steps[$0] }
+            }
+            func extensions(_ steps: [Step]) -> [Int] {
+                steps.indices.filter { steps[$0].extended }.map { i in
+                    steps[i].sessionBody + (i + 1 < steps.count && !steps[i + 1].extended ? steps[i + 1].sessionBody : 0)
+                }
+            }
+            // The test's wheel reports no scroll phases, so when its rest is seen is timing: follow can
+            // turn off on a step back down, or on an extending step. One plain step in all.
+            let plainSteps = plain(up) + plain(down)
+            #expect(plainSteps.filter { $0.sessionBody > 0 }.count <= 1 && plainSteps.allSatisfy { $0.sessionBody <= 2 },
                     "session bodies per step up \(up.map(\.sessionBody)) down \(down.map(\.sessionBody))")
+            #expect((extensions(up) + extensions(down)).allSatisfy { $0 <= 3 },
+                    "session bodies per extension and the step after it \(extensions(up) + extensions(down))")
             // Replies are parsed, built and measured off the main actor when they arrive, and kept by
             // the session's render cache: a row coming into view, for the first time or again, parses
             // and measures nothing on the main thread.
@@ -143,6 +167,8 @@ import Testing
             #expect(appends.allSatisfy { $0.textWork <= 3 }, "text work per append \(appends.map(\.textWork))")
             // The display items are updated from the appended row's group, not rebuilt from every row.
             #expect(appends.allSatisfy { $0.displayRows <= 20 }, "display rows walked per append \(appends.map(\.displayRows))")
+            // What `ForEach` compares per append is the mounted window, not the session.
+            #expect(appendMounted.allSatisfy { $0 <= TimelineWindow.cap }, "items mounted per append \(appendMounted)")
         }
     }
 }

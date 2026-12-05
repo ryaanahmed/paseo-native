@@ -46,6 +46,45 @@ import Testing
         }
     }
 
+    /// A jump's target is a row; the list scrolls to the item that draws it. A tool row merged into a
+    /// group resolves to the group, a row drawn on its own to itself, and a row inside a folded turn
+    /// to nothing, so the jump opens the history window instead.
+    @Test func aRowResolvesToTheItemThatDrawsIt() throws {
+        let timeline = history(turns: 4)
+        let cache = DisplayItemCache()
+        let expanded = cache.items(timeline, lastTurnActive: false, collapse: false, separateReasoning: false)
+        let group = try #require(expanded.first { if case .group = $0 { true } else { false } })
+        guard case .group(_, let rows) = group else { return }
+        for row in rows { #expect(cache.itemID(drawing: row.id) == group.id) }
+        #expect(cache.itemID(drawing: "u2") == "u2")
+        #expect(cache.itemID(drawing: "no-such-row") == nil)
+
+        let folded = DisplayItemCache()
+        _ = folded.items(timeline, lastTurnActive: false, collapse: true, separateReasoning: false)
+        #expect(folded.itemID(drawing: rows[0].id) == nil)
+    }
+
+    /// What a wider window adds, above or below the mounted one, without mounting either.
+    @Test func aWiderWindowsAddedRowsAreTheItemsOutsideTheMountedOne() {
+        let timeline = history(turns: 40)
+        let cache = DisplayItemCache()
+        let items = cache.items(timeline, lastTurnActive: false, collapse: false, separateReasoning: false)
+        #expect(items.count >= 70)
+        let list = cache.list()
+        func rowIDs(_ range: Range<Int>) -> [String] {
+            items[range].compactMap { item -> String? in if case .row(let row, _, _) = item { row.id } else { nil } }
+        }
+        let mounted = TimelineWindow(firstID: list.id(30), count: 20)
+        let earlier = TimelineWindow(firstID: list.id(10), count: 40)
+        let later = TimelineWindow(firstID: list.id(30), count: 40)
+        #expect(cache.rows(addedBy: earlier, to: mounted).map(\.id) == rowIDs(10..<30))
+        #expect(cache.rows(addedBy: later, to: mounted).map(\.id) == rowIDs(50..<70))
+        // Sharing nothing: every row of the new window.
+        let apart = TimelineWindow(firstID: list.id(0), count: 10)
+        #expect(cache.rows(addedBy: apart, to: mounted).map(\.id) == rowIDs(0..<10))
+        #expect(cache.mountedRange == 0..<0, "nothing is mounted by asking")
+    }
+
     @Test func incrementalUpdateMatchesTheFullBuild() {
         var timeline = history(turns: 20)
         var seq = 80
@@ -63,6 +102,42 @@ import Testing
             seq += 1
         }
 
+        // Three windows kept across changes, as a session view keeps its own: the tail, one attached
+        // from the middle, and one detached around an item. Each is moved now and then.
+        var windows: [TimelineWindow] = []
+        var windowGenerator = Generator(state: 13)
+        func checkMounted(_ items: [DisplayItem], _ step: Int) {
+            let list = cache.list()
+            if windows.isEmpty || windowGenerator.next(40) == 0 {
+                windows = [.tail(in: list),
+                           TimelineWindow(firstID: items.isEmpty ? nil : items[items.count / 2].id, count: nil),
+                           .around(items.count / 3, in: list)]
+            }
+            for window in windows {
+                let expected = Array(items[window.range(in: list)])
+                #expect(describe(cache.mounted(window)) == describe(expected), "step \(step), window \(window)")
+                #expect(cache.mountedRange == window.range(in: list), "step \(step)")
+            }
+            // A second read of the same window and items makes no new slice.
+            #if DEBUG
+            let remakes = cache.mountedRemakes
+            _ = cache.mounted(windows[2])
+            #expect(cache.mountedRemakes == remakes, "step \(step)")
+            #endif
+            // The index agrees with a linear search, for the ends, the middle, one random id and one absent.
+            var probes = ["absent-\(step)"]
+            if !items.isEmpty {
+                probes += [items[0].id, items[items.count - 1].id, items[items.count / 2].id,
+                           items[windowGenerator.next(items.count)].id]
+            }
+            for id in probes {
+                let index = cache.index(of: id)
+                let linear = items.firstIndex { $0.id == id }
+                #expect((index == nil) == (linear == nil), "step \(step), \(id)")
+                if let index { #expect(items[index].id == id, "step \(step), \(id)") }
+            }
+        }
+
         func check(_ step: Int, _ operation: Int) {
             checks += 1
             let actual = cache.items(timeline, lastTurnActive: active, collapse: collapse, separateReasoning: separateReasoning)
@@ -71,6 +146,7 @@ import Testing
             #expect(describe(actual) == describe(expected), "step \(step), operation \(operation)")
             #expect(cache.foldedCompletions == DisplayItemCache.foldedCompletions(timeline.rows), "step \(step)")
             #expect(cache.peerServers == DisplayItemCache.peerServers(timeline.rows), "step \(step)")
+            checkMounted(actual, step)
         }
 
         check(-1, -1)

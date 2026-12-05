@@ -11,7 +11,6 @@ struct AgentView: View {
     var messageNavigation: (@MainActor (AgentRef) -> Void)?
     @AppStorage("timelineDetail", store: AppDefaults.store) private var timelineDetail = TimelineDetail.collapseTurns.rawValue
     @AppStorage("autoExpandReasoning", store: AppDefaults.store) private var autoExpandReasoning = true
-    @AppStorage("restoreSessionReadingPosition", store: AppDefaults.store) private var restoreSessionReadingPosition = false
     private var collapseTurns: Bool { timelineDetail == TimelineDetail.collapseTurns.rawValue }
     private static let bottomID = TimelineScroller<EmptyView>.bottomID
     @State private var toolDetailID: String?
@@ -29,18 +28,23 @@ struct AgentView: View {
     @State private var historyTask: Task<Void, Never>?
     @State private var matches: [String] = []
     @State private var reading: TimelineReadingState
-    @State private var userScrolled = false
-    @State private var restoreOffset: CGFloat?
-    @State private var pendingJump: String?
     @State private var viewport = TimelineViewport()
-    @State private var prependAnchor: TimelineReadingAnchor?
-    @State private var pendingAnchor: TimelineReadingAnchor?
+    /// A row the scroller is bringing to a distance from the top; follow waits while it is set.
+    @State private var pendingHold: TimelineHold?
     /// Where the scroller starts; the scroller owns the position after that.
     private let initialScrollPosition: ScrollPosition
+    /// A saved position in the live timeline, restored once the session has opened at latest.
+    @State private var restoreAnchor: TimelineReadingAnchor?
+    /// Waits for the opened list to have rows, then restores `restoreAnchor`; cancelled when the view goes.
+    @State private var restoreTask: Task<Void, Never>?
     /// Counts jumps to the bottom (open, send, the chip, back to latest); each is one scroll.
     @State private var bottomJumps = 0
     @State private var bottomRequests = ScrollToBottomRequests()
     @State private var displayCache: DisplayItemCache
+    /// The history window's display items. Apart from the live cache, so opening the history window
+    /// and returning from it rebuild neither: the live cache stays valid for the live timeline and
+    /// takes in what arrived meanwhile from its last revision. The window holds at most 81 rows.
+    @State private var historyDisplay = DisplayItemCache()
     /// One older page at a time.
     @State private var loadingOlder = false
 
@@ -53,32 +57,143 @@ struct AgentView: View {
         let restore = reading.shouldRestorePosition(
             enabled: reading.restoreOnNextAppearance || AppDefaults.store.bool(forKey: "restoreSessionReadingPosition"),
             liveFirstRowID: host.timelines[agentId]?.rows.first?.id)
-        _atBottom = State(initialValue: !restore)
-        if restore, let anchor = reading.anchor {
-            initialScrollPosition = ScrollPosition(id: anchor.id, anchor: .top)
-            _pendingAnchor = State(initialValue: anchor)
+        // A saved position restores by its anchor row; one saved without a row opens at latest.
+        let anchor = restore ? reading.anchor : nil
+        _atBottom = State(initialValue: anchor == nil)
+        if let anchor, reading.historyWindow != nil {
+            initialScrollPosition = ScrollPosition(idType: String.self)
+            _pendingHold = State(initialValue: TimelineHold(anchor: anchor, reason: .restore))
         } else {
+            // A live position restores the way a far jump lands: the session opens at latest, then
+            // the window is replaced around the anchor. An id scroll on a freshly mounted stack
+            // lands several items from its target, and asking again lands in the same place.
             initialScrollPosition = ScrollPosition(idType: String.self, edge: .bottom)
-            _restoreOffset = State(initialValue: restore ? max(0, reading.offset) : nil)
+            _restoreAnchor = State(initialValue: anchor)
         }
     }
 
-    private var allDisplayItems: [DisplayItem] {
-        displayCache.items(displayedTimeline, lastTurnActive: agent?.status == .running,
-                           collapse: collapseTurns && reading.historyWindow == nil, separateReasoning: autoExpandReasoning)
+    /// Brings a saved anchor back into the opened session, as `showMessage` does for a jump. An
+    /// anchor no longer among the display items leaves the session at latest.
+    private func restore(_ anchor: TimelineReadingAnchor) {
+        guard reading.historyWindow == nil else { return }
+        liveItems()
+        guard let index = displayCache.index(of: anchor.id) else { return }
+        let list = displayCache.list()
+        if !reading.window.range(in: list).contains(index) {
+            reading.window = .around(index, in: list)
+            viewport.reset()
+        }
+        atBottom = false
+        pendingHold = TimelineHold(anchor: anchor, reason: .restore)
     }
 
-    private func loadEarlier() {
-        guard reading.historyWindow == nil, !loadingOlder, pendingAnchor == nil,
-              restoreOffset == nil, let timeline, timeline.hasOlder else { return }
-        let start = timeline.startSeq
-        prependAnchor = viewport.anchor
+    /// A display item's index on the route on screen, for the viewport to estimate where a landing's
+    /// target lies.
+    private func itemIndexOnScreen() -> @MainActor (String) -> Int? {
+        let reading = reading, live = displayCache, history = historyDisplay
+        return { id in reading.historyWindow == nil ? live.index(of: id) : history.index(of: id) }
+    }
+
+    /// The display items of the timeline on screen: the history window's, or the live timeline's.
+    private var allDisplayItems: [DisplayItem] {
+        guard let window = reading.historyWindow else { return liveItems() }
+        return historyDisplay.items(window, lastTurnActive: agent?.status == .running,
+                                    collapse: false, separateReasoning: autoExpandReasoning)
+    }
+
+    /// The cache that built `allDisplayItems`, for what it derives beside the items. Rows read
+    /// `displayCache.renders` on both routes: the ids are the same rows.
+    private var shownDisplay: DisplayItemCache { reading.historyWindow == nil ? displayCache : historyDisplay }
+
+    /// The live timeline's display items, as the live route draws them. Up to date after this call,
+    /// so `displayCache.list()` and `index(of:)` resolve against them.
+    @discardableResult private func liveItems() -> [DisplayItem] {
+        displayCache.items(timeline, lastTurnActive: agent?.status == .running,
+                           collapse: collapseTurns, separateReasoning: autoExpandReasoning)
+    }
+
+    /// Prepares the rows `next` mounts off the main actor, then replaces the mounted window under
+    /// the reader and holds the row they read where it was, so the rows it adds parse and measure
+    /// nothing as they are drawn. Cancelled with the rest check that asked for it, before anything
+    /// changes. A window extends only where a scroll came to rest near its edge, away from the
+    /// newest item, so follow is off after it: left on, the follow check that runs when the hold
+    /// ends scrolled the list to the bottom.
+    private func changeWindow(to next: TimelineWindow) async {
+        let from = reading.window
+        await displayCache.renders.prepare(displayCache.rows(addedBy: next, to: from),
+                                           skipLast: agent?.status == .running && next.attached, whole: true)
+        guard !Task.isCancelled, reading.historyWindow == nil, reading.window == from, pendingHold == nil else { return }
+        let anchor = viewport.anchor
+        if atBottom { atBottom = false }
+        reading.window = next
+        if let anchor { pendingHold = TimelineHold(anchor: anchor, reason: .windowChange) }
+    }
+
+    /// 60 more items above the mounted window. Within a page of the first loaded item, the daemon
+    /// is also asked for the page before it.
+    private func extendEarlier() async {
+        guard reading.historyWindow == nil, pendingHold == nil else { return }
+        liveItems()
+        if let next = reading.window.extendedEarlier(in: displayCache.list()) { await changeWindow(to: next) }
+        guard !Task.isCancelled else { return }
+        liveItems()
+        if reading.window.range(in: displayCache.list()).lowerBound < TimelineWindow.page { loadOlderPage() }
+    }
+
+    /// 60 more items below the mounted window; it attaches when it reaches the newest item.
+    private func extendLater() async {
+        guard reading.historyWindow == nil, pendingHold == nil else { return }
+        liveItems()
+        guard let next = reading.window.extendedLater(in: displayCache.list()) else { return }
+        await changeWindow(to: next)
+    }
+
+    /// One older page at a time. It lands above the mounted window, which is keyed by its first
+    /// item, so nothing on screen moves; the rest check then runs once, in case the reader still
+    /// sits at the window's top.
+    private func loadOlderPage() {
+        guard !loadingOlder, let timeline, timeline.hasOlder else { return }
         loadingOlder = true
         Task {
             await host.loadOlder(agentId)
             StallRecorder.shared.count(.olderPage)
-            if self.timeline?.startSeq == start { prependAnchor = nil }
             loadingOlder = false
+            await edgeCheck()
+        }
+    }
+
+    /// A scroll came to rest: within `edgeMargin` items of the mounted window's top or bottom, the
+    /// window extends on that side. By item count, not offset, so the stack's height estimates do not
+    /// enter it; it walks at most the mounted items.
+    private func edgeCheck() async {
+        guard reading.historyWindow == nil, pendingHold == nil else { return }
+        liveItems()
+        let mounted = displayCache.mounted(reading.window)
+        guard !mounted.isEmpty else { return }
+        if let top = viewport.anchor?.id, let index = mounted.firstIndex(where: { $0.id == top }),
+           index < TimelineWindow.edgeMargin {
+            await extendEarlier()
+        } else if let bottom = viewport.lastVisible, let index = mounted.lastIndex(where: { $0.id == bottom }),
+                  index >= mounted.count - TimelineWindow.edgeMargin {
+            await extendLater()
+        }
+    }
+
+    /// An edge button's extension, in the rest check's place: a scroll that starts cancels it, as
+    /// does the view going.
+    private func extendFromButton(earlier: Bool) {
+        viewport.restCheck?.cancel()
+        viewport.restCheck = Task {
+            if earlier { await extendEarlier() } else { await extendLater() }
+        }
+    }
+
+    /// Runs the edge check 64 ms after a scroll the person made comes to rest; a new scroll cancels it.
+    private func scheduleEdgeCheck() {
+        viewport.restCheck?.cancel()
+        viewport.restCheck = Task {
+            do { try await Task.sleep(for: .milliseconds(64)) } catch { return }
+            await edgeCheck()
         }
     }
 
@@ -227,28 +342,48 @@ struct AgentView: View {
         // Once paging reaches the live tail, keep receiving updates instead of leaving
         // a frozen history window with a permanently visible "load more" button.
         // Preserve the history view for targets hidden inside a collapsed live turn.
-        let liveContainsTarget = displayCache.items(timeline, lastTurnActive: agent?.status == .running,
-            collapse: collapseTurns, separateReasoning: autoExpandReasoning).contains { $0.id == id }
-        let useLiveTimeline = liveContainsTarget && (!preferLatest || window.rows.last?.id == source.rows.last?.id)
-        reading.historyWindow = useLiveTimeline ? nil : window
+        liveItems()
+        let liveItem = displayCache.itemID(drawing: id)
+        let target = liveItem.flatMap { displayCache.index(of: $0) }
+        let useLiveTimeline = target != nil && (!preferLatest || window.rows.last?.id == source.rows.last?.id)
+        var item = liveItem ?? id
+        if useLiveTimeline, let target {
+            reading.historyWindow = nil
+            // A target outside the mounted window replaces the window instead of scrolling to it: no
+            // scroll then crosses more items than the window holds.
+            let list = displayCache.list()
+            if !reading.window.range(in: list).contains(target) {
+                reading.window = .around(target, in: list)
+                viewport.reset()
+            }
+        } else {
+            reading.historyWindow = window
+            _ = historyDisplay.items(window, lastTurnActive: agent?.status == .running,
+                                 collapse: false, separateReasoning: autoExpandReasoning)
+            item = historyDisplay.itemID(drawing: id) ?? id
+        }
         atBottom = false
-        pendingAnchor = nil
-        pendingJump = id
+        pendingHold = TimelineHold(anchor: TimelineReadingAnchor(id: item, top: TimelineLanding.inset), reason: .jump)
     }
 
-    /// Back to the newest message and following it: the follow modifier scrolls once, without
-    /// animation, and corrects a bounded number of times.
+    /// Back to the newest message and following it: the last 120 items are mounted and the follow
+    /// modifier scrolls once, without animation, and corrects a bounded number of times.
     private func returnToLatest() {
+        let fromHistory = reading.historyWindow != nil
         reading.historyWindow = nil
+        liveItems()
+        let list = displayCache.list()
+        let tail = TimelineWindow.tail(in: list)
+        if fromHistory || !tail.range(in: list).overlaps(displayCache.mountedRange) { viewport.reset() }
+        reading.window = tail
         atBottom = true
-        pendingAnchor = nil
-        pendingJump = nil
+        pendingHold = nil
         bottomJumps += 1
     }
 
     /// Follow holds only while nothing else positions the timeline.
     private var followEnabled: Bool {
-        reading.historyWindow == nil && restoreOffset == nil && pendingJump == nil && pendingAnchor == nil && !loadingOlder
+        reading.historyWindow == nil && reading.window.attached && pendingHold == nil
     }
 
     /// Built once per session view so the environment values below keep their identity.
@@ -397,16 +532,20 @@ struct AgentView: View {
         #if DEBUG
         let _ = TimelineScrollMetrics.active?.count("sessionBody")
         #endif
-        let items = allDisplayItems
-        StallRecorder.shared.noteTimeline(session: agentId, displayItems: items.count, followingBottom: atBottom)
+        let all = allDisplayItems
+        StallRecorder.shared.noteTimeline(session: agentId, displayItems: all.count, followingBottom: atBottom)
+        // The live route mounts the window's slice; the frozen history window is bounded already.
+        let live = reading.historyWindow == nil
+        let items = live ? displayCache.mounted(reading.window) : all
+        let mountedRange = displayCache.mountedRange
+        let attached = live && reading.window.attached
         let reader = env?.fileReader
         let detail = TimelineDetail(rawValue: timelineDetail) ?? .collapseTurns
         let galleryInputs = GalleryInputs(revision: displayedTimeline?.revision, running: agent?.status == .running,
                                           detail: detail, separateReasoning: autoExpandReasoning, scope: reader?.cacheScope)
         let scrollRequests = TimelineScrollRequests(
             following: $atBottom, followEnabled: followEnabled, bottomJumps: bottomJumps,
-            revision: displayedTimeline?.revision, restoreOffset: $restoreOffset,
-            loaded: displayedTimeline?.isLoaded == true, pendingAnchor: $pendingAnchor, pendingJump: $pendingJump)
+            revision: displayedTimeline?.revision, pendingHold: $pendingHold)
         return VStack(spacing: 0) {
             TimelineScroller(initialPosition: initialScrollPosition, requests: scrollRequests, viewport: viewport) {
                 LazyVStack(alignment: .leading, spacing: 14) {
@@ -427,9 +566,9 @@ struct AgentView: View {
                         ContentUnavailableView("还没有消息", systemImage: "bubble.left", description: Text("在下面输入要做的事"))
                             .frame(maxWidth: .infinity).padding(.top, 60)
                     }
-                    if reading.historyWindow == nil, timeline?.hasOlder == true {
-                        if loadingOlder { ProgressView().frame(maxWidth: .infinity) }
-                        else { Button("加载更早", action: loadEarlier).frame(maxWidth: .infinity) }
+                    if live, mountedRange.lowerBound > 0 || timeline?.hasOlder == true {
+                        if loadingOlder && mountedRange.lowerBound == 0 { ProgressView().frame(maxWidth: .infinity) }
+                        else { Button("加载更早") { extendFromButton(earlier: true) }.frame(maxWidth: .infinity) }
                     }
                     if let window = reading.historyWindow {
                         HStack {
@@ -450,6 +589,9 @@ struct AgentView: View {
                             .onGeometryChange(for: CGRect.self) { $0.frame(in: .scrollView(axis: .vertical)) } action: {
                                 viewport.record($0, for: item.id)
                             }
+                            .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named(LightboxGallery.coordinateSpace)).minY } action: {
+                                viewport.recordDocumentTop($0, for: item.id)
+                            }
                             .onDisappear { viewport.forget(item.id) }
                     }
                     .environment(\.timelineReadingState, reading)
@@ -460,13 +602,22 @@ struct AgentView: View {
                     .environment(\.findQuery, finding ? findQuery : "")
                     .environment(\.agentTitle, env?.agentTitle)
                     .environment(\.messageSender, env?.messageSender)
-                    .environment(\.foldedCompletions, displayCache.foldedCompletions)
-                    .environment(\.peerServers, displayCache.peerServers)
+                    .environment(\.foldedCompletions, shownDisplay.foldedCompletions)
+                    .environment(\.peerServers, shownDisplay.peerServers)
                     .environment(\.timelineRenderCache, displayCache.renders)
                     if hasNewerHistoryRows, let id = reading.historyWindow?.rows.last?.id {
                         Button("加载更多") { showMessage(id, preferLatest: true) }.frame(maxWidth: .infinity)
                     }
-                    if reading.historyWindow == nil, let agent {
+                    // A window stopped short of the newest item: new output is not mounted until the
+                    // reader asks for it or returns to latest.
+                    if live, !attached {
+                        HStack {
+                            if mountedRange.upperBound < all.count { Button("加载更多") { extendFromButton(earlier: false) } }
+                            Spacer()
+                            Button("返回最新消息") { returnToLatest() }
+                        }
+                    }
+                    if attached, let agent {
                         ForEach(agent.pendingPermissions) { PermissionCard(host: host, agentId: agentId, request: $0) }
                         TurnFooter(agent: agent)
                     }
@@ -519,23 +670,22 @@ struct AgentView: View {
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
                 if abs(height - viewportHeight) > 1 { viewportHeight = height; StallRecorder.shared.count(.viewportHeight, height) }
             }
-            .onScrollPhaseChange { _, phase in
+            .onScrollPhaseChange { old, phase in
                 if phase == .interacting {
-                    userScrolled = true
-                    pendingAnchor = nil
+                    // A jump or a restore gives way to the person's scroll. A window change runs to its
+                    // end (a few ticks): stopping it would leave the read row where the new rows put it.
+                    if let hold = pendingHold, hold.reason != .windowChange { pendingHold = nil }
                 }
-            }
-            // Initial bottom-anchor layout can briefly report offset zero. Only user scrolling loads older pages.
-            .onScrollGeometryChange(for: Bool.self) { g in
-                g.contentSize.height > g.containerSize.height && g.contentOffset.y + g.contentInsets.top < 400
-            } action: { _, nearTop in
-                guard nearTop, userScrolled else { return }
-                loadEarlier()
+                switch TimelineUserScroll(from: old, to: phase) {
+                case .began: viewport.restCheck?.cancel()
+                case .ended: scheduleEdgeCheck()
+                case .neither: break
+                }
             }
             // Records where the list is for the scroller's tasks; writes no view state and issues no scroll.
             .onScrollGeometryChange(for: TimelineFollowGeometry.self) { TimelineFollowGeometry($0) } action: { _, geometry in
                 if SessionSwitchTrace.enabled, displayedTimeline?.isLoaded == true, geometry.viewport > 0 {
-                    SessionSwitchTrace.mark(agentId, "contentGeometry", detail: "rows=\(displayedTimeline?.rows.count ?? 0) available=\(items.count)")
+                    SessionSwitchTrace.mark(agentId, "contentGeometry", detail: "rows=\(displayedTimeline?.rows.count ?? 0) available=\(all.count)")
                     let generation = SessionSwitchTrace.generation(for: agentId)
                     DispatchQueue.main.async { SessionSwitchTrace.mark(agentId, "layoutYield", generation: generation) }
                 }
@@ -567,11 +717,31 @@ struct AgentView: View {
                 .environment(\.scrollToBottom, atBottom && reading.historyWindow == nil ? nil : bottomRequests)
             }
         }
-        // Replies that arrive are parsed, built and measured off the main actor before they are drawn.
-        .task(id: displayedTimeline?.revision) {
+        // Replies that arrive or are mounted are parsed, built and measured off the main actor before
+        // they are drawn: the history window's rows, or the reply and message rows the window mounts.
+        .task(id: PrepareKey(revision: displayedTimeline?.revision, window: live ? reading.window : nil)) {
             StallRecorder.shared.count(.timelineRevision)
-            guard let rows = displayedTimeline?.rows else { return }
-            await displayCache.renders.prepare(rows, skipLast: agent?.status == .running)
+            let running = agent?.status == .running
+            if reading.historyWindow != nil {
+                guard let rows = displayedTimeline?.rows else { return }
+                await displayCache.renders.prepare(rows, skipLast: running)
+                return
+            }
+            liveItems()
+            let rows = displayCache.mounted(reading.window).compactMap { item -> TimelineRow? in
+                if case .row(let row, _, _) = item { row } else { nil }
+            }
+            await displayCache.renders.prepare(rows, skipLast: running && reading.window.attached)
+        }
+        // Items arrived, went or were regrouped: the window takes them in, trims back to the tail while
+        // following, or stops taking them while the person reads higher up. This writes the window,
+        // not what it observes; a trim is made only here, so the same revision keys the follow check.
+        .onChange(of: ArrivalKey(revision: timeline?.revision, collapse: collapseTurns,
+                                 separateReasoning: autoExpandReasoning, running: agent?.status == .running)) {
+            guard reading.historyWindow == nil else { return }
+            liveItems()
+            reading.window = reading.window.afterArrival(in: displayCache.list(), following: atBottom,
+                                                         visible: viewport.anchor?.id)
         }
         .onChange(of: bottomRequests.count) { returnToLatest() }
         .modifier(ToolDetailsPresenter(rows: displayedTimeline?.rows ?? [], selectedID: $toolDetailID))
@@ -579,15 +749,22 @@ struct AgentView: View {
         .onChange(of: galleryInputs, initial: true) { [host, reading] _, _ in
             lightboxGallery.timelinePages = { received in
                 TimelineGalleryContent(reader: reader, detail: detail, expanded: reading.expanded,
-                                       sent: host.sentImages, received: received).pages(in: items)
+                                       sent: host.sentImages, received: received).pages(in: all)
             }
         }
         .onAppear {
             SessionSwitchTrace.mark(agentId, "appear")
-            if !restoreSessionReadingPosition && !reading.restoreOnNextAppearance {
-                restoreOffset = nil
-                userScrolled = false
-                returnToLatest()
+            viewport.itemIndex = itemIndexOnScreen()
+            if pendingHold == nil { returnToLatest() }
+            if let anchor = restoreAnchor {
+                restoreAnchor = nil
+                // At most 30 frames for the opened list to have a size and rows on screen.
+                restoreTask = Task {
+                    for _ in 0..<30 where viewport.height <= 0 || viewport.frames.isEmpty {
+                        do { try await Task.sleep(for: .milliseconds(16)) } catch { return }
+                    }
+                    restore(anchor)
+                }
             }
             reading.restoreOnNextAppearance = false
             if env == nil { env = makeEnvironment() }
@@ -600,9 +777,15 @@ struct AgentView: View {
             reading.atBottom = atBottom && reading.historyWindow == nil
             reading.hasPosition = true
             reading.anchor = viewport.savedAnchor
-            reading.offset = viewport.offset
             reading.firstRowID = timeline?.rows.first?.id
+            // Kept as the items mounted now, so the next appearance mounts the same ones (at most
+            // 240) rather than everything that arrives while the session is not shown.
+            if reading.historyWindow == nil, let first = displayCache.mounted(reading.window).first?.id {
+                reading.window = TimelineWindow(firstID: first, count: displayCache.mountedRange.count)
+            }
             historyTask?.cancel()
+            restoreTask?.cancel()
+            viewport.restCheck?.cancel()
             host.closeTimeline(agentId)
         }
         // The session being watched finished or failed.
@@ -624,11 +807,6 @@ struct AgentView: View {
         .onChange(of: timeline?.epoch) { _, epoch in
             if let window = reading.historyWindow, let epoch, window.epoch != epoch { returnToLatest(); history = nil }
             if reading.historyWindow != nil, history == nil { ensureFullHistory() }
-        }
-        .onChange(of: timeline?.startSeq) { old, new in
-            defer { prependAnchor = nil }
-            guard reading.historyWindow == nil, !atBottom, let old, let new, new < old else { return }
-            pendingAnchor = prependAnchor ?? viewport.anchor
         }
         .onChange(of: agent?.requiresAttention) { _, needs in if needs == true { host.clearAttention(agentId) } }
     }
@@ -941,6 +1119,20 @@ struct QuestionButtonStyle: ButtonStyle {
             .overlay(RoundedRectangle(cornerRadius: 10).stroke(primary ? .clear : Theme.border))
             .opacity(enabled ? (configuration.isPressed ? 0.8 : 1) : 0.5)
     }
+}
+
+/// What the reply preparation task runs for: new rows, or another mounted window.
+private struct PrepareKey: Equatable {
+    let revision: Int?
+    let window: TimelineWindow?
+}
+
+/// What changes the live display items: new rows, the display settings, a turn starting or ending.
+private struct ArrivalKey: Equatable {
+    let revision: Int?
+    let collapse: Bool
+    let separateReasoning: Bool
+    let running: Bool
 }
 
 private struct GalleryInputs: Equatable {

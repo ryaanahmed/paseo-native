@@ -10,13 +10,9 @@ struct TimelineScrollRequests {
     var bottomJumps: Int
     /// Changes when the displayed rows change; while following, each change checks the bottom.
     var revision: Int?
-    /// A saved offset to restore once, when the timeline is loaded.
-    @Binding var restoreOffset: CGFloat?
-    var loaded: Bool
-    /// A row to bring back to a saved distance from the top.
-    @Binding var pendingAnchor: TimelineReadingAnchor?
-    /// A row to centre, from find, the outline or a link.
-    @Binding var pendingJump: String?
+    /// A row to bring to a distance from the top: a jump's target, a saved position, or the row
+    /// being read when the mounted window changes.
+    @Binding var pendingHold: TimelineHold?
 }
 
 /// The session timeline's scroll view and the position it binds.
@@ -28,6 +24,7 @@ struct TimelineScroller<Content: View>: View {
     static var bottomID: String { "paseo-timeline-bottom" }
 
     @State private var position: ScrollPosition
+    @State private var clip = TimelineClipReader()
     let requests: TimelineScrollRequests
     /// Where the list is, written by the session view's geometry callbacks; read here by the tasks.
     let viewport: TimelineViewport
@@ -45,60 +42,93 @@ struct TimelineScroller<Content: View>: View {
         #if DEBUG
         let _ = TimelineScrollMetrics.active?.count("scrollerBody")
         #endif
-        ScrollView { content }
+        ScrollView {
+            #if os(macOS)
+            content.background(TimelineClipProbe(reader: clip))
+            #else
+            content
+            #endif
+        }
             .scrollPosition($position)
             .onChange(of: position) { StallRecorder.shared.count(.scrollPosition) }
             .modifier(TimelineBottomFollow(following: requests.$following, position: $position,
                                            enabled: requests.followEnabled, bottomID: Self.bottomID,
-                                           jumps: requests.bottomJumps, revision: requests.revision))
-            // A saved reading offset is restored once, when the session opens with its timeline loaded:
-            // from this task, after the scroll view has a size, never from a geometry callback.
-            .task(id: TimelineRestoreRequest(offset: requests.restoreOffset, loaded: requests.loaded)) {
-                guard let offset = requests.restoreOffset, requests.loaded else { return }
-                for _ in 0..<30 where viewport.height <= 0 {
-                    do { try await Task.sleep(for: .milliseconds(16)) } catch { return }
-                }
-                requests.restoreOffset = nil
-                guard viewport.height > 0 else { return }
+                                           jumps: requests.bottomJumps, revision: requests.revision, clip: clip))
+            .task(id: requests.pendingHold) {
+                guard let hold = requests.pendingHold else { return }
                 #if DEBUG
-                TimelineFollowCounters.scrolls += 1
+                TimelineFollowCounters.note("hold \(hold.reason) \(hold.anchor.id) top=\(Int(hold.anchor.top))")
                 #endif
                 StallRecorder.shared.programmaticScroll()
-                position.scrollTo(y: min(offset, max(0, viewport.contentHeight - viewport.height)))
-            }
-            .task(id: requests.pendingAnchor) {
-                guard let anchor = requests.pendingAnchor else { return }
-                StallRecorder.shared.programmaticScroll()
-                position.scrollTo(id: anchor.id, anchor: .top)
-                // The mounted row gives the correction even when the lazy stack's
-                // estimated heights leave it away from the top of the viewport.
-                for _ in 0..<12 {
-                    do { try await Task.sleep(for: .milliseconds(16)) } catch { return }
-                    guard viewport.height > 0, let frame = viewport.frames[anchor.id] else { continue }
-                    let corrected = max(0, viewport.offset + frame.minY - anchor.top)
-                    if abs(corrected - viewport.offset) > 1 {
-                        #if DEBUG
-                        TimelineFollowCounters.scrolls += 1
-                        #endif
-                        StallRecorder.shared.programmaticScroll()
-                        position.scrollTo(y: corrected)
-                    }
-                }
-                requests.pendingAnchor = nil
-            }
-            .task(id: requests.pendingJump) {
-                guard let id = requests.pendingJump else { return }
-                #if DEBUG
-                TimelineFollowCounters.scrolls += 1
-                #endif
-                StallRecorder.shared.programmaticScroll()
-                position.scrollTo(id: id, anchor: .center)
-                requests.pendingJump = nil
+                guard await land(hold.anchor) else { return }
+                // The landing's corrections leave the position holding a point, which SwiftUI applies
+                // again on the next content change unless a scroll it counts as the person's replaced
+                // it: the clip view moved by AppKit after a landing went back on the next output.
+                // A position with no target holds nothing to apply.
+                position = ScrollPosition(idType: String.self)
+                requests.pendingHold = nil
             }
     }
 }
 
-private struct TimelineRestoreRequest: Equatable {
-    let offset: CGFloat?
-    let loaded: Bool
+extension TimelineScroller {
+    /// Brings `anchor`'s row to its distance from the top: one id scroll, then the corrections
+    /// `TimelineLanding` decides, one per 16 ms tick, at most `TimelineLanding.maxTicks` ticks.
+    /// false when the task was cancelled before the landing finished.
+    private func land(_ anchor: TimelineReadingAnchor) async -> Bool {
+        countScroll("land \(anchor.id)")
+        position.scrollTo(id: anchor.id, anchor: .top)
+        var landing = TimelineLanding(top: anchor.top)
+        while !landing.finished {
+            do { try await Task.sleep(for: .milliseconds(16)) } catch { return false }
+            let minY = viewport.frames[anchor.id]?.minY
+            // The geometry callback's offset can be a pass behind the rows: right after the mounted
+            // window is replaced while a wheel scroll's phase is open, it still names the old
+            // document. When it puts the row outside the document, the row's own top in the
+            // content and in the viewport give the offset instead.
+            var offset = viewport.offset
+            if let minY, let documentTop = viewport.documentTops[anchor.id],
+               offset + minY < -1 || offset + minY > viewport.contentHeight + 1 {
+                #if DEBUG
+                TimelineFollowCounters.note("land offset \(Int(offset)) behind; from the row \(Int(documentTop - minY))")
+                #endif
+                offset = documentTop - minY
+            }
+            let step = landing.step(TimelineLanding.Observation(
+                offset: offset, contentHeight: viewport.contentHeight, viewport: viewport.height, minY: minY,
+                targetAway: minY == nil ? viewport.estimatedTop(of: anchor.id) : nil))
+            if step.forget { viewport.forget(anchor.id) }
+            #if DEBUG
+            if step.rejected {
+                TimelineFollowCounters.note("land rejected minY=\(Int(viewport.frames[anchor.id]?.minY ?? -1)) offset=\(Int(viewport.offset)) content=\(Int(viewport.contentHeight)) forget=\(step.forget)")
+            }
+            #endif
+            switch step.action {
+            case .wait, .done:
+                break
+            case .reissue:
+                #if DEBUG
+                let shown = viewport.frames.filter { $0.value.maxY > 0 && $0.value.minY < viewport.height }
+                    .sorted { $0.value.minY < $1.value.minY }.prefix(3).map { "\($0.key)@\(Int($0.value.minY))" }
+                TimelineFollowCounters.note("land missing \(anchor.id): offset=\(Int(viewport.offset)) height=\(Int(viewport.height)) content=\(Int(viewport.contentHeight)) frames=\(viewport.frames.count) shown=\(shown)")
+                #endif
+                countScroll("land reissue")
+                position.scrollTo(id: anchor.id, anchor: .top)
+            case .scroll(let y):
+                countScroll("land \(minY == nil ? "walk" : "correct") minY=\(minY.map { Int($0) } ?? -1) offset=\(Int(offset)) content=\(Int(viewport.contentHeight)) to=\(Int(y))")
+                position.scrollTo(y: y)
+            }
+        }
+        #if DEBUG
+        TimelineFollowCounters.note("landed \(anchor.id) minY=\(viewport.frames[anchor.id].map { Int($0.minY.rounded()) } ?? -1)")
+        #endif
+        return true
+    }
+
+    private func countScroll(_ reason: String) {
+        #if DEBUG
+        TimelineFollowCounters.scrolls += 1
+        TimelineFollowCounters.note(reason)
+        #endif
+    }
 }
