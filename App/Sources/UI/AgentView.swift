@@ -86,6 +86,13 @@ struct AgentView: View {
         pendingHold = TimelineHold(anchor: anchor, reason: .restore)
     }
 
+    /// A display item's index on the route on screen, for the viewport to estimate where a landing's
+    /// target lies.
+    private func itemIndexOnScreen() -> @MainActor (String) -> Int? {
+        let reading = reading, live = displayCache, history = historyDisplay
+        return { id in reading.historyWindow == nil ? live.index(of: id) : history.index(of: id) }
+    }
+
     /// The display items of the timeline on screen: the history window's, or the live timeline's.
     private var allDisplayItems: [DisplayItem] {
         guard let window = reading.historyWindow else { return liveItems() }
@@ -769,6 +776,7 @@ struct AgentView: View {
         }
         .onAppear {
             SessionSwitchTrace.mark(agentId, "appear")
+            viewport.itemIndex = itemIndexOnScreen()
             if pendingHold == nil { returnToLatest() }
             if let anchor = restoreAnchor {
                 restoreAnchor = nil

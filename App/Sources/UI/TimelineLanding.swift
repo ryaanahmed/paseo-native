@@ -10,6 +10,14 @@ import CoreGraphics
 /// the lazy stack without clearing its frame, which then stops moving when the offset does. A hold
 /// that trusted either scrolled to the end of the list, or walked the list to its bottom by the
 /// same distance on every tick.
+///
+/// An id scroll on a freshly mounted lazy stack can land dozens of items from its target, and asking
+/// again lands in the same place. When the target still has no frame after the id scroll was asked
+/// for again, and the rows on screen give an estimate of where it lies, the landing walks toward it:
+/// a first step of all but one viewport of the estimate when that is more than two viewports, then
+/// one viewport per tick, so every point between passes through the viewport. It corrects from the
+/// target's frame once it has one. The id scroll is asked for again first because a wheel scroll whose phase
+/// is still open can replace it outright, and then asking again lands it.
 struct TimelineLanding: Equatable {
     /// Where a jump puts its target's top, in points below the top of the viewport.
     static let inset: CGFloat = 16
@@ -25,6 +33,9 @@ struct TimelineLanding: Equatable {
         var contentHeight: CGFloat
         var viewport: CGFloat
         var minY: CGFloat?
+        /// Where the target's top lies from the top of the viewport, estimated from the rows on
+        /// screen (negative above); nil when that is unknown. Read only when `minY` is nil.
+        var targetAway: CGFloat? = nil
     }
 
     enum Action: Equatable {
@@ -56,6 +67,13 @@ struct TimelineLanding: Equatable {
     private(set) var finished = false
     private var missing = 0
     private var settled = 0
+    /// The direction of the walk toward a target with no frame: true up, false down.
+    private var walkingUp: Bool?
+    /// The walk's first step went most of an estimated distance, which can overshoot: the walk may
+    /// turn round once after it.
+    private var leapt = false
+    /// A walk turned round: the target was passed without a frame, and the landing walks no more.
+    private var walkTurned = false
     /// The offset and the row's top when the last correction was issued.
     private var correctionOffset: CGFloat?
     private var correctionMinY: CGFloat?
@@ -93,13 +111,42 @@ struct TimelineLanding: Equatable {
             }
         }
 
-        // 2. Missing for two ticks in a row: issue the id scroll again, at most `maxReissues` times;
-        //    after that there is nothing left to try.
+        // 2. Missing for two ticks in a row: issue the id scroll again. Missing for two more after
+        //    that: walk toward the target's estimate, on every tick after that while it stays
+        //    missing, until the walk reaches the document's end. A walk that turns round, other than
+        //    once after its first step, passed the target without a frame, and with no estimate there
+        //    is no walk: then issue the id scroll again, at most `maxReissues` times in all; after
+        //    that there is nothing left to try.
         guard let y = minY else {
             settled = 0
             correctionOffset = nil
             correctionMinY = nil
             missing += 1
+            if !walkTurned, reissues > 0, let away = seen.targetAway, walkingUp != nil || missing >= 2 {
+                let up = away < 0
+                var distance = seen.viewport
+                if walkingUp == nil {
+                    leapt = abs(away) > 2 * seen.viewport
+                    if leapt { distance = abs(away) - seen.viewport }
+                } else if walkingUp != up {
+                    // Turned round. After the first step's estimate that is an overshoot; otherwise
+                    // the walk passed the target without a frame.
+                    if leapt { leapt = false } else { walkTurned = true }
+                }
+                if !walkTurned {
+                    missing = 0
+                    walkingUp = up
+                    let last = max(0, seen.contentHeight - seen.viewport)
+                    let next = min(last, max(0, seen.offset + (up ? -distance : distance)))
+                    guard abs(next - seen.offset) > 1 else { return Step(action: .done, rejected: rejected, forget: forget) }
+                    return Step(action: .scroll(next), rejected: rejected, forget: forget)
+                }
+            }
+            if walkingUp != nil {
+                walkingUp = nil
+                walkTurned = true
+                missing = 2
+            }
             guard missing >= 2 else { return Step(action: .wait, rejected: rejected, forget: forget) }
             missing = 0
             guard reissues < Self.maxReissues else { return Step(action: .done, rejected: rejected, forget: forget) }
@@ -107,6 +154,8 @@ struct TimelineLanding: Equatable {
             return Step(action: .reissue, rejected: rejected, forget: forget)
         }
         missing = 0
+        walkingUp = nil
+        leapt = false
 
         // 3. An accepted frame. When neither the offset nor the row moved since the last correction,
         //    that scroll had no effect (the row is too near the end to reach the inset): done.

@@ -93,7 +93,8 @@ extension TimelineScroller {
                 offset = documentTop - minY
             }
             let step = landing.step(TimelineLanding.Observation(
-                offset: offset, contentHeight: viewport.contentHeight, viewport: viewport.height, minY: minY))
+                offset: offset, contentHeight: viewport.contentHeight, viewport: viewport.height, minY: minY,
+                targetAway: minY == nil ? viewport.estimatedTop(of: anchor.id) : nil))
             if step.forget { viewport.forget(anchor.id) }
             #if DEBUG
             if step.rejected {
@@ -112,7 +113,7 @@ extension TimelineScroller {
                 countScroll("land reissue")
                 position.scrollTo(id: anchor.id, anchor: .top)
             case .scroll(let y):
-                countScroll("land correct minY=\(minY.map { Int($0) } ?? -1) offset=\(Int(offset)) content=\(Int(viewport.contentHeight)) to=\(Int(y))")
+                countScroll("land \(minY == nil ? "walk" : "correct") minY=\(minY.map { Int($0) } ?? -1) offset=\(Int(offset)) content=\(Int(viewport.contentHeight)) to=\(Int(y))")
                 position.scrollTo(y: y)
             }
         }

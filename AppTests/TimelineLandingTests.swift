@@ -56,6 +56,82 @@ import Testing
         #expect(landing.step(seen(3_604, 16)) == .init(action: .done))
     }
 
+    /// Traced: a restore into a freshly mounted stack landed at offset 2,947 with turn 3506 on
+    /// screen and its target in turn 3499 above, and three reissued id scrolls left it there. After
+    /// one reissue, with the direction known, the landing walks up one viewport per tick and
+    /// corrects once the target has a frame.
+    @Test func aTargetWithNoFrameIsWalkedToward() {
+        var landing = TimelineLanding(top: 16)
+        func above(_ offset: CGFloat, _ minY: CGFloat? = nil) -> Seen {
+            Seen(offset: offset, contentHeight: 7_100, viewport: 532, minY: minY, targetAway: minY == nil ? -900 : nil)
+        }
+        #expect(landing.step(above(2_947)) == .init(action: .wait))
+        #expect(landing.step(above(2_947)) == .init(action: .reissue))
+        #expect(landing.step(above(2_947)) == .init(action: .wait))
+        #expect(landing.step(above(2_947)) == .init(action: .scroll(2_415)))
+        // Every tick it stays missing walks on, without waiting a second tick.
+        #expect(landing.step(above(2_415)) == .init(action: .scroll(1_883)))
+        #expect(landing.step(above(1_883, 140)) == .init(action: .scroll(2_007)))
+        #expect(landing.step(above(2_007, 16)) == .init(action: .wait))
+        #expect(landing.step(above(2_007, 16)) == .init(action: .done))
+        #expect(landing.reissues == 1)
+    }
+
+    /// Traced: a jump issued while a wheel step's phase was open lost both id scrolls, and the
+    /// list stayed at the bottom of the window, about 7,500 points below the target. The first
+    /// step goes all but a viewport of the estimate; an overshoot turns the walk round once.
+    @Test func aFarTargetIsReachedInOneStepAndAnOvershootWalkedBack() {
+        var landing = TimelineLanding(top: 16)
+        func seen(_ offset: CGFloat, _ minY: CGFloat?, away: CGFloat?) -> Seen {
+            Seen(offset: offset, contentHeight: 11_300, viewport: 532, minY: minY, targetAway: away)
+        }
+        #expect(landing.step(seen(10_800, nil, away: -7_600)) == .init(action: .wait))
+        #expect(landing.step(seen(10_800, nil, away: -7_600)) == .init(action: .reissue))
+        #expect(landing.step(seen(10_800, nil, away: -7_600)) == .init(action: .wait))
+        #expect(landing.step(seen(10_800, nil, away: -7_600)) == .init(action: .scroll(3_732)))
+        // The estimate overshot: the target is now below, and the walk turns round a viewport.
+        #expect(landing.step(seen(3_732, nil, away: 700)) == .init(action: .scroll(4_264)))
+        #expect(landing.step(seen(4_264, 200, away: nil)) == .init(action: .scroll(4_448)))
+        #expect(landing.step(seen(4_448, 16, away: nil)) == .init(action: .wait))
+        #expect(landing.step(seen(4_448, 16, away: nil)) == .init(action: .done))
+        #expect(landing.reissues == 1 && landing.ticks == 8)
+    }
+
+    @Test func aWalkStopsAtTheDocumentsEnds() {
+        var up = TimelineLanding(top: 16)
+        let top = Seen(offset: 300, contentHeight: 7_100, viewport: 532, minY: nil, targetAway: -900)
+        #expect(up.step(top) == .init(action: .wait))
+        #expect(up.step(top) == .init(action: .reissue))
+        #expect(up.step(top) == .init(action: .wait))
+        #expect(up.step(top) == .init(action: .scroll(0)))
+        // At the top with the target still above: it is not in the mounted window.
+        #expect(up.step(Seen(offset: 0, contentHeight: 7_100, viewport: 532, minY: nil, targetAway: -900)) == .init(action: .done))
+        var down = TimelineLanding(top: 16)
+        let bottom = Seen(offset: 6_400, contentHeight: 7_100, viewport: 532, minY: nil, targetAway: 900)
+        #expect(down.step(bottom) == .init(action: .wait))
+        #expect(down.step(bottom) == .init(action: .reissue))
+        #expect(down.step(bottom) == .init(action: .wait))
+        #expect(down.step(bottom) == .init(action: .scroll(6_568)))
+    }
+
+    /// The rows on screen go from below the target to above it without its frame appearing: the
+    /// walk passed it, and the id scroll, now among measured rows, is asked for instead.
+    @Test func aWalkThatTurnsRoundReissuesAndWalksNoMore() {
+        var landing = TimelineLanding(top: 16)
+        func seen(_ offset: CGFloat, _ up: Bool) -> Seen {
+            Seen(offset: offset, contentHeight: 7_100, viewport: 532, minY: nil, targetAway: up ? -900 : 900)
+        }
+        #expect(landing.step(seen(3_000, true)) == .init(action: .wait))
+        #expect(landing.step(seen(3_000, true)) == .init(action: .reissue))
+        #expect(landing.step(seen(3_000, true)) == .init(action: .wait))
+        #expect(landing.step(seen(3_000, true)) == .init(action: .scroll(2_468)))
+        #expect(landing.step(seen(2_468, false)) == .init(action: .reissue))
+        #expect(landing.step(seen(2_468, false)) == .init(action: .wait))
+        #expect(landing.step(seen(2_468, false)) == .init(action: .reissue))
+        #expect(landing.step(seen(2_468, false)) == .init(action: .wait))
+        #expect(landing.step(seen(2_468, false)) == .init(action: .done))
+    }
+
     @Test func threeReissuesAndThenDone() {
         var landing = TimelineLanding(top: 16)
         let actions = (0..<8).map { _ in landing.step(seen(5_000, nil)).action }

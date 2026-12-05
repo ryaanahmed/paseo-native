@@ -80,6 +80,9 @@ struct TimelineHold: Equatable {
     var contentHeight: CGFloat = 0
     /// The edge check a scroll's rest schedules; one at a time, cancelled when the view goes.
     var restCheck: Task<Void, Never>?
+    /// A display item's index on the route on screen, set once by the session view. A landing asks
+    /// it where a target with no frame lies from the rows on screen.
+    var itemIndex: (@MainActor (String) -> Int?)?
     /// The anchor as the mounted rows last stood, for saving a position after the rows have gone:
     /// a closing session's rows may drop their frames before the session saves its position.
     private(set) var lastAnchor: TimelineReadingAnchor?
@@ -120,6 +123,25 @@ struct TimelineHold: Equatable {
             if best == nil || frame.minY < best!.top { best = (id, frame.minY) }
         }
         return best.map { TimelineReadingAnchor(id: $0.id, top: $0.top) }
+    }
+
+    /// Where `id`'s top lies from the top of the viewport, estimated as its distance in display
+    /// items from the row nearest the top times the mean height of the rows on screen (negative
+    /// above). nil with no row on screen or an id the items do not have. Walks the recorded frames
+    /// once; asked only while a landing's target has no frame.
+    func estimatedTop(of id: String) -> CGFloat? {
+        guard let itemIndex, let target = itemIndex(id), let shown = anchor, let index = itemIndex(shown.id),
+              target != index else { return nil }
+        var count = 0
+        var first = CGFloat.infinity, last = -CGFloat.infinity
+        for frame in frames.values where frame.maxY > 0 && frame.minY < height {
+            count += 1
+            first = min(first, frame.minY)
+            last = max(last, frame.maxY)
+        }
+        guard count > 0 else { return nil }
+        let mean = (last - first) / CGFloat(count)
+        return shown.top + CGFloat(target - index) * mean
     }
 
     /// The position to save: the rows on screen, or as they last stood.
