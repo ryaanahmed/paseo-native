@@ -167,6 +167,74 @@ import Testing
         }
     }
 
+    @Test func findQueryFillsItsMatches() async throws {
+        let mount = TableTestMount(width: 500, height: 300)
+        defer { mount.close() }
+        let text = "| Name | Note |\n| --- | --- |\n| alpha | Beta then beta again |\n| gamma | no match here |"
+        mount.show(MarkdownView(text: text).environment(\.findQuery, " beta "))
+        await mount.layout()
+        let table = try #require(onlyTable(in: mount.view))
+        let geometry = try #require(table.geometry)
+
+        // The rectangles cover each match's characters, found trimmed and case-insensitive.
+        let cell = TableCellPosition(row: 1, column: 1)
+        let rects = geometry.matches(of: " beta ", in: cell)
+        let line = try #require(geometry.lines[1 * geometry.columns + 1].first)
+        let left = geometry.rect(of: cell).minX + 12
+        #expect(rects.count == 2)
+        for (rect, index) in zip(rects, [0, 10]) {
+            #expect(abs(rect.minX - (left + CTLineGetOffsetForStringIndex(line.line, index, nil))) < 0.01)
+            #expect(abs(rect.maxX - (left + CTLineGetOffsetForStringIndex(line.line, index + 4, nil))) < 0.01)
+            #expect(rect.height == geometry.lineHeight)
+        }
+        #expect(geometry.matches(of: "beta", in: .init(row: 2, column: 1)).isEmpty)
+        #expect(geometry.matches(of: "  ", in: cell).isEmpty)
+
+        // Against the same table drawn without a query, only pixels inside the matches change.
+        var environment = EnvironmentValues()
+        environment.colorScheme = .light
+        let paper = ReplyPalette.resolve(Theme.surface0, in: environment)
+        let found = try tableBitmap(table, geometry: geometry, paper: paper)
+        mount.show(MarkdownView(text: text).environment(\.findQuery, ""))
+        await mount.layout()
+        #expect(onlyTable(in: mount.view) === table)
+        let plain = try tableBitmap(table, geometry: geometry, paper: paper)
+        let changed = try changedPixels(found, plain)
+        let outside = changed.filter { point in !rects.contains { $0.insetBy(dx: -1, dy: -1).contains(point) } }
+        #expect(outside.isEmpty, "changed pixels outside the matches: \(outside.prefix(5))")
+        for rect in rects {
+            let inside = changed.filter { rect.contains($0) }.count
+            // Glyph pixels inside a match draw the same with or without the fill behind them.
+            #expect(Double(inside) > 0.3 * Double(rect.width * rect.height), "match \(rect) filled \(inside) pixels")
+        }
+    }
+
+    @Test func findQueryShapesAndBreaksNothing() async throws {
+        let mount = TableTestMount(width: 812, height: 700)
+        defer { mount.close() }
+        let text = studyTable(columns: 8, rows: 60)
+        mount.show(MarkdownView(text: text).environment(\.findQuery, ""))
+        await mount.layout()
+        _ = try mount.png()
+        let before = try #require(onlyTable(in: mount.view))
+        let metrics = TimelineScrollMetrics()
+        TimelineScrollMetrics.active = metrics
+        defer { TimelineScrollMetrics.active = nil }
+        mount.show(MarkdownView(text: text).environment(\.findQuery, "cursor"))
+        await mount.layout()
+        _ = try mount.png()
+        mount.show(MarkdownView(text: text).environment(\.findQuery, ""))
+        await mount.layout()
+        _ = try mount.png()
+        print("TABLEFIND \(metrics.summary)")
+        #expect(onlyTable(in: mount.view) === before)
+        #expect(metrics.count(of: "tableGeometry") == 0)
+        #expect(metrics.count(of: "tableCellShape") == 0)
+        #expect(metrics.count(of: "tableCellBreak") == 0)
+        #expect(metrics.count(of: "markdownTextBody") == 0)
+        #expect(metrics.count(of: "tableCellDraw") > 0)
+    }
+
     @Test func tallTableMemory() async throws {
         let mount = TableTestMount(width: 812, height: 1000)
         defer { mount.close() }
@@ -230,6 +298,24 @@ import Testing
         NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: true)
         table.draw(dirty ?? table.bounds)
         return context
+    }
+
+    /// The pixel centres, in the table's coordinates, where two bitmaps of the same size differ.
+    private func changedPixels(_ a: CGContext, _ b: CGContext) throws -> [CGPoint] {
+        #expect(a.width == b.width && a.height == b.height)
+        let first = try #require(a.data).assumingMemoryBound(to: UInt8.self)
+        let second = try #require(b.data).assumingMemoryBound(to: UInt8.self)
+        var points: [CGPoint] = []
+        for y in 0..<min(a.height, b.height) {
+            for x in 0..<min(a.width, b.width) {
+                let p = first + y * a.bytesPerRow + x * 4
+                let q = second + y * b.bytesPerRow + x * 4
+                if (0..<3).contains(where: { abs(Int(p[$0]) - Int(q[$0])) > 2 }) {
+                    points.append(CGPoint(x: CGFloat(x) + 0.5, y: CGFloat(y) + 0.5))
+                }
+            }
+        }
+        return points
     }
 
     private func checkPixels(_ bitmap: CGContext, geometry: TableGeometry, palette: ReplyPalette, paper: NSColor) throws {

@@ -12,6 +12,7 @@ final class TableView: NSView, NSUserInterfaceValidations {
     private var aligns: [TextAlignment] = []
     private var palette: ReplyPalette?
     private var fontSize: CGFloat = 0
+    private var findQuery = ""
     private var anchor: TableTextPosition?
     private var focus: TableTextPosition?
     private var press: CGPoint?
@@ -31,8 +32,15 @@ final class TableView: NSView, NSUserInterfaceValidations {
     override var isFlipped: Bool { true }
     override var acceptsFirstResponder: Bool { true }
 
-    func update(cache: MarkdownRenderCache, section: Int, rows: [[String]], aligns: [TextAlignment], palette: ReplyPalette) {
+    func update(cache: MarkdownRenderCache, section: Int, rows: [[String]], aligns: [TextAlignment], palette: ReplyPalette,
+                query: String = "") {
         let fontSize = TableCellText.fontSize
+        // A find query changes only what is drawn: the rows on screen are drawn again with its matches.
+        let query = query.trimmingCharacters(in: .whitespaces)
+        if findQuery != query {
+            findQuery = query
+            needsDisplay = true
+        }
         let rowsChanged = self.rows != rows
         if rowsChanged, let cell = anchor?.cell,
            cellText(cell, in: self.rows) != cellText(cell, in: rows) || !rows.contains(where: { $0.count > cell.column }) {
@@ -83,7 +91,7 @@ final class TableView: NSView, NSUserInterfaceValidations {
         TimelineScrollMetrics.active?.count("tableCellDraw", rows.count * geometry.columns)
         #endif
         geometry.draw(in: context, rows: rows, aligns: aligns, palette: palette, scale: window?.backingScaleFactor ?? 1,
-                      selectedCell: anchor?.cell, selection: selection)
+                      selectedCell: anchor?.cell, selection: selection, query: findQuery)
     }
 
     override func updateTrackingAreas() {
@@ -226,6 +234,7 @@ struct NativeTable: NSViewRepresentable {
     let cache: MarkdownRenderCache
     @Environment(\.self) private var environment
     @Environment(\.openURL) private var openURL
+    @Environment(\.findQuery) private var findQuery
     @Binding var selecting: Bool
 
     func makeNSView(context: Context) -> TableView { TableView() }
@@ -234,7 +243,7 @@ struct NativeTable: NSViewRepresentable {
         view.openLink = { openURL($0) }
         view.selectionChanged = { selecting = $0 }
         view.update(cache: cache, section: section, rows: rows, aligns: aligns,
-                    palette: ReplyPalette.current(for: environment))
+                    palette: ReplyPalette.current(for: environment), query: findQuery)
     }
 
     func sizeThatFits(_ proposal: ProposedViewSize, nsView view: TableView, context: Context) -> CGSize? {
