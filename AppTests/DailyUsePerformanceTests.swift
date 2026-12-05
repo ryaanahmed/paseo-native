@@ -32,6 +32,8 @@ import Testing
                 let directoryWall = milliseconds(hello.duration(to: .now))
                 try await wait(surface) { host.state == .connected }
                 let connectedWall = milliseconds(hello.duration(to: .now))
+                // Child summaries have their own read and can arrive after the host is ready.
+                try await wait(surface) { host.childSummaries.count == 200 }
                 let requests = await fixture.counts
                 #expect(requests["fetch_workspaces_request"] == 3)
                 // One directory page, then two pages of the host-wide child read (13 sessions and 200 workers).

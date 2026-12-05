@@ -129,7 +129,7 @@ struct SessionGroup: Identifiable, Equatable {
     var kind: Kind = .project
     /// Most recently active workspace of a project group: its icon, and where 「+」 starts a session.
     var workspace: Workspace?
-    /// The project of a group that has no live sessions (listed like the official sidebar); 「+」 opens a workspace in it.
+    /// The project descriptor supplies icon metadata. For a group without live sessions, 「+」 opens a workspace in it.
     var project: Project?
     /// One row per workspace (official sidebar): the session it opens, its machine (status/pinned groups mix machines),
     /// and the most urgent status among the workspace's sessions.
@@ -734,10 +734,11 @@ final class AppModel {
                 let latest = list.compactMap { r in r.agent.workspaceId.flatMap { r.host.workspaces[$0] }.map { (r.host, $0) } }
                     .max { ($0.1.activityAt ?? .distantPast) < ($1.1.activityAt ?? .distantPast) }
                 let h = latest?.0 ?? list[0].host
+                let project = latest.flatMap { $0.0.projects[$0.1.projectId] }
                 let machines = Set(list.map(\.host.id))
                 let holdsSeats = seatFilter.map { f in list.contains { f.holds($0.agent, on: $0.host.id, workspaces: $0.host.workspaces) } } ?? false
                 out.append(SessionGroup(id: "project:" + key, serverId: h.id, name: key, hostLabel: machines.count > 1 ? "" : h.label,
-                                        workspace: latest?.1, rows: rowsOf(list), holdsSeats: holdsSeats))
+                                        workspace: latest?.1, project: project, rows: rowsOf(list), holdsSeats: holdsSeats))
             }
             // Every other project, like the official sidebar, after the active ones and by name.
             if query.isEmpty && labelFilter.isEmpty {
