@@ -7,7 +7,8 @@ import Testing
 
 // A Markdown table that grows by a row: what it re-runs and measures, and that a table whose cell sizes
 // were kept across changes draws exactly as the same table mounted fresh. Counts come from the client's
-// debug counters: `markdownTextBody` per cell text body, `tableCellSize` per size the table asks a cell for.
+// debug counters: `markdownTextBody` per cell text body, and a size the table looks up beyond the sizes it
+// keeps: `tableCellMeasure` per cell text measured (the Mac), `tableCellSize` per size asked of a cell's view.
 
 /// A reply's text that the test changes, as a stream does.
 @MainActor @Observable private final class TableReply {
@@ -94,7 +95,8 @@ private struct TableWork {
     change()
     await mounted.settle(passes: passes)
     let cpu = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) - cpuStart
-    return TableWork(cellBodies: metrics.count(of: "markdownTextBody"), sizeRequests: metrics.count(of: "tableCellSize"),
+    return TableWork(cellBodies: metrics.count(of: "markdownTextBody"),
+                     sizeRequests: metrics.count(of: "tableCellSize") + metrics.count(of: "tableCellMeasure"),
                      cpu: .nanoseconds(Int64(cpu)))
 }
 

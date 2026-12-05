@@ -145,6 +145,9 @@ import SwiftUI
                entry.markdown.holds(reply.pending.text) { continue }
             let entry = entry(reply.pending.key, revision: reply.pending.revision)
             entry.markdown.install(reply.pending.text, blocks: reply.blocks)
+            #if os(macOS)
+            entry.markdown.install(tableCells: reply.tableCells)
+            #endif
             guard let palette = reply.palette else { continue }
             for section in reply.sections {
                 entry.documents(section: section.id).install(section.document, blocks: section.blocks, palette: palette)
@@ -156,7 +159,8 @@ import SwiftUI
     }
 }
 
-/// The work `TimelineRenderCache.prepare` does off the main actor.
+/// The work `TimelineRenderCache.prepare` does off the main actor: a reply's Markdown parsed, its text
+/// sections built and measured, and on the Mac its table cells measured.
 enum TimelineRenderPreparation {
     struct Section: @unchecked Sendable {
         let id: Int
@@ -171,6 +175,10 @@ enum TimelineRenderPreparation {
         let palette: ReplyPalette?
         let width: CGFloat?
         let sections: [Section]
+        #if os(macOS)
+        /// The cells of the reply's tables, measured at the reply's width.
+        let tableCells: [TableCellText.Key: TableCellText.Sizes]
+        #endif
     }
 
     /// Stops early when cancelled; what it finished is still valid for its revisions.
@@ -197,7 +205,19 @@ enum TimelineRenderPreparation {
                     sections.append(Section(id: section.id, blocks: section.blocks, document: document, size: size))
                 }
             }
+            #if os(macOS)
+            var tableCells: [TableCellText.Key: TableCellText.Sizes] = [:]
+            if reply.reply {
+                for block in blocks {
+                    guard case .table(let rows, _) = block else { continue }
+                    TableCellText.prepare(rows, width: width, into: &tableCells)
+                }
+            }
+            result.append(Prepared(pending: reply, blocks: blocks, palette: palette, width: width, sections: sections,
+                                   tableCells: tableCells))
+            #else
             result.append(Prepared(pending: reply, blocks: blocks, palette: palette, width: width, sections: sections))
+            #endif
         }
         return result
     }

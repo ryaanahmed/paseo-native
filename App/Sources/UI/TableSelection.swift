@@ -33,10 +33,3 @@ struct TableCellRange: Equatable {
         }.joined(separator: "\n")
     }
 }
-
-struct TableCellFrames: PreferenceKey {
-    static let defaultValue: [TableCellPosition: CGRect] = [:]
-    static func reduce(value: inout [TableCellPosition: CGRect], nextValue: () -> [TableCellPosition: CGRect]) {
-        value.merge(nextValue(), uniquingKeysWith: { _, next in next })
-    }
-}
