@@ -35,24 +35,55 @@ An appended row walks 3 to 5 timeline rows to update the display items and draws
 A scroll step draws no session view and one scroller body. The long-session test that stalled before
 now holds the main thread 93 ms on its jump and 68 ms on its send.
 
-## Not measured yet
+## Extension, history window and restore
 
-The Mac build host went to sleep before these were run:
+Two runs of the far-jump suite at the head of the fixes below (Debug, offscreen), 5 December 2026:
 
-- Extension at scroll rest and older pages: the cost per rest and per extension, and the read row's
-  movement across an extension (far-jump cases 6 to 8).
-- Returning from the history window with its own display cache (case 10).
-- Restore by anchor only, and opening at latest without one.
+| Event | Main thread held | Counted scrolls | Row bodies | Items mounted |
+|---|---|---|---|---|
+| Far jump, 15,000 rows up (33 per run) | 32 to 142 ms, median 80 ms | 2 to 5 | at most 120 | 81 |
+| Return to latest | 78 to 107 ms | 1 | | 120 |
+| Extension at a scroll's rest, up or down | 80 to 101 ms | 2 | | +60, at most 240 |
+| Jump into the history window (folded turns) | 93 to 100 ms | 2 | 36 | 81 |
+| Return from the history window | 100 to 110 ms | 1 | 29 | 120 |
+| Restore by anchor on reopening | 80 ms | 10 | 71 | 120 |
+| Reopening without an anchor | 68 to 71 ms | 1 | 22 | 120 |
 
-## Open failures at the window step
+The long-session test, ten iterations: the jump held the main thread 121 to 142 ms and the send
+that followed 105 to 189 ms.
 
-- After a return to latest, output that arrives can be left 72 points below the fold in some rounds:
-  AppKit's document is 72 points taller than the content SwiftUI's scroll geometry and the bottom
-  marker's own frame describe, so the follow check sees the bottom and stops.
-- Reopening a session whose saved anchor is a grouped tool item 281 points above the top: the item's
-  frame is never recorded after the remount, and the landing ends after three reissues.
-- `lazyTimelineFindsAnUnmountedReplyAndRestoresItsReadingPosition`: after a jump and a programmatic move
-  of 83 points, an arriving row puts the read reply back where the jump landed it.
+The read row moves at most half a point across an extension. On the 30,000-row scroll path, an
+extension parses and measures nothing on the main thread: the rows it adds are prepared off the
+main actor before the wider window is mounted. Each extension and the scroll step after it draw the
+session view at most three times.
+
+Returning from the history window walks its 81 rows for display items once (162 row visits with the
+events beside them); the live cache takes in only what arrived meanwhile.
+
+## Fixes made while proving it
+
+- The follow check reads AppKit's distance from the bottom on macOS. SwiftUI's scroll offset can run
+  ahead of the clip view (72 points in the traced case) after the size-change anchor moves it, so
+  SwiftUI's geometry read the bottom while output sat below the fold. When SwiftUI reads the bottom
+  and AppKit does not, the check moves the clip view itself.
+- A landing that ends releases the scroll position. SwiftUI re-applies a point position on the next
+  content change, which put a read reply back where the jump landed it.
+- A jump to a row merged into a group lands on the group's item, which is what the list scrolls to.
+- An id scroll on a freshly mounted lazy stack can land dozens of items from its target, and asking
+  again lands in the same place; an open wheel phase can also replace it outright. After one
+  reissue, a landing whose target has no frame walks toward it: a first step of all but a viewport
+  of the distance estimated from the rows on screen, then a viewport per tick. Restoring a saved
+  position by anchor goes through this.
+- A window extension clears follow, which the phase-less wheel of the tests left on: the follow
+  check that ran when the extension's hold ended scrolled the list to the bottom.
+
+## Open failures
+
+- A session that opens on one reply taller than the viewport can leave blank space below it: the
+  stack's height estimate for that reply leaves the document too tall (674 points in the table case;
+  in the paragraph case the document is 7,368 points with no reply view at its end). The same happens
+  without the window. Recorded as a known issue in
+  `sessionOpensAtTheEndOfAReplyTallerThanTheViewport`.
 
 ## What cannot be proved offscreen
 
