@@ -24,11 +24,11 @@ struct MarkdownView: View {
             if continuousSelection {
                 ForEach(ReplyTextSection.split(renderCache.blocks(text))) { section in
                     if section.isText { ReplyTextView(blocks: section.blocks, section: section.id) }
-                    else { view(for: section.blocks[0]) }
+                    else { view(for: section.blocks[0], section: section.id) }
                 }
             } else {
-                ForEach(Array(renderCache.blocks(text).enumerated()), id: \.offset) { _, block in
-                    view(for: block)
+                ForEach(Array(renderCache.blocks(text).enumerated()), id: \.offset) { index, block in
+                    view(for: block, section: index)
                 }
             }
         }
@@ -36,7 +36,7 @@ struct MarkdownView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    @ViewBuilder private func view(for block: MarkdownBlock) -> some View {
+    @ViewBuilder private func view(for block: MarkdownBlock, section: Int) -> some View {
         switch block {
         case .heading(let level, let s):
             inline(s).font(.ui(size: Theme.content + CGFloat(max(0, 4 - level)) * 1.5, weight: .bold))
@@ -63,7 +63,7 @@ struct MarkdownView: View {
         case .code(let lang, let code):
             CodeBlock(code: code, language: lang)
         case .table(let rows, let aligns):
-            MarkdownTable(rows: rows, aligns: aligns, measures: tableMeasures, cell: { tableCell(TableCellText.markdown($0)) })
+            table(rows: rows, aligns: aligns, section: section)
         case .rule:
             Divider()
         case .image(let alt, let url):
@@ -74,6 +74,32 @@ struct MarkdownView: View {
             else { Text(reference.marker).font(.ui(size: Theme.content)) }
         }
     }
+
+    @ViewBuilder private func table(rows: [[String]], aligns: [TextAlignment], section: Int) -> some View {
+        #if os(iOS)
+        grid(rows: rows, aligns: aligns)
+        #elseif os(macOS)
+        #if DEBUG
+        if Self.useTableGrid {
+            grid(rows: rows, aligns: aligns)
+        } else {
+            DrawnMarkdownTable(rows: rows, aligns: aligns, section: section, cache: renderCache)
+        }
+        #else
+        DrawnMarkdownTable(rows: rows, aligns: aligns, section: section, cache: renderCache)
+        #endif
+        #endif
+    }
+
+    #if os(iOS) || DEBUG
+    private func grid(rows: [[String]], aligns: [TextAlignment]) -> some View {
+        MarkdownTable(rows: rows, aligns: aligns, measures: tableMeasures, cell: { tableCell(TableCellText.markdown($0)) })
+    }
+
+    #if os(macOS) && DEBUG
+    // Keep the previous grid available to compare pixels and check its legacy size cache.
+    static var useTableGrid = false
+    #endif
 
     /// Where a table's cell sizes come from. On the Mac they are measured from each cell's text and kept with the
     /// reply's parsed Markdown; on iOS, where no test compares them with what the cells draw, each cell is asked.
@@ -90,10 +116,6 @@ struct MarkdownView: View {
     static var fullTableCells = false
     #endif
 
-    private func inline(_ s: String) -> some View {
-        HoverableMarkdownText(attributed: attributed(s)).equatable()
-    }
-
     /// A table cell's text. A cell with a web link gets the link's hover preview, keyboard access, context menu
     /// and VoiceOver actions; a cell without one is plain text, which has none of those to give, and costs a
     /// table of hundreds of cells far less to mount. File and command links open on a click in both.
@@ -106,6 +128,12 @@ struct MarkdownView: View {
         #endif
         if full { HoverableMarkdownText(attributed: text).equatable() }
         else { PlainMarkdownText(attributed: text).equatable() }
+    }
+
+    #endif
+
+    private func inline(_ s: String) -> some View {
+        HoverableMarkdownText(attributed: attributed(s)).equatable()
     }
 
     private func attributed(_ s: String) -> AttributedString {
@@ -319,6 +347,7 @@ private struct RunRenderer: TextRenderer {
     }
 }
 
+#if os(iOS) || DEBUG
 /// Text with no web link: native and selectable, its file and command links opened by a click through the
 /// environment as any text's are. It is what `HoverableMarkdownText` is for such text, without the parts that
 /// act only on a web link (focus, keys, hover, popover, VoiceOver actions) and their state. Equal while its text
@@ -374,11 +403,7 @@ struct MarkdownTable<Cell: View>: View {
                 }
                 Spacer(minLength: 0)
             }.font(.ui(.caption)).buttonStyle(.borderless)
-            #if os(macOS)
-            HeldTableGrid(content: grid)
-            #else
             grid
-            #endif
         }
         .onChange(of: rows) { selection = nil; copied = false }
     }
@@ -447,102 +472,6 @@ struct MarkdownTable<Cell: View>: View {
     }
 }
 
-#if os(macOS)
-/// Only the grid holds its width. The toolbar and the rest of the reply still take the live proposal.
-private struct HeldTableGrid<Content: View>: View {
-    @State private var hold = TableWidthHold()
-    let content: Content
-
-    var body: some View {
-        TableGridViewport(heldWidth: hold.width, observeWidth: hold.offer) {
-            // Move the grid as a unit when wrapping prose changes its vertical position.
-            content.geometryGroup()
-        }
-        .clipped()
-        .onAppear { hold.appear() }
-        .onDisappear { hold.disappear() }
-    }
-}
-
-@MainActor @Observable private final class TableWidthHold {
-    private static let settleDelay: Duration = .milliseconds(150)
-    private(set) var width: CGFloat?
-    @ObservationIgnored private var pending: Task<Void, Never>?
-    @ObservationIgnored private var acceptsOffers = true
-
-    func appear() { acceptsOffers = true }
-
-    func offer(_ offered: CGFloat) {
-        guard acceptsOffers else { return }
-        pending?.cancel()
-        pending = nil
-        guard offered != width else { return }
-        if width == nil {
-            width = offered
-            return
-        }
-
-        pending = Task { [weak self] in
-            do { try await Task.sleep(for: Self.settleDelay) } catch { return }
-            guard !Task.isCancelled else { return }
-            self?.width = offered
-            self?.pending = nil
-        }
-    }
-
-    func disappear() {
-        acceptsOffers = false
-        pending?.cancel()
-        pending = nil
-        width = nil
-    }
-}
-
-/// The viewport takes the live width for clipping, but the grid gets the same proposal throughout a drag.
-private struct TableGridViewport: Layout {
-    let heldWidth: CGFloat?
-    let observeWidth: @MainActor @Sendable (CGFloat) -> Void
-
-    struct Cache {
-        var lastOffer: CGFloat?
-    }
-
-    func makeCache(subviews: Subviews) -> Cache { Cache() }
-    // Changing the grid's content is independent of the width the parent offered.
-    func updateCache(_ cache: inout Cache, subviews: Subviews) {}
-
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout Cache) -> CGSize {
-        let offered = finiteWidth(proposal)
-        let grid = subviews[0].sizeThatFits(ProposedViewSize(width: heldWidth ?? offered, height: nil))
-        return CGSize(width: offered ?? grid.width, height: grid.height)
-    }
-
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout Cache) {
-        let offered = finiteWidth(proposal)
-        subviews[0].place(at: CGPoint(x: bounds.minX, y: bounds.minY), anchor: .topLeading,
-                          proposal: ProposedViewSize(width: heldWidth ?? offered, height: nil))
-        // Use the placement proposal, since the stack also tries speculative widths when measuring.
-        // Deliver it after layout, and never feed the held width back into the viewport's offered width.
-        if let offered, heldWidth == nil || offered != cache.lastOffer {
-            cache.lastOffer = offered
-            DispatchQueue.main.async { [observeWidth] in observeWidth(offered) }
-        }
-    }
-
-    // The viewport aligns by its own bounds, so a guide query need not lay out the grid.
-    func explicitAlignment(of guide: HorizontalAlignment, in bounds: CGRect, proposal: ProposedViewSize,
-                           subviews: Subviews, cache: inout Cache) -> CGFloat? { nil }
-
-    func explicitAlignment(of guide: VerticalAlignment, in bounds: CGRect, proposal: ProposedViewSize,
-                           subviews: Subviews, cache: inout Cache) -> CGFloat? { nil }
-
-    private func finiteWidth(_ proposal: ProposedViewSize) -> CGFloat? {
-        guard let width = proposal.width, width.isFinite else { return nil }
-        return width
-    }
-}
-#endif
-
 /// 普通模式不安装单元格手势，让原生文本选择处理双击和拖动。
 private struct TableCellSelectionGesture: ViewModifier {
     let enabled: Bool
@@ -601,8 +530,6 @@ struct TableLayout: Layout {
     var placement: TablePlacement? = nil
 
     #if DEBUG
-    /// Reports the grid's proposal and row count when it places cells in a mounted view.
-    nonisolated(unsafe) static var didPlace: (@MainActor (CGFloat?, Int) -> Void)?
     /// Set by a test: each cell's view is asked as well as measured, the view's answer is used, and both go
     /// here (the key, the offered width or nil for one line, the view's size, the measured width or height).
     nonisolated(unsafe) static var check: (@MainActor (TableCellSize, CGFloat?, CGSize, CGFloat) -> Void)?
@@ -651,7 +578,6 @@ struct TableLayout: Layout {
         if Thread.isMainThread {
             MainActor.assumeIsolated {
                 TimelineScrollMetrics.active?.count("tableCellPlacement", min(subviews.count, widths.count * heights.count))
-                Self.didPlace?(proposal.width, heights.count)
             }
         }
         #endif
@@ -761,6 +687,8 @@ struct TableLayout: Layout {
         return cell.sizeThatFits(proposal)
     }
 }
+
+#endif
 
 /// How a table shares its width among its columns. Plain arithmetic, so a table's frames can be worked out
 /// off the main actor as well as by its layout.
@@ -984,6 +912,11 @@ struct CodeBlock: View {
     /// Each table cell's sizes, measured from its text, for every table of this Markdown; a cell no block holds
     /// any more is dropped when the blocks change.
     private var tableCells: [TableCellText.Key: TableCellText.Sizes] = [:]
+    private var tableShaped: [TableCellText.Key: TableCellText.Shaped] = [:]
+    private var tableGeometries: [Int: [TableGeometry]] = [:]
+
+    // An ideal-width proposal arrives without a width; AppKit places it at the width it gets back.
+    private var tableInputs: [Int: (rows: [[String]], widths: [CGFloat?])] = [:]
     #endif
 
     func blocks(_ next: String) -> [MarkdownBlock] {
@@ -1040,6 +973,7 @@ struct CodeBlock: View {
         inlines = inlines.filter { strings.contains($0.key) }
         #if os(macOS)
         tableCells = tableCells.filter { strings.contains($0.key.text) }
+        discardRemovedTables()
         #endif
         return value
     }
@@ -1059,10 +993,87 @@ struct CodeBlock: View {
         #if os(macOS)
         let strings = Set(blocks.flatMap(\.inlineStrings))
         tableCells = tableCells.filter { strings.contains($0.key.text) }
+        discardRemovedTables()
         #endif
     }
 
     #if os(macOS)
+    /// Installs the geometry built at the reply width, or at its ideal width before the first width is known.
+    func install(tables: (shaped: [TableCellText.Key: TableCellText.Shaped], geometries: [Int: TableGeometry]),
+                 width: CGFloat?) {
+        tableShaped.merge(tables.shaped) { _, prepared in prepared }
+        for (section, geometry) in tables.geometries {
+            guard value.indices.contains(section), case .table(let rows, _) = value[section] else { continue }
+            tableInputs[section] = (rows, [width?.rounded()])
+            tableGeometries[section] = [geometry]
+        }
+        pruneTableShapes()
+    }
+
+    func tableGeometry(section: Int, rows: [[String]], width: CGFloat?) -> TableGeometry {
+        let fontSize = TableCellText.fontSize
+        let width = width?.rounded()
+        var held = tableGeometries[section] ?? []
+        var widths = tableInputs[section]?.widths ?? []
+        let previous = held.last
+        let cellsChanged = tableInputs[section]?.rows != rows || previous?.fontSize != fontSize
+        if cellsChanged {
+            held.removeAll()
+            widths.removeAll()
+        }
+        if let index = held.indices.first(where: { widths[$0] == width || held[$0].width == width }) {
+            let geometry = held[index]
+            // The next insertion evicts the width that was least recently used.
+            if index != held.count - 1 {
+                held.remove(at: index)
+                let offered = widths.remove(at: index)
+                held.append(geometry)
+                widths.append(offered)
+                tableGeometries[section] = held
+                tableInputs[section] = (rows, widths)
+            }
+            return geometry
+        }
+
+        let geometry = TableGeometry.build(rows: rows, width: width, fontSize: fontSize,
+                                           shaped: &tableShaped, reusing: previous)
+        if held.count == 2 {
+            held.removeFirst()
+            widths.removeFirst()
+        }
+        held.append(geometry)
+        widths.append(width)
+        tableGeometries[section] = held
+        tableInputs[section] = (rows, widths)
+        if cellsChanged { pruneTableShapes() }
+        return geometry
+    }
+
+    private func discardRemovedTables() {
+        var removed = false
+        for section in Array(tableGeometries.keys) {
+            if value.indices.contains(section), case .table = value[section] { continue }
+            tableGeometries[section] = nil
+            tableInputs[section] = nil
+            removed = true
+        }
+        if removed { pruneTableShapes() }
+    }
+
+    /// Keep current cells and allow up to two stale cells per held cell while text streams.
+    private func pruneTableShapes() {
+        guard !tableShaped.isEmpty else { return }
+        var live: Set<ObjectIdentifier> = []
+        for widths in tableGeometries.values {
+            // The geometries in a section all hold the same shaped cells.
+            guard let geometry = widths.last else { continue }
+            for cell in geometry.cells { live.insert(ObjectIdentifier(cell)) }
+        }
+        if tableShaped.count > 3 * live.count {
+            tableShaped = tableShaped.filter { live.contains(ObjectIdentifier($0.value)) }
+        }
+    }
+
     /// Takes table cells measured off the main actor. A cell measured here meanwhile keeps its sizes.
     func install(tableCells prepared: [TableCellText.Key: TableCellText.Sizes]) {
         tableCells.merge(prepared) { held, _ in held }

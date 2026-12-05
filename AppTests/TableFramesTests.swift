@@ -125,6 +125,8 @@ struct TableSizeCheck {
     /// does when every view is asked, so no cell is clipped or padded.
     @Test(arguments: [0, 2]) func measuredSizesAreTheDrawnSizes(fontStep: Int) async throws {
         try await withFontStep(fontStep) {
+            MarkdownView.useTableGrid = true
+            defer { MarkdownView.useTableGrid = false }
             let text = tableFrameFixture()
             for width in [CGFloat(812), 480] {
                 var asked: Data?
@@ -198,8 +200,7 @@ struct TableSizeCheck {
         #expect(placement.cell(at: CGPoint(x: placement.widths[0] + 1, y: 51)) == TableCellPosition(row: 1, column: 1))
     }
 
-    /// Cells measured off the main actor at a reply's width are the cells a reply mounted at that width uses: it
-    /// measures no cell on the main thread and asks no cell's view.
+    /// Mounting at the prepared width uses the very lines that were built by the preparation task.
     @Test func preparedTableMeasuresNothingWhenMounted() async throws {
         let width: CGFloat = 760
         let text = "A reply with a table.\n\n" + tableFrameFixture()
@@ -208,7 +209,7 @@ struct TableSizeCheck {
         let key = TimelineRenderCache.Key(rowID: "reply", slot: 0)
         let pending = [TimelineRenderCache.Pending(key: key, revision: 1, text: text, reply: true)]
         let prepared = await Task.detached { TimelineRenderPreparation.prepare(pending, palette: nil, width: width) }.value
-        #expect(prepared.first?.tableCells.isEmpty == false)
+        let expected = try #require(prepared.first?.tables.geometries[1])
         cache.install(prepared)
 
         let metrics = TimelineScrollMetrics()
@@ -219,14 +220,17 @@ struct TableSizeCheck {
                               width: width, height: 2400)
         defer { mounted.close() }
         await mounted.settle()
-        print("TABLEFRAMES prepared mount: \(metrics.summary)")
-        #expect(metrics.count(of: "markdownTextBody") > 0, "the table's cells drew")
+        let table = try #require(tableViews(in: mounted.view).first)
+        let drawn = try #require(table.geometry)
+        #expect(table.frame.size == expected.size)
+        #expect(drawn.lines[0][0].line === expected.lines[0][0].line)
+        print("TABLEFRAMES prepared mount \(metrics.summary)")
+        #expect(metrics.count(of: "tableGeometry") == 0)
+        #expect(metrics.count(of: "tableCellShape") == 0)
+        #expect(metrics.count(of: "tableCellBreak") == 0)
         #expect(metrics.count(of: "tableCellMeasure") == 0)
-        #expect(metrics.count(of: "tableCellSize") == 0)
     }
 
-    /// In a session, a table is offered the width replies are measured at, so the heights prepared off the main
-    /// actor at that width are the heights its layout looks up.
     @Test func sessionTableIsOfferedTheReplyWidth() async throws {
         try await withFullTimelineDetail {
             let reply = "Before the table.\n\n" + tableFrameFixture()
@@ -234,28 +238,13 @@ struct TableSizeCheck {
             defer { fixture.close() }
             _ = await fixture.settle(passes: 30) { false }
             let width = try #require(fixture.display.renders.replyWidth)
-            let row = try #require(fixture.host.timelines[fixture.agent.id]?.rows.first {
-                if case .assistantMessage(let text, _) = $0.item { text == reply } else { false }
-            })
-            let entry = fixture.display.renders.entry(.init(rowID: row.id, slot: 0), revision: row.revision)
-
-            var prepared: [TableCellText.Key: TableCellText.Sizes] = [:]
-            for case .table(let rows, _) in MarkdownBlock.parse(reply) {
-                TableCellText.prepare(rows, width: width, into: &prepared)
+            let tables = tableViews(in: fixture.view)
+            #expect(tables.count == 2)
+            for table in tables {
+                let geometry = try #require(table.geometry)
+                #expect(abs(table.frame.width - width) <= 1)
+                #expect(table.frame.size == geometry.size)
             }
-            let metrics = TimelineScrollMetrics()
-            TimelineScrollMetrics.active = metrics
-            defer { TimelineScrollMetrics.active = nil }
-            var looked = 0
-            for (key, sizes) in prepared {
-                #expect(entry.markdown.tableCellIdealWidth(key) == sizes.idealWidth, "\(key.text)")
-                for (cellWidth, height) in sizes.heights {
-                    #expect(entry.markdown.tableCellHeight(key, width: cellWidth) == height, "\(key.text) at \(cellWidth)")
-                    looked += 1
-                }
-            }
-            #expect(looked >= tableFrameFixtureCells.count)
-            #expect(metrics.count(of: "tableCellMeasure") == 0, "the session's table was laid out at other column widths than width \(width) gives")
         }
     }
 }

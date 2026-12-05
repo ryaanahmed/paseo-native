@@ -578,7 +578,7 @@ import Testing
     private let model: AppModel
     private let frame = CGRect(x: 0, y: 0, width: 900, height: 700)
 
-    init(timeline: AgentTimeline, draft: String? = nil) throws {
+    init(timeline: AgentTimeline, draft: String? = nil, mountImmediately: Bool = true) throws {
         host = HostStore(offer: .direct(serverId: "lazy-scroll-test", endpoint: "localhost:1", useTls: false, password: nil),
                          label: "Fixture", clientId: "test", appVersion: "test")
         agent = try #require(Agent(["id": "virtual-timeline", "status": "running", "title": "Fixture", "cwd": "/test"]))
@@ -592,7 +592,7 @@ import Testing
         view.sizingOptions = []
         window.contentView = view
         view.frame = frame
-        mount()
+        if mountImmediately { mount() }
     }
 
     var scroll: NSScrollView? { descendants(view, of: NSScrollView.self).first }

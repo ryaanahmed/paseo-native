@@ -132,6 +132,22 @@ import Testing
         #expect(cache.pending(rows, skipLast: false, whole: true).count == 30)
     }
 
+    @Test func preparationCannotReplaceANewerRevision() async {
+        let cache = TimelineRenderCache()
+        let key = TimelineRenderCache.Key(rowID: "changing-reply", slot: 0)
+        let old = TimelineRenderCache.Pending(key: key, revision: 1, text: "| Old |\n| --- |", reply: true)
+        let prepared = await Task.detached {
+            TimelineRenderPreparation.prepare([old], palette: nil, width: 400)
+        }.value
+
+        let entry = cache.entry(key, revision: 2)
+        let current = "| New |\n| --- |"
+        _ = entry.markdown.blocks(current)
+        cache.install(prepared)
+        #expect(cache.holds(key, revision: 2))
+        #expect(entry.markdown.holds(current))
+    }
+
     /// The replies to prepare are found from the end: all of them the first time (up to the limit),
     /// then only what arrived, after a few lookups of replies already held.
     @Test func pendingRepliesAreTheNewOnesFromTheEnd() async throws {
