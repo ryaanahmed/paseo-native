@@ -148,7 +148,6 @@ import SwiftUI
             let entry = entry(reply.pending.key, revision: reply.pending.revision)
             entry.markdown.install(reply.pending.text, blocks: reply.blocks)
             #if os(macOS)
-            entry.markdown.install(tableCells: reply.tableCells)
             entry.markdown.install(tables: reply.tables, width: reply.width)
             #endif
             guard let palette = reply.palette else { continue }
@@ -179,8 +178,7 @@ enum TimelineRenderPreparation {
         let width: CGFloat?
         let sections: [Section]
         #if os(macOS)
-        /// The cells of the reply's tables, measured at the reply's width.
-        let tableCells: [TableCellText.Key: TableCellText.Sizes]
+        /// The reply's tables shaped, and laid out at the reply's width, by section index.
         let tables: (shaped: [TableCellText.Key: TableCellText.Shaped], geometries: [Int: TableGeometry])
         #endif
     }
@@ -210,20 +208,18 @@ enum TimelineRenderPreparation {
                 }
             }
             #if os(macOS)
-            var tableCells: [TableCellText.Key: TableCellText.Sizes] = [:]
             var shaped: [TableCellText.Key: TableCellText.Shaped] = [:]
             var geometries: [Int: TableGeometry] = [:]
             if reply.reply {
                 let fontSize = TableCellText.fontSize
                 for (section, block) in blocks.enumerated() {
                     guard case .table(let rows, _) = block else { continue }
-                    TableCellText.prepare(rows, width: width, into: &tableCells)
                     geometries[section] = TableGeometry.build(rows: rows, width: width?.rounded(), fontSize: fontSize,
                                                              shaped: &shaped)
                 }
             }
             result.append(Prepared(pending: reply, blocks: blocks, palette: palette, width: width, sections: sections,
-                                   tableCells: tableCells, tables: (shaped, geometries)))
+                                   tables: (shaped, geometries)))
             #else
             result.append(Prepared(pending: reply, blocks: blocks, palette: palette, width: width, sections: sections))
             #endif

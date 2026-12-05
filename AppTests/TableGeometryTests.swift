@@ -1,9 +1,29 @@
+import AppKit
 import CoreText
 import PaseoKit
 import Testing
 @testable import PaseoUI
 
 @Suite(.serialized) @MainActor struct TableGeometryTests {
+    /// The grid's measure, kept here as the reference the geometry's sizes were matched to: string drawing
+    /// without font leading, over the cell's characters in the fonts its runs draw in.
+    private func referenceSize(_ key: TableCellText.Key, width: CGFloat?) -> CGSize {
+        let parsed = InlineMarkdown.parse(TableCellText.markdown(key.text))
+        let text = NSMutableAttributedString()
+        for run in parsed.runs {
+            let intent = run.inlinePresentationIntent ?? []
+            let weight: NSFont.Weight = intent.contains(.stronglyEmphasized) ? .bold : key.header ? .semibold : .regular
+            var font = AppFont.platform(size: key.fontSize, weight: weight)
+            if intent.contains(.emphasized),
+               let italic = CTFontCreateCopyWithSymbolicTraits(font as CTFont, 0, nil, .traitItalic, .traitItalic) {
+                font = italic as NSFont
+            }
+            text.append(NSAttributedString(string: String(parsed[run.range].characters), attributes: [.font: font]))
+        }
+        return text.boundingRect(with: CGSize(width: width ?? 10_000_000, height: 10_000_000),
+                                 options: [.usesLineFragmentOrigin], context: nil).size
+    }
+
     @Test func sizesAgreeWithTodaysMeasure() {
         let extra = ["item 0-17", "`Sources/Module17.swift`",
                      "The reader keeps one cursor per file and moves it when page 17 arrives.",
@@ -13,15 +33,16 @@ import Testing
             for header in [false, true] {
                 for text in tableFrameFixtureCells + extra {
                     let key = TableCellText.Key(text: text, header: header, fontSize: size)
-                    let today = TableCellText.sizes(key, parsed: InlineMarkdown.parse(TableCellText.markdown(text)))
+                    let idealWidth = ceil(referenceSize(key, width: nil).width) + TableCellText.padding.width
                     let rows = header ? [[text]] : [[""], [text]]
                     for width: CGFloat in [64, 88, 120, 160, 220, 300, 420] {
                         let geometry = TableGeometry.build(rows: rows, width: width, fontSize: size, shaped: &shaped)
-                        #expect(geometry.cells.last?.idealWidth == today.idealWidth, "\(key)")
+                        #expect(geometry.cells.last?.idealWidth == idealWidth, "\(key)")
                         let height = geometry.rect(of: .init(row: rows.count - 1, column: 0)).height
                         let expected = text.isEmpty
                             ? ceil(geometry.lineHeight) + TableCellText.padding.height
-                            : TableCellText.height(today.text, cellWidth: width)
+                            : ceil(referenceSize(key, width: max(0, width - TableCellText.padding.width)).height)
+                                + TableCellText.padding.height
                         #expect(height == expected, "\(key) at \(width)")
                     }
                 }

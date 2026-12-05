@@ -120,7 +120,11 @@ struct TableGeometry: @unchecked Sendable {
         #endif
         let columns = rows.map(\.count).max() ?? 0
         let font = AppFont.platform(size: fontSize)
-        let lineHeight = TableCellText.size(NSAttributedString(string: "Xg", attributes: [.font: font]), width: nil).height
+        // String drawing's line height without font leading: every line as tall as the table font's, also where
+        // Chinese or emoji fall back to a taller font.
+        let lineHeight = NSAttributedString(string: "Xg", attributes: [.font: font])
+            .boundingRect(with: CGSize(width: 10_000_000, height: 10_000_000), options: [.usesLineFragmentOrigin], context: nil)
+            .height
         var cells: [TableCellText.Shaped] = []
         cells.reserveCapacity(rows.count * columns)
         var ideals = [CGFloat](repeating: 0, count: columns)
@@ -260,6 +264,39 @@ struct TableGeometry: @unchecked Sendable {
         return nil
     }
 
+    /// Where `query` occurs in a cell's displayed text, found as `highlight` finds it in reply text: trimmed and
+    /// case-insensitive. One rectangle per match on each line it covers, in the table's coordinates.
+    func matches(of query: String, in cell: TableCellPosition, aligns: [TextAlignment] = []) -> [CGRect] {
+        let query = query.trimmingCharacters(in: .whitespaces)
+        let index = cell.row * columns + cell.column
+        guard !query.isEmpty, cells.indices.contains(index) else { return [] }
+        let string = cells[index].text.string as NSString
+        let placed = lines[index]
+        let top = textTop(cell, lineCount: placed.count)
+        var rects: [CGRect] = []
+        var start = 0
+        while start < string.length {
+            let found = string.range(of: query, options: .caseInsensitive,
+                                     range: NSRange(location: start, length: string.length - start))
+            guard found.location != NSNotFound, found.length > 0 else { break }
+            for (number, line) in placed.enumerated() {
+                let range = NSIntersectionRange(found, line.range)
+                guard range.length > 0 else { continue }
+                rects.append(span(of: range, in: line, x: lineX(line, cell: cell, aligns: aligns),
+                                  y: top + CGFloat(number) * lineHeight))
+            }
+            start = NSMaxRange(found)
+        }
+        return rects
+    }
+
+    /// The rectangle a range of a line's characters covers, one line tall.
+    private func span(of range: NSRange, in line: TableLine, x: CGFloat, y: CGFloat) -> CGRect {
+        let start = CTLineGetOffsetForStringIndex(line.line, range.location, nil)
+        let end = CTLineGetOffsetForStringIndex(line.line, NSMaxRange(range), nil)
+        return CGRect(x: x + min(start, end), y: y, width: abs(end - start), height: lineHeight)
+    }
+
     private func textTop(_ cell: TableCellPosition, lineCount: Int) -> CGFloat {
         let frame = rect(of: cell)
         return frame.midY - ceil(CGFloat(max(1, lineCount)) * lineHeight) / 2
@@ -274,9 +311,11 @@ struct TableGeometry: @unchecked Sendable {
         }
     }
 
-    /// Draws only the rows intersecting the caller's clip, in flipped view coordinates.
+    /// Draws only the rows intersecting the caller's clip, in flipped view coordinates. A non-empty `query` fills
+    /// its matches in the drawn cells before their text.
     func draw(in context: CGContext, rows visible: Range<Int>, aligns: [TextAlignment], palette: ReplyPalette,
-              scale: CGFloat, selectedCell: TableCellPosition? = nil, selection: NSRange? = nil) {
+              scale: CGFloat, selectedCell: TableCellPosition? = nil, selection: NSRange? = nil,
+              selectedCells: TableCellRange? = nil, query: String = "") {
         guard !visible.isEmpty,
               let text = palette.color(Theme.foreground)?.cgColor,
               let link = palette.color(Theme.accentBright)?.cgColor,
@@ -293,6 +332,16 @@ struct TableGeometry: @unchecked Sendable {
             context.setFillColor(header)
             context.fill(CGRect(x: 0, y: 0, width: width, height: rowEdges[1]))
         }
+        if let selectedCells, let fill = palette.color(Theme.accent)?.withAlphaComponent(0.22).cgColor {
+            let top = max(selectedCells.rows.lowerBound, visible.lowerBound)
+            let bottom = min(selectedCells.rows.upperBound + 1, visible.upperBound)
+            let left = columnEdges[min(selectedCells.columns.lowerBound, columns)]
+            let right = columnEdges[min(selectedCells.columns.upperBound + 1, columns)]
+            if top < bottom {
+                context.setFillColor(fill)
+                context.fill(CGRect(x: left, y: rowEdges[top], width: right - left, height: rowEdges[bottom] - rowEdges[top]))
+            }
+        }
         context.setFillColor(border)
         for row in visible where row < rowEdges.count - 2 {
             context.fill(CGRect(x: 0, y: rowEdges[row + 1] - 1, width: width, height: 1))
@@ -303,6 +352,7 @@ struct TableGeometry: @unchecked Sendable {
             context.fill(CGRect(x: columnEdges[column] - 1, y: top, width: 1, height: bottom - top))
         }
 
+        let found = query.isEmpty ? nil : palette.color(Theme.dotWarning)?.withAlphaComponent(0.35).cgColor
         context.textMatrix = CGAffineTransform(scaleX: 1, y: -1)
         for row in visible {
             for column in 0..<columns {
@@ -315,16 +365,18 @@ struct TableGeometry: @unchecked Sendable {
                 context.saveGState()
                 context.clip(to: rect(of: cell).insetBy(dx: TableCellText.padding.width / 2,
                                                         dy: TableCellText.padding.height / 2))
+                if let found {
+                    context.setFillColor(found)
+                    for match in matches(of: query, in: cell, aligns: aligns) { context.fill(match) }
+                }
                 for (number, line) in placed.enumerated() {
                     let x = lineX(line, cell: cell, aligns: aligns)
                     let y = top + CGFloat(number) * lineHeight
                     if cell == selectedCell, let selection {
                         let range = NSIntersectionRange(selection, line.range)
                         if range.length > 0 {
-                            let start = CTLineGetOffsetForStringIndex(line.line, range.location, nil)
-                            let end = CTLineGetOffsetForStringIndex(line.line, NSMaxRange(range), nil)
                             context.setFillColor(selected)
-                            context.fill(CGRect(x: x + min(start, end), y: y, width: abs(end - start), height: lineHeight))
+                            context.fill(span(of: range, in: line, x: x, y: y))
                         }
                     }
                     let origin = CGPoint(x: x, y: ((y + ascent) * scale).rounded() / scale)
