@@ -310,7 +310,8 @@ struct TableGeometry: @unchecked Sendable {
     /// Draws only the rows intersecting the caller's clip, in flipped view coordinates. A non-empty `query` fills
     /// its matches in the drawn cells before their text.
     func draw(in context: CGContext, rows visible: Range<Int>, aligns: [TextAlignment], palette: ReplyPalette,
-              scale: CGFloat, selectedCell: TableCellPosition? = nil, selection: NSRange? = nil, query: String = "") {
+              scale: CGFloat, selectedCell: TableCellPosition? = nil, selection: NSRange? = nil,
+              selectedCells: TableCellRange? = nil, query: String = "") {
         guard !visible.isEmpty,
               let text = palette.color(Theme.foreground)?.cgColor,
               let link = palette.color(Theme.accentBright)?.cgColor,
@@ -326,6 +327,16 @@ struct TableGeometry: @unchecked Sendable {
         if visible.contains(0) {
             context.setFillColor(header)
             context.fill(CGRect(x: 0, y: 0, width: width, height: rowEdges[1]))
+        }
+        if let selectedCells, let fill = palette.color(Theme.accent)?.withAlphaComponent(0.22).cgColor {
+            let top = max(selectedCells.rows.lowerBound, visible.lowerBound)
+            let bottom = min(selectedCells.rows.upperBound + 1, visible.upperBound)
+            let left = columnEdges[min(selectedCells.columns.lowerBound, columns)]
+            let right = columnEdges[min(selectedCells.columns.upperBound + 1, columns)]
+            if top < bottom {
+                context.setFillColor(fill)
+                context.fill(CGRect(x: left, y: rowEdges[top], width: right - left, height: rowEdges[bottom] - rowEdges[top]))
+            }
         }
         context.setFillColor(border)
         for row in visible where row < rowEdges.count - 2 {

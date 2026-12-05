@@ -46,10 +46,7 @@ final class TableView: NSView, NSUserInterfaceValidations {
             needsDisplay = true
         }
         let rowsChanged = self.rows != rows
-        if rowsChanged, let cell = anchor?.cell,
-           cellText(cell, in: self.rows) != cellText(cell, in: rows) || !rows.contains(where: { $0.count > cell.column }) {
-            setSelection(anchor: nil, focus: nil)
-        }
+        if rowsChanged, selectionTouchesAChangedCell(in: rows) { setSelection(anchor: nil, focus: nil) }
         let changed = self.cache !== cache || self.section != section || rowsChanged || self.fontSize != fontSize
         if self.aligns != aligns || self.palette?.appearance != palette.appearance { needsDisplay = true }
         self.cache = cache
@@ -95,7 +92,7 @@ final class TableView: NSView, NSUserInterfaceValidations {
         TimelineScrollMetrics.active?.count("tableCellDraw", rows.count * geometry.columns)
         #endif
         geometry.draw(in: context, rows: rows, aligns: aligns, palette: palette, scale: window?.backingScaleFactor ?? 1,
-                      selectedCell: anchor?.cell, selection: selection, query: findQuery)
+                      selectedCell: anchor?.cell, selection: selection, selectedCells: selectedCells, query: findQuery)
     }
 
     override func updateTrackingAreas() {
@@ -149,9 +146,20 @@ final class TableView: NSView, NSUserInterfaceValidations {
         return true
     }
 
+    /// Inside the cell it started in, a drag selects text. Once it leaves that cell it selects the rectangle of
+    /// cells from the first cell to the one under the pointer, or to the nearest cell when the pointer leaves the
+    /// table.
     func select(from start: CGPoint, to end: CGPoint) {
-        let anchor = geometry?.position(at: start, aligns: aligns)
-        let focus = anchor.flatMap { geometry?.position(at: end, aligns: aligns, in: $0.cell) }
+        guard let geometry, let anchor = geometry.position(at: start, aligns: aligns),
+              let last = geometry.rowEdges.last, let right = geometry.columnEdges.last else {
+            setSelection(anchor: nil, focus: nil)
+            return
+        }
+        let inside = CGPoint(x: min(max(end.x, 0), min(geometry.width, right) - 0.5), y: min(max(end.y, 0), last - 0.5))
+        let cell = geometry.cell(at: inside) ?? anchor.cell
+        let focus = cell == anchor.cell
+            ? geometry.position(at: end, aligns: aligns, in: cell)
+            : TableTextPosition(cell: cell, index: 0)
         setSelection(anchor: anchor, focus: focus)
     }
 
@@ -176,18 +184,47 @@ final class TableView: NSView, NSUserInterfaceValidations {
         setSelection(anchor: .init(cell: hit.cell, index: range.location), focus: .init(cell: hit.cell, index: NSMaxRange(range)))
     }
 
+    /// Text selected inside one cell.
     private var selection: NSRange? {
-        guard let anchor, let focus, anchor.index != focus.index else { return nil }
+        guard let anchor, let focus, anchor.cell == focus.cell, anchor.index != focus.index else { return nil }
         return NSRange(location: min(anchor.index, focus.index), length: abs(focus.index - anchor.index))
+    }
+
+    /// The rectangle of cells a drag that left its first cell selects.
+    var selectedCells: TableCellRange? {
+        guard let anchor, let focus, anchor.cell != focus.cell else { return nil }
+        return TableCellRange(anchor: anchor.cell, end: focus.cell)
+    }
+
+    /// The rows the selection is drawn in.
+    private var selectedRows: ClosedRange<Int>? {
+        if let range = selectedCells { return range.rows }
+        if selection != nil, let row = anchor?.cell.row { return row...row }
+        return nil
     }
 
     private func setSelection(anchor: TableTextPosition?, focus: TableTextPosition?) {
         guard self.anchor != anchor || self.focus != focus else { return }
-        if let previous = self.anchor?.cell, selection != nil { redraw(row: previous.row) }
+        let before = selectedRows
+        let beforeColumns = selectedCells?.columns
         self.anchor = anchor
         self.focus = focus
-        if let cell = anchor?.cell, selection != nil { redraw(row: cell.row) }
-        let selecting = selection != nil
+        let after = selectedRows
+        let afterColumns = selectedCells?.columns
+
+        // A rectangle that kept its columns redraws only the rows it gained or lost. Both contain the first
+        // cell's row, so they overlap and differ only at their ends.
+        if let before, let after, beforeColumns != nil, beforeColumns == afterColumns {
+            let tops = [before.lowerBound, after.lowerBound]
+            let bottoms = [before.upperBound, after.upperBound]
+            if tops[0] != tops[1] { redraw(rows: tops.min()!...(tops.max()! - 1)) }
+            if bottoms[0] != bottoms[1] { redraw(rows: (bottoms.min()! + 1)...bottoms.max()!) }
+        } else {
+            if let before { redraw(rows: before) }
+            if let after { redraw(rows: after) }
+        }
+
+        let selecting = after != nil
         if selecting != reportSelection {
             reportSelection = selecting
             // An update may clear a selection during layout. Report it after that pass.
@@ -198,10 +235,25 @@ final class TableView: NSView, NSUserInterfaceValidations {
         }
     }
 
-    private func redraw(row: Int) {
-        guard let geometry, row + 1 < geometry.rowEdges.count else { return }
-        let top = geometry.rowEdges[row]
-        setNeedsDisplay(CGRect(x: 0, y: top, width: geometry.width, height: geometry.rowEdges[row + 1] - top))
+    private func redraw(rows: ClosedRange<Int>) {
+        guard let geometry, rows.upperBound + 1 < geometry.rowEdges.count else { return }
+        let top = geometry.rowEdges[rows.lowerBound]
+        setNeedsDisplay(CGRect(x: 0, y: top, width: geometry.width, height: geometry.rowEdges[rows.upperBound + 1] - top))
+    }
+
+    /// Whether new rows change a cell the selection touches, or the number of columns.
+    private func selectionTouchesAChangedCell(in rows: [[String]]) -> Bool {
+        guard let anchor, let focus else { return false }
+        let columns = { (rows: [[String]]) in rows.map(\.count).max() ?? 0 }
+        if columns(self.rows) != columns(rows) { return true }
+        let range = TableCellRange(anchor: anchor.cell, end: focus.cell)
+        for row in range.rows {
+            for column in range.columns {
+                let cell = TableCellPosition(row: row, column: column)
+                if cellText(cell, in: self.rows) != cellText(cell, in: rows) { return true }
+            }
+        }
+        return false
     }
 
     private func cellText(_ cell: TableCellPosition, in rows: [[String]]) -> String? {
@@ -220,14 +272,20 @@ final class TableView: NSView, NSUserInterfaceValidations {
 
     @objc func copy(_ sender: Any?) { copy(to: pasteboard) }
 
+    /// Writes the selected cells as tab-separated text, or the selected text.
     func copy(to pasteboard: NSPasteboard) {
+        if let range = selectedCells {
+            TableClipboard.copyTSV(range.text(from: rows), to: pasteboard)
+            return
+        }
         guard let text = selectedText() else { return }
         pasteboard.clearContents()
         pasteboard.setString(text, forType: .string)
     }
 
-    /// The cells the copy actions take: the whole table.
+    /// The cells the copy actions take: the selected cells, or else the whole table.
     private var copiedCells: TableCellRange? {
+        if let selectedCells { return selectedCells }
         let columns = rows.map(\.count).max() ?? 0
         guard !rows.isEmpty, columns > 0 else { return nil }
         return TableCellRange(anchor: .init(row: 0, column: 0), end: .init(row: rows.count - 1, column: columns - 1))
@@ -290,7 +348,7 @@ final class TableView: NSView, NSUserInterfaceValidations {
     func validateUserInterfaceItem(_ item: any NSValidatedUserInterfaceItem) -> Bool {
         guard let action = item.action else { return false }
         switch action {
-        case #selector(copy(_:)): return selection != nil
+        case #selector(copy(_:)): return selection != nil || selectedCells != nil
         case #selector(copyMarkdown(_:)), #selector(copyTabSeparated(_:)): return copiedCells != nil
         case #selector(openMenuLinkInApp): return menuURL != nil && openInApp != nil
         case #selector(openMenuLinkExternally), #selector(copyMenuLink): return menuURL != nil

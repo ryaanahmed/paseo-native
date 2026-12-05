@@ -296,6 +296,97 @@ import Testing
         #expect(pasteboard.string(forType: .string) == "alpha")
     }
 
+    @Test func dragAcrossCellsSelectsTheirRectangle() async throws {
+        let mount = TableTestMount(width: 500, height: 400)
+        defer { mount.close() }
+        var reported = false
+        mount.show(MarkdownView(text: rangeTable).onPreferenceChange(ReplySelectionPreference.self) { reported = $0 })
+        await mount.layout()
+        let table = try #require(onlyTable(in: mount.view))
+        let geometry = try #require(table.geometry)
+        let copy = NSMenuItem(title: "", action: #selector(TableView.copy(_:)), keyEquivalent: "")
+        func middle(_ row: Int, _ column: Int) -> CGPoint {
+            let rect = geometry.rect(of: .init(row: row, column: column))
+            return CGPoint(x: rect.midX, y: rect.midY)
+        }
+
+        // Inside its first cell a drag selects text; past that cell it selects the rectangle to the pointer.
+        try send(.leftMouseDown, at: textPoint(table, row: 1, at: 0), to: table)
+        try send(.leftMouseDragged, at: middle(1, 0), to: table)
+        #expect(table.selectedCells == nil)
+        try send(.leftMouseDragged, at: middle(2, 1), to: table)
+        #expect(table.selectedCells == TableCellRange(anchor: .init(row: 1, column: 0), end: .init(row: 2, column: 1)))
+        #expect(table.selectedText() == nil)
+        #expect(table.validateUserInterfaceItem(copy))
+
+        // Past the table's edge it selects to the nearest cell, and back in its first cell it selects text again.
+        try send(.leftMouseDragged, at: CGPoint(x: geometry.width + 40, y: geometry.size.height + 40), to: table)
+        #expect(table.selectedCells == TableCellRange(anchor: .init(row: 1, column: 0), end: .init(row: 3, column: 2)))
+        try send(.leftMouseDragged, at: CGPoint(x: -20, y: -20), to: table)
+        #expect(table.selectedCells == TableCellRange(anchor: .init(row: 1, column: 0), end: .init(row: 0, column: 0)))
+        try send(.leftMouseDragged, at: middle(2, 1), to: table)
+        try send(.leftMouseUp, at: middle(2, 1), to: table)
+        await mount.layout()
+        #expect(reported)
+
+        // The selected cells are filled; nothing outside them changes.
+        var environment = EnvironmentValues()
+        environment.colorScheme = .light
+        let paper = ReplyPalette.resolve(Theme.surface0, in: environment)
+        let selected = try tableBitmap(table, geometry: geometry, paper: paper)
+        let area = geometry.rect(of: .init(row: 1, column: 0)).union(geometry.rect(of: .init(row: 2, column: 1)))
+        table.window?.makeFirstResponder(nil)
+        await mount.layout()
+        #expect(table.selectedCells == nil)
+        #expect(!reported)
+        let plain = try tableBitmap(table, geometry: geometry, paper: paper)
+        let changed = try changedPixels(selected, plain)
+        #expect(changed.allSatisfy { area.contains($0) }, "changed pixels outside the selected cells")
+        for row in 1...2 {
+            for column in 0...1 {
+                let corner = geometry.rect(of: .init(row: row, column: column)).origin
+                #expect(changed.contains(CGPoint(x: corner.x + 4.5, y: corner.y + 4.5)), "cell \(row),\(column) is filled")
+            }
+        }
+    }
+
+    @Test func rangeCopiesAsTabSeparatedText() async throws {
+        let mount = TableTestMount(width: 500, height: 400)
+        defer { mount.close() }
+        mount.show(MarkdownView(text: rangeTable))
+        await mount.layout()
+        let table = try #require(onlyTable(in: mount.view))
+        let geometry = try #require(table.geometry)
+        let pasteboard = NSPasteboard.withUniqueName()
+        defer { pasteboard.releaseGlobally() }
+        table.pasteboard = pasteboard
+        func middle(_ row: Int, _ column: Int) -> CGPoint {
+            let rect = geometry.rect(of: .init(row: row, column: column))
+            return CGPoint(x: rect.midX, y: rect.midY)
+        }
+
+        table.select(from: middle(2, 1), to: middle(1, 0))
+        table.copy(nil)
+        #expect(pasteboard.string(forType: .string) == "a\tb\nd\te")
+        #expect(pasteboard.string(forType: .init(TableClipboard.tsvType)) == "a\tb\nd\te")
+        let menu = try #require(table.menu(for: rightClick(at: middle(1, 0), in: table)))
+        #expect(menu.items.map(\.title) == ["复制为 Markdown", "复制为表格"])
+        menu.performActionForItem(at: 0)
+        #expect(pasteboard.string(forType: .string) == "| a | b |\n| --- | --- |\n| d | e |")
+
+        // A new row leaves the selection; a change to a selected cell clears it.
+        mount.show(MarkdownView(text: rangeTable + "\n| j | k | l |"))
+        await mount.layout()
+        #expect(table.selectedCells != nil)
+        mount.show(MarkdownView(text: rangeTable.replacingOccurrences(of: "| d |", with: "| D |") + "\n| j | k | l |"))
+        await mount.layout()
+        #expect(table.selectedCells == nil)
+    }
+
+    private var rangeTable: String {
+        "| H1 | H2 | H3 |\n| --- | --- | --- |\n| a | **b** | c |\n| d | e | f |\n| g | h | i |"
+    }
+
     @Test func tallTableMemory() async throws {
         let mount = TableTestMount(width: 812, height: 1000)
         defer { mount.close() }
