@@ -16,7 +16,7 @@ import Testing
         let geometry = try #require(table.geometry)
         #expect(geometry.columns == 2)
         #expect(geometry.rowEdges.count == 3)
-        #expect(table.bounds.size == geometry.size)
+        #expect(table.bounds.size == TableView.size(of: geometry))
         #expect(table.subviews.isEmpty)
 
         // The existing column minimum can extend beyond a narrow pane. The view clips at the offered width.
@@ -24,7 +24,7 @@ import Testing
         await mount.layout()
         let narrow = try #require(table.geometry)
         #expect(narrow.width == 100)
-        #expect(table.bounds.size == narrow.size)
+        #expect(table.bounds.size == TableView.size(of: narrow))
         #expect(narrow.columnEdges.last ?? 0 > narrow.width)
     }
 
@@ -35,7 +35,7 @@ import Testing
         await mount.layout()
         let table = try #require(onlyTable(in: mount.view))
         let geometry = try #require(table.geometry)
-        let dirty = geometry.rect(of: .init(row: 3, column: 0)).insetBy(dx: 0, dy: 1)
+        let dirty = geometry.rect(of: .init(row: 3, column: 0)).insetBy(dx: 0, dy: 1).offsetBy(dx: 0, dy: TableView.gridTop)
         _ = try tableBitmap(table, geometry: geometry, paper: .white, dirty: dirty)
         #expect(table.lastDrawnRows == 3..<4)
     }
@@ -307,7 +307,7 @@ import Testing
         let copy = NSMenuItem(title: "", action: #selector(TableView.copy(_:)), keyEquivalent: "")
         func middle(_ row: Int, _ column: Int) -> CGPoint {
             let rect = geometry.rect(of: .init(row: row, column: column))
-            return CGPoint(x: rect.midX, y: rect.midY)
+            return CGPoint(x: rect.midX, y: TableView.gridTop + rect.midY)
         }
 
         // Inside its first cell a drag selects text; past that cell it selects the rectangle to the pointer.
@@ -362,7 +362,7 @@ import Testing
         table.pasteboard = pasteboard
         func middle(_ row: Int, _ column: Int) -> CGPoint {
             let rect = geometry.rect(of: .init(row: row, column: column))
-            return CGPoint(x: rect.midX, y: rect.midY)
+            return CGPoint(x: rect.midX, y: TableView.gridTop + rect.midY)
         }
 
         table.select(from: middle(2, 1), to: middle(1, 0))
@@ -381,6 +381,88 @@ import Testing
         mount.show(MarkdownView(text: rangeTable.replacingOccurrences(of: "| d |", with: "| D |") + "\n| j | k | l |"))
         await mount.layout()
         #expect(table.selectedCells == nil)
+    }
+
+    @Test func copyLineOpensTheCopyMenu() async throws {
+        let mount = TableTestMount(width: 500, height: 400)
+        defer { mount.close() }
+        mount.show(MarkdownView(text: rangeTable))
+        await mount.layout()
+        let table = try #require(onlyTable(in: mount.view))
+        let geometry = try #require(table.geometry)
+        let pasteboard = NSPasteboard.withUniqueName()
+        defer { pasteboard.releaseGlobally() }
+        table.pasteboard = pasteboard
+
+        // A press on the label opens the menu; the grid below starts after the line and its gap.
+        #expect(table.copyLabel == "复制表格")
+        #expect(table.copyLabelRect.contains(CGPoint(x: 4, y: TableView.copyLineHeight / 2)))
+        #expect(!table.copyLabelRect.contains(CGPoint(x: 4, y: TableView.gridTop + 4)))
+        #expect(table.bounds.height == geometry.size.height + TableView.gridTop)
+
+        let whole = table.copyMenu()
+        #expect(whole.items.map(\.title) == ["复制为 Markdown", "复制为表格"])
+        whole.performActionForItem(at: 1)
+        #expect(pasteboard.string(forType: .string) == "H1\tH2\tH3\na\tb\tc\nd\te\tf\ng\th\ti")
+        #expect(table.copyLabel == "已复制")
+
+        // With cells selected the line names them and its menu copies them.
+        func middle(_ row: Int, _ column: Int) -> CGPoint {
+            let rect = geometry.rect(of: .init(row: row, column: column))
+            return CGPoint(x: rect.midX, y: TableView.gridTop + rect.midY)
+        }
+        table.select(from: middle(1, 0), to: middle(2, 1))
+        #expect(table.copyLabel == "复制所选区域")
+        table.copyMenu().performActionForItem(at: 0)
+        #expect(pasteboard.string(forType: .string) == "| a | b |\n| --- | --- |\n| d | e |")
+        let lineMenu = try #require(table.menu(for: rightClick(at: CGPoint(x: 4, y: 8), in: table)))
+        #expect(lineMenu.items.map(\.title) == ["复制为 Markdown", "复制为表格"])
+
+        // The line draws ink in its label and chevron and nowhere else.
+        table.select(from: middle(1, 0), to: middle(1, 0))
+        var environment = EnvironmentValues()
+        environment.colorScheme = .light
+        let paper = ReplyPalette.resolve(Theme.surface0, in: environment)
+        let line = try lineBitmap(table, paper: paper)
+        let bytes = try #require(line.data).assumingMemoryBound(to: UInt8.self)
+        let label = table.copyLabelRect
+        let expectedPaper = try #require(paper.usingColorSpace(.sRGB))
+        var inside = 0
+        var outside = 0
+        for y in 0..<line.height {
+            for x in 0..<line.width {
+                let pixel = bytes + y * line.bytesPerRow + x * 4
+                let ink = abs(Int(pixel[0]) - Int(expectedPaper.redComponent * 255)) > 8
+                    || abs(Int(pixel[2]) - Int(expectedPaper.blueComponent * 255)) > 8
+                guard ink else { continue }
+                if label.contains(CGPoint(x: CGFloat(x) + 0.5, y: CGFloat(y) + 0.5)) { inside += 1 } else { outside += 1 }
+            }
+        }
+        #expect(inside > 20)
+        #expect(outside == 0)
+    }
+
+    /// Pictures of the copy line over a table with cells selected, for the handoff.
+    @Test(arguments: [ColorScheme.light, .dark]) func copyLineAndSelectedCellsPictures(scheme: ColorScheme) async throws {
+        let mount = TableTestMount(width: 520, height: 230)
+        defer { mount.close() }
+        let text = "| Step | Owner | Status |\n| --- | --- | --- |\n| Geometry | Engine | **done** |\n"
+            + "| Cache | Engine | done |\n| View | App | in review |\n| Switch | App | pending |"
+        mount.show(MarkdownView(text: text), scheme: scheme)
+        await mount.layout()
+        let table = try #require(onlyTable(in: mount.view))
+        let geometry = try #require(table.geometry)
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("paseo-tablerest", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let name = scheme == .light ? "light" : "dark"
+        try mount.png().write(to: folder.appendingPathComponent("\(name)-copy-line.png"))
+        let first = geometry.rect(of: .init(row: 1, column: 1))
+        let last = geometry.rect(of: .init(row: 3, column: 2))
+        table.select(from: CGPoint(x: first.midX, y: TableView.gridTop + first.midY),
+                     to: CGPoint(x: last.midX, y: TableView.gridTop + last.midY))
+        try mount.png().write(to: folder.appendingPathComponent("\(name)-selected-cells.png"))
+        print("TABLE COPY LINE PICTURES \(folder.path)")
+        #expect(table.selectedCells == TableCellRange(anchor: .init(row: 1, column: 1), end: .init(row: 3, column: 2)))
     }
 
     private var rangeTable: String {
@@ -411,7 +493,7 @@ import Testing
         let line = try #require(geometry.lines[row * geometry.columns].first)
         let x = CTLineGetOffsetForStringIndex(line.line, index, nil)
         let cell = geometry.rect(of: .init(row: row, column: 0))
-        return CGPoint(x: cell.minX + 12 + x + 0.1, y: cell.midY)
+        return CGPoint(x: cell.minX + 12 + x + 0.1, y: TableView.gridTop + cell.midY)
     }
 
     private func rightClick(at point: CGPoint, in table: TableView) throws -> NSEvent {
@@ -449,6 +531,8 @@ import Testing
                                             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
         context.translateBy(x: 0, y: size.height)
         context.scaleBy(x: 1, y: -1)
+        // The bitmap holds the grid alone, in the geometry's coordinates; the copy line above it falls outside.
+        context.translateBy(x: 0, y: -TableView.gridTop)
         context.setFillColor(paper.cgColor)
         context.fill(table.bounds)
         // Draw through the production view, with a one-point-per-pixel buffer for exact edge samples.
@@ -475,6 +559,24 @@ import Testing
             }
         }
         return points
+    }
+
+    /// The copy line alone, one point per pixel.
+    private func lineBitmap(_ table: TableView, paper: NSColor) throws -> CGContext {
+        let width = Int(table.bounds.width)
+        let height = Int(TableView.copyLineHeight)
+        let space = try #require(CGColorSpace(name: CGColorSpace.sRGB))
+        let context = try #require(CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+                                            space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        context.translateBy(x: 0, y: CGFloat(height))
+        context.scaleBy(x: 1, y: -1)
+        context.setFillColor(paper.cgColor)
+        context.fill(CGRect(x: 0, y: 0, width: width, height: height))
+        NSGraphicsContext.saveGraphicsState()
+        defer { NSGraphicsContext.restoreGraphicsState() }
+        NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: true)
+        table.draw(CGRect(x: 0, y: 0, width: CGFloat(width), height: CGFloat(height)))
+        return context
     }
 
     private func checkPixels(_ bitmap: CGContext, geometry: TableGeometry, palette: ReplyPalette, paper: NSColor) throws {

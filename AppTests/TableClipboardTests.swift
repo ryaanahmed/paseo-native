@@ -57,7 +57,7 @@ import Testing
         let table = try #require(tables.first)
         let geometry = try #require(table.geometry)
         #expect(table.frame.width <= 390)
-        #expect(table.frame.size == geometry.size)
+        #expect(table.frame.size == TableView.size(of: geometry))
         #expect(geometry.rowEdges.count == 4)
         let bitmap = try #require(view.bitmapImageRepForCachingDisplay(in: view.bounds))
         view.cacheDisplay(in: view.bounds, to: bitmap)

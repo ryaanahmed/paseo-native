@@ -222,7 +222,7 @@ struct TableSizeCheck {
         await mounted.settle()
         let table = try #require(tableViews(in: mounted.view).first)
         let drawn = try #require(table.geometry)
-        #expect(table.frame.size == expected.size)
+        #expect(table.frame.size == TableView.size(of: expected))
         #expect(drawn.lines[0][0].line === expected.lines[0][0].line)
         print("TABLEFRAMES prepared mount \(metrics.summary)")
         #expect(metrics.count(of: "tableGeometry") == 0)
@@ -243,7 +243,7 @@ struct TableSizeCheck {
             for table in tables {
                 let geometry = try #require(table.geometry)
                 #expect(abs(table.frame.width - width) <= 1)
-                #expect(table.frame.size == geometry.size)
+                #expect(table.frame.size == TableView.size(of: geometry))
             }
         }
     }
