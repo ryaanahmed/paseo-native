@@ -101,12 +101,13 @@ import SwiftUI
     /// The replies and messages to prepare for this revision of the rows, newest first. It walks back from the
     /// end and stops after eight replies in a row that the cache already holds, so a streamed chunk or
     /// an appended row costs a few lookups, not a walk of the session; at most `preparedLimit` rows.
-    /// `skipLast` leaves a reply that is still streaming to its view.
-    func pending(_ rows: [TimelineRow], skipLast: Bool) -> [Pending] {
+    /// `skipLast` leaves a reply that is still streaming to its view. `whole` walks every row: for rows
+    /// a window is about to add, where the held rows at the end say nothing of those before them.
+    func pending(_ rows: [TimelineRow], skipLast: Bool, whole: Bool = false) -> [Pending] {
         var result: [Pending] = []
         var heldInARow = 0
         var index = rows.count - (skipLast ? 2 : 1)
-        while index >= 0, result.count < preparedLimit, heldInARow < 8 {
+        while index >= 0, result.count < preparedLimit, whole || heldInARow < 8 {
             let row = rows[index]
             index -= 1
             let text: String, reply: Bool
@@ -126,8 +127,8 @@ import SwiftUI
     /// Parses, builds and measures the replies `pending` finds, off the main actor, and keeps them.
     /// Documents need the palette and sizes the reply width, both learnt from the first reply drawn;
     /// until then only the Markdown is prepared.
-    func prepare(_ rows: [TimelineRow], skipLast: Bool) async {
-        let pending = pending(rows, skipLast: skipLast)
+    func prepare(_ rows: [TimelineRow], skipLast: Bool, whole: Bool = false) async {
+        let pending = pending(rows, skipLast: skipLast, whole: whole)
         guard !pending.isEmpty else { return }
         let palette = palette, width = replyWidth
         let work = Task.detached(priority: .utility) {

@@ -140,13 +140,24 @@ import Testing
             // and the session view draws that (the chip). Which step that is depends on when the rest
             // check runs, so the expectation is on the count: one step, no other. A step whose rest
             // extends the mounted window draws the session view for the new slice, at most three times
-            // (the slice, and the hold that keeps the read row in place).
-            let plainUp = up.filter { !$0.extended }, plainDown = down.filter { !$0.extended }
-            #expect(plainUp.filter { $0.sessionBody > 0 }.count <= 1 && plainUp.allSatisfy { $0.sessionBody <= 2 },
-                    "session bodies per step up \(up.map(\.sessionBody))")
-            #expect(plainDown.allSatisfy { $0.sessionBody == 0 }, "session bodies per step down \(down.map(\.sessionBody))")
-            #expect((up + down).filter(\.extended).allSatisfy { $0.sessionBody <= 3 },
-                    "session bodies per extending step \((up + down).filter(\.extended).map(\.sessionBody))")
+            // (the slice, and the hold that keeps the read row in place). The hold runs up to 16
+            // ticks of 16 ms, so it can end in the 100 ms step after the extension: the two steps are
+            // counted together.
+            func plain(_ steps: [Step]) -> [Step] {
+                steps.indices.filter { !steps[$0].extended && ($0 == 0 || !steps[$0 - 1].extended) }.map { steps[$0] }
+            }
+            func extensions(_ steps: [Step]) -> [Int] {
+                steps.indices.filter { steps[$0].extended }.map { i in
+                    steps[i].sessionBody + (i + 1 < steps.count && !steps[i + 1].extended ? steps[i + 1].sessionBody : 0)
+                }
+            }
+            // The test's wheel reports no scroll phases, so when its rest is seen is timing: follow can
+            // turn off on a step back down, or on an extending step. One plain step in all.
+            let plainSteps = plain(up) + plain(down)
+            #expect(plainSteps.filter { $0.sessionBody > 0 }.count <= 1 && plainSteps.allSatisfy { $0.sessionBody <= 2 },
+                    "session bodies per step up \(up.map(\.sessionBody)) down \(down.map(\.sessionBody))")
+            #expect((extensions(up) + extensions(down)).allSatisfy { $0 <= 3 },
+                    "session bodies per extension and the step after it \(extensions(up) + extensions(down))")
             // Replies are parsed, built and measured off the main actor when they arrive, and kept by
             // the session's render cache: a row coming into view, for the first time or again, parses
             // and measures nothing on the main thread.

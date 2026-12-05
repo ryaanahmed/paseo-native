@@ -64,6 +64,27 @@ import Testing
         #expect(folded.itemID(drawing: rows[0].id) == nil)
     }
 
+    /// What a wider window adds, above or below the mounted one, without mounting either.
+    @Test func aWiderWindowsAddedRowsAreTheItemsOutsideTheMountedOne() {
+        let timeline = history(turns: 40)
+        let cache = DisplayItemCache()
+        let items = cache.items(timeline, lastTurnActive: false, collapse: false, separateReasoning: false)
+        #expect(items.count >= 70)
+        let list = cache.list()
+        func rowIDs(_ range: Range<Int>) -> [String] {
+            items[range].compactMap { item -> String? in if case .row(let row, _, _) = item { row.id } else { nil } }
+        }
+        let mounted = TimelineWindow(firstID: list.id(30), count: 20)
+        let earlier = TimelineWindow(firstID: list.id(10), count: 40)
+        let later = TimelineWindow(firstID: list.id(30), count: 40)
+        #expect(cache.rows(addedBy: earlier, to: mounted).map(\.id) == rowIDs(10..<30))
+        #expect(cache.rows(addedBy: later, to: mounted).map(\.id) == rowIDs(50..<70))
+        // Sharing nothing: every row of the new window.
+        let apart = TimelineWindow(firstID: list.id(0), count: 10)
+        #expect(cache.rows(addedBy: apart, to: mounted).map(\.id) == rowIDs(0..<10))
+        #expect(cache.mountedRange == 0..<0, "nothing is mounted by asking")
+    }
+
     @Test func incrementalUpdateMatchesTheFullBuild() {
         var timeline = history(turns: 20)
         var seq = 80

@@ -344,6 +344,20 @@ extension DisplayItem {
         return remembered.index
     }
 
+    /// The rows `next`'s items draw as rows of their own that `current` does not mount, read without
+    /// mounting either: what is prepared before a wider window is mounted. At most the items `next`
+    /// adds are walked.
+    func rows(addedBy next: TimelineWindow, to current: TimelineWindow) -> [TimelineRow] {
+        let list = list(), all = 0..<items.count
+        let wider = next.range(in: list).clamped(to: all)
+        let mounted = current.range(in: list).clamped(to: all)
+        let above = wider.lowerBound..<max(wider.lowerBound, min(wider.upperBound, mounted.lowerBound))
+        let below = max(above.upperBound, min(wider.upperBound, mounted.upperBound))..<wider.upperBound
+        return (items[above] + items[below]).compactMap { item -> TimelineRow? in
+            if case .row(let row, _, _) = item { row } else { nil }
+        }
+    }
+
     /// The slice of the items `window` selects, remade only when the items or the window changed.
     func mounted(_ window: TimelineWindow) -> [DisplayItem] {
         if generation == mountedGeneration, window == mountedWindow { return mountedItems }

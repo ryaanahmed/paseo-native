@@ -111,29 +111,40 @@ struct AgentView: View {
                            collapse: collapseTurns, separateReasoning: autoExpandReasoning)
     }
 
-    /// Replaces the mounted window under the reader and holds the row they read where it was.
-    private func changeWindow(to next: TimelineWindow) {
+    /// Prepares the rows `next` mounts off the main actor, then replaces the mounted window under
+    /// the reader and holds the row they read where it was, so the rows it adds parse and measure
+    /// nothing as they are drawn. Cancelled with the rest check that asked for it, before anything
+    /// changes. A window extends only where a scroll came to rest near its edge, away from the
+    /// newest item, so follow is off after it: left on, the follow check that runs when the hold
+    /// ends scrolled the list to the bottom.
+    private func changeWindow(to next: TimelineWindow) async {
+        let from = reading.window
+        await displayCache.renders.prepare(displayCache.rows(addedBy: next, to: from),
+                                           skipLast: agent?.status == .running && next.attached, whole: true)
+        guard !Task.isCancelled, reading.historyWindow == nil, reading.window == from, pendingHold == nil else { return }
         let anchor = viewport.anchor
+        if atBottom { atBottom = false }
         reading.window = next
         if let anchor { pendingHold = TimelineHold(anchor: anchor, reason: .windowChange) }
     }
 
     /// 60 more items above the mounted window. Within a page of the first loaded item, the daemon
     /// is also asked for the page before it.
-    private func extendEarlier() {
+    private func extendEarlier() async {
         guard reading.historyWindow == nil, pendingHold == nil else { return }
         liveItems()
-        let list = displayCache.list()
-        if let next = reading.window.extendedEarlier(in: list) { changeWindow(to: next) }
-        if reading.window.range(in: list).lowerBound < TimelineWindow.page { loadOlderPage() }
+        if let next = reading.window.extendedEarlier(in: displayCache.list()) { await changeWindow(to: next) }
+        guard !Task.isCancelled else { return }
+        liveItems()
+        if reading.window.range(in: displayCache.list()).lowerBound < TimelineWindow.page { loadOlderPage() }
     }
 
     /// 60 more items below the mounted window; it attaches when it reaches the newest item.
-    private func extendLater() {
+    private func extendLater() async {
         guard reading.historyWindow == nil, pendingHold == nil else { return }
         liveItems()
         guard let next = reading.window.extendedLater(in: displayCache.list()) else { return }
-        changeWindow(to: next)
+        await changeWindow(to: next)
     }
 
     /// One older page at a time. It lands above the mounted window, which is keyed by its first
@@ -145,24 +156,33 @@ struct AgentView: View {
         Task {
             await host.loadOlder(agentId)
             loadingOlder = false
-            edgeCheck()
+            await edgeCheck()
         }
     }
 
     /// A scroll came to rest: within `edgeMargin` items of the mounted window's top or bottom, the
     /// window extends on that side. By item count, not offset, so the stack's height estimates do not
     /// enter it; it walks at most the mounted items.
-    private func edgeCheck() {
+    private func edgeCheck() async {
         guard reading.historyWindow == nil, pendingHold == nil else { return }
         liveItems()
         let mounted = displayCache.mounted(reading.window)
         guard !mounted.isEmpty else { return }
         if let top = viewport.anchor?.id, let index = mounted.firstIndex(where: { $0.id == top }),
            index < TimelineWindow.edgeMargin {
-            extendEarlier()
+            await extendEarlier()
         } else if let bottom = viewport.lastVisible, let index = mounted.lastIndex(where: { $0.id == bottom }),
                   index >= mounted.count - TimelineWindow.edgeMargin {
-            extendLater()
+            await extendLater()
+        }
+    }
+
+    /// An edge button's extension, in the rest check's place: a scroll that starts cancels it, as
+    /// does the view going.
+    private func extendFromButton(earlier: Bool) {
+        viewport.restCheck?.cancel()
+        viewport.restCheck = Task {
+            if earlier { await extendEarlier() } else { await extendLater() }
         }
     }
 
@@ -171,7 +191,7 @@ struct AgentView: View {
         viewport.restCheck?.cancel()
         viewport.restCheck = Task {
             do { try await Task.sleep(for: .milliseconds(64)) } catch { return }
-            edgeCheck()
+            await edgeCheck()
         }
     }
 
@@ -588,7 +608,7 @@ struct AgentView: View {
                     }
                     if live, mountedRange.lowerBound > 0 || timeline?.hasOlder == true {
                         if loadingOlder && mountedRange.lowerBound == 0 { ProgressView().frame(maxWidth: .infinity) }
-                        else { Button("加载更早", action: extendEarlier).frame(maxWidth: .infinity) }
+                        else { Button("加载更早") { extendFromButton(earlier: true) }.frame(maxWidth: .infinity) }
                     }
                     if let window = reading.historyWindow {
                         HStack {
@@ -632,7 +652,7 @@ struct AgentView: View {
                     // reader asks for it or returns to latest.
                     if live, !attached {
                         HStack {
-                            if mountedRange.upperBound < all.count { Button("加载更多", action: extendLater) }
+                            if mountedRange.upperBound < all.count { Button("加载更多") { extendFromButton(earlier: false) } }
                             Spacer()
                             Button("返回最新消息") { returnToLatest() }
                         }

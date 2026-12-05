@@ -78,7 +78,8 @@ struct TimelineHold: Equatable {
     var offset: CGFloat = 0
     var height: CGFloat = 0
     var contentHeight: CGFloat = 0
-    /// The edge check a scroll's rest schedules; one at a time, cancelled when the view goes.
+    /// The edge check a scroll's rest schedules, or an edge button's extension; one at a time,
+    /// cancelled by a scroll that starts and when the view goes.
     var restCheck: Task<Void, Never>?
     /// A display item's index on the route on screen, set once by the session view. A landing asks
     /// it where a target with no frame lies from the rows on screen.

@@ -120,6 +120,18 @@ import Testing
         #expect(size.height > 100)
     }
 
+    /// Rows a window is about to add are walked whole: eight held replies at their end say nothing
+    /// of those before them.
+    @Test func pendingWalksEveryRowWhenAsked() async throws {
+        let cache = TimelineRenderCache()
+        cache.palette = ReplyPalette.current(for: environment)
+        cache.replyWidth = 600
+        let rows = timeline((0..<40).map { "Reply \($0) with **bold** text." }).rows
+        await cache.prepare(Array(rows.suffix(10)), skipLast: false)
+        #expect(cache.pending(rows, skipLast: false).isEmpty, "the end is held, so the walk stops there")
+        #expect(cache.pending(rows, skipLast: false, whole: true).count == 30)
+    }
+
     /// The replies to prepare are found from the end: all of them the first time (up to the limit),
     /// then only what arrived, after a few lookups of replies already held.
     @Test func pendingRepliesAreTheNewOnesFromTheEnd() async throws {
