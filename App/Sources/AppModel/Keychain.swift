@@ -13,13 +13,15 @@ enum Keychain {
         return AppBuild.isDevelopment ? productionService + ".dev" : productionService
     }
 
-    static func load(_ account: String) -> Data? {
+    static func load(_ account: String, launch: StallRecorder? = nil) -> Data? {
+        launch?.launch(.keychainLoad)
+        defer { launch?.keychainLoaded() }
         guard let service else { return testItems.withLock { $0[account] } }
-        if let data = read(account, service: service) { return data }
+        if let data = read(account, service: service, launch: launch) { return data }
         // Seed the normal host list locally once; never seed test accounts or write the production item.
         let marker = "dev.hostsSeeded"
         if AppBuild.isDevelopment, account == "hosts.v1", !AppDefaults.store.bool(forKey: marker),
-           let data = read(account, service: productionService) {
+           let data = read(account, service: productionService, launch: launch) {
             save(data, account: account)
             AppDefaults.store.set(true, forKey: marker)
             return data
@@ -27,12 +29,16 @@ enum Keychain {
         return nil
     }
 
-    private static func read(_ account: String, service: String) -> Data? {
+    static func read(_ account: String, service: String, launch: StallRecorder?,
+                     copyMatching: (CFDictionary, UnsafeMutablePointer<CFTypeRef?>?) -> OSStatus = SecItemCopyMatching) -> Data? {
         var query = baseQuery(account, service: service)
         query[kSecReturnData as String] = true
         query[kSecMatchLimit as String] = kSecMatchLimitOne
         var out: CFTypeRef?
-        guard SecItemCopyMatching(query as CFDictionary, &out) == errSecSuccess else { return nil }
+        launch?.launch(.keychainRead)
+        let status = copyMatching(query as CFDictionary, &out)
+        launch?.launch(.keychainReadDone)
+        guard status == errSecSuccess else { return nil }
         return out as? Data
     }
 

@@ -285,9 +285,9 @@ import Testing
         let (started, signal) = AsyncStream<Void>.makeStream()
         let (resume, release) = AsyncStream<Void>.makeStream()
         let reduce = host.reduceTimelinePage
-        host.reduceTimelinePage = { [weak host] timeline, page, edits in
+        host.reduceTimelinePage = { [weak host] timeline, page, edits, open in
             host?.reduceTimelinePage = reduce
-            let result = await reduce(timeline, page, edits)
+            let result = await reduce(timeline, page, edits, open)
             signal.finish()
             for await _ in resume {}
             return result

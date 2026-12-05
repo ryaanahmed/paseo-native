@@ -312,9 +312,11 @@ public final class HostStore: Identifiable {
     @ObservationIgnored private var streamBuffer: [String: [JSONValue]] = [:]
     @ObservationIgnored private var catchingUp: [String: TimelineLoad] = [:]
     @ObservationIgnored private var reducingStreams: [String: TimelineStreamBatch] = [:]
-    @ObservationIgnored var reduceTimelinePage: @MainActor (AgentTimeline, JSONValue, [AgentTimeline.LocalEdit]) async -> AgentTimeline = { base, page, edits in
+    @ObservationIgnored var reduceTimelinePage: @MainActor (AgentTimeline, JSONValue, [AgentTimeline.LocalEdit], SessionOpenPhases.Request?) async -> AgentTimeline = { base, page, edits, open in
         await Task.detached(priority: .userInitiated) {
-            base.applyingPage(page, after: edits)
+            let reduced = base.applyingPage(page, after: edits)
+            if let open { SessionOpenPhases.reduced(open) }
+            return reduced
         }.value
     }
     @ObservationIgnored private var focusedAgentId: String?
@@ -1118,18 +1120,22 @@ public final class HostStore: Identifiable {
         let startEnd = timeline.endSeq
         var pages = 0
         var params: [String: JSONValue] = ["agentId": .string(agentId), "projection": "projected"]
+        let kind: SessionOpenPhases.Kind
         if !full, let cursor = timeline.endCursor {
+            kind = .afterCursor
             params["direction"] = "after"
             params["cursor"] = cursor
         } else {
+            kind = full ? .full : .coldTail
             params["direction"] = "tail"
             params["limit"] = full ? 0 : 40
             if !full, serverInfo?.hasFeature("wholeTurnTimeline") == true { params["wholeTurns"] = true }
         }
+        let open = SessionOpenPhases.request(host: id, agent: agentId, kind: kind)
         do {
             for _ in 0..<50 {
                 SessionSwitchTrace.mark(agentId, "fetchStart")
-                let r = try await c.request("fetch_agent_timeline_request", params, timeout: .seconds(full ? 120 : 60))
+                let r = try await c.request("fetch_agent_timeline_request", params, timeout: .seconds(full ? 120 : 60), open: open)
                 SessionSwitchTrace.mark(agentId, "fetchReturned")
                 guard connection === c, !Task.isCancelled, catchingUp[agentId] === load else { return }
                 guard let p = r["payload"] else { break }
@@ -1143,7 +1149,7 @@ public final class HostStore: Identifiable {
                 // Applying them before the page lets history confirm an optimistic row.
                 while true {
                     let edits = load.localEdits
-                    let reduced = await reduceTimelinePage(timeline, p, edits)
+                    let reduced = await reduceTimelinePage(timeline, p, edits, open)
                     guard connection === c, !Task.isCancelled, catchingUp[agentId] === load else { return }
                     let arrivals = (streamBuffer[agentId] ?? []).dropFirst(bufferedBeforeBuild)
                     if let latest = arrivals.last(where: { $0["seq"]?.doubleValue != nil && $0["epoch"]?.stringValue != nil }),
@@ -1173,6 +1179,7 @@ public final class HostStore: Identifiable {
         }
         timelines.setLoadError(nil, for: agentId)
         timelines[agentId] = timeline
+        if let open { SessionOpenPhases.published(open, revision: timeline.revision) }
         SessionSwitchTrace.mark(agentId, "historyPublished", detail: "rows=\(timeline.rows.count) pages=\(pages)")
         let buffered = streamBuffer.removeValue(forKey: agentId) ?? []
         // 回放已进入同步后的时间线；否则 applyStream 会把它们再次放回缓冲区。

@@ -2,6 +2,12 @@ import PaseoKit
 import SwiftUI
 
 struct RootView: View {
+    private let stallRecorder: StallRecorder
+
+    init(stallRecorder: StallRecorder = .shared) {
+        self.stallRecorder = stallRecorder
+    }
+
     @Environment(AppModel.self) private var model
     @State private var columns: NavigationSplitViewVisibility = .all
     /// iPhone: the split view collapses to one column; choosing something shows the content column.
@@ -86,6 +92,10 @@ struct RootView: View {
         }
         #if os(macOS)
         .frame(minWidth: 900, minHeight: 600)
+        // A nonzero layout here is the first root size SwiftUI delivered.
+        .onGeometryChange(for: Bool.self) { $0.size.width > 0 && $0.size.height > 0 } action: { laidOut in
+            if laidOut { stallRecorder.launch(.rootLayout) }
+        }
         // Single-key navigation: this window's keys go through the app's key monitor.
         .background { NavKeyWindowReader(model: model) }
         #endif

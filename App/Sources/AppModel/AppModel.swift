@@ -488,7 +488,8 @@ final class AppModel {
     }
     #endif
 
-    init() {
+    init(launch: StallRecorder = .shared) {
+        defer { launch.launch(.modelBuilt) }
         #if DEBUG && PASEO_REPLAY
         if let replay = DebugStreamReplay.loadIfRequested() {
             clientId = "isolated-replay"
@@ -511,9 +512,12 @@ final class AppModel {
             clientId = "cid_" + UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
             AppDefaults.store.set(clientId, forKey: "clientId")
         }
-        if let data = Keychain.load(Self.hostsKey), let stored = try? JSONDecoder().decode([StoredHost].self, from: data) {
+        launch.launch(.hosts)
+        let storedHosts = Keychain.load(Self.hostsKey, launch: launch)
+        if let storedHosts, let stored = try? JSONDecoder().decode([StoredHost].self, from: storedHosts) {
             hosts = stored.map { makeStore($0.offer, label: $0.label) }
         }
+        launch.launch(.hostsLoaded)
         #if DEBUG
         // Development: seed a machine from the environment so the link never has to be typed or shown.
         if !AppDefaults.isTesting, let link = ProcessInfo.processInfo.environment["PASEO_PAIRING"], !link.isEmpty,
@@ -1019,14 +1023,24 @@ final class AppModel {
 
     /// Opens a sidebar row: a workspace opens on its last selected tab (official), a session without one opens directly.
     func openRow(_ ref: AgentRef) {
+        markSessionOpen(ref)
         SessionSwitchTrace.begin(ref.agentId, cachedRows: host(ref.serverId)?.timelines[ref.agentId]?.rows.count ?? 0)
         defer { SessionSwitchTrace.mark(ref.agentId, "navigationSet") }
         // iPhone: the sidebar is its own page, so tapping the row already shown must still go back to it.
         revealDetail += 1
-        guard let w = workspace(of: ref) else { open(ref); return }
+        guard let w = workspace(of: ref) else { open(ref, recordOpen: false); return }
         let ws = WorkspaceRef(serverId: ref.serverId, workspaceId: w.id)
         if currentWorkspace == ws { return }
-        if let tab = tabState[key(ws)]?.selected, tabs(ws).contains(tab) { select(tab, in: ws) } else { open(ref) }
+        if let tab = tabState[key(ws)]?.selected, tabs(ws).contains(tab) {
+            if case .agent(let agent) = tab {
+                if agent != ref.agentId { SessionOpenPhases.retarget(host: ref.serverId, agent: agent) }
+            } else {
+                SessionOpenPhases.retarget(host: ref.serverId, agent: nil)
+            }
+            select(tab, in: ws, recordOpen: false)
+        } else {
+            open(ref, recordOpen: false)
+        }
     }
 
     private func matchesLabels(_ a: Agent, in h: HostStore) -> Bool {
@@ -1094,6 +1108,16 @@ final class AppModel {
     }
 
     func open(_ ref: AgentRef) {
+        open(ref, recordOpen: true)
+    }
+
+    private func markSessionOpen(_ ref: AgentRef) {
+        let click = SuspendingClock.now
+        SessionOpenPhases.begin(host: ref.serverId, agent: ref.agentId, at: click, footprintMB: SessionOpenPhases.footprintMB())
+    }
+
+    private func open(_ ref: AgentRef, recordOpen: Bool) {
+        if recordOpen { markSessionOpen(ref) }
         navigating {
             if let w = workspace(of: ref) {
                 let ws = WorkspaceRef(serverId: ref.serverId, workspaceId: w.id)
@@ -1299,6 +1323,11 @@ final class AppModel {
     }
 
     func select(_ tab: WorkspaceTab, in ws: WorkspaceRef) {
+        select(tab, in: ws, recordOpen: true)
+    }
+
+    private func select(_ tab: WorkspaceTab, in ws: WorkspaceRef, recordOpen: Bool) {
+        if recordOpen, case .agent(let id) = tab { markSessionOpen(AgentRef(serverId: ws.serverId, agentId: id)) }
         navigating {
             var state = tabState[key(ws)] ?? WorkspaceTabState()
             if !state.order.contains(tab) { state.order = tabs(ws).filter { $0 != tab } + [tab] }

@@ -319,16 +319,18 @@ struct AgentView: View {
     }
 
     /// Find and the outline work on the whole history.
-    private func ensureFullHistory() {
+    private func ensureFullHistory(reopening: Bool = false) {
         guard timeline?.hasOlder == true, !loadingAll else { return }
+        let open = reopening ? SessionOpenPhases.requestFullHistory(host: host.id, agent: agentId) : nil
         loadingAll = true
         historyTask?.cancel()
         historyTask = Task {
             defer { loadingAll = false }
             do {
-                let snapshot = try await host.fetchTimelineHistory(agentId)
+                let snapshot = try await host.fetchTimelineHistory(agentId, open: open)
                 guard !Task.isCancelled else { return }
                 history = snapshot
+                if let open { SessionOpenPhases.published(open, revision: displayedTimeline?.revision ?? 0) }
             } catch {
                 if !Task.isCancelled { actionError = String(localized: "加载历史失败：\(error)", bundle: AppBuild.resources) }
             }
@@ -534,11 +536,17 @@ struct AgentView: View {
         #if DEBUG
         let _ = TimelineScrollMetrics.active?.count("sessionBody")
         #endif
+        let live = reading.historyWindow == nil
+        let openDisplay: SessionOpenPhases.Display? = if let shown = displayedTimeline, shown.isLoaded {
+            SessionOpenPhases.display(host: host.id, agent: agentId, revision: shown.revision)
+        } else {
+            nil
+        }
         let all = allDisplayItems
         StallRecorder.shared.noteTimeline(session: agentId, displayItems: all.count, followingBottom: atBottom)
         // The live route mounts the window's slice; the frozen history window is bounded already.
-        let live = reading.historyWindow == nil
         let items = live ? displayCache.mounted(reading.window) : all
+        if let openDisplay { SessionOpenPhases.displayed(openDisplay) }
         let mountedRange = displayCache.mountedRange
         let attached = live && reading.window.attached
         let reader = env?.fileReader
@@ -685,7 +693,13 @@ struct AgentView: View {
                 }
             }
             // Records where the list is for the scroller's tasks; writes no view state and issues no scroll.
-            .onScrollGeometryChange(for: TimelineFollowGeometry.self) { TimelineFollowGeometry($0) } action: { _, geometry in
+            .onScrollGeometryChange(for: TimelineFollowGeometry.self) {
+                TimelineFollowGeometry($0, openDisplay: openDisplay)
+            } action: { _, geometry in
+                if let display = geometry.openDisplay, geometry.viewport > 0, viewport.openGeometry != display {
+                    viewport.openGeometry = display
+                    SessionOpenPhases.geometry(display)
+                }
                 if SessionSwitchTrace.enabled, displayedTimeline?.isLoaded == true, geometry.viewport > 0 {
                     SessionSwitchTrace.mark(agentId, "contentGeometry", detail: "rows=\(displayedTimeline?.rows.count ?? 0) available=\(all.count)")
                     let generation = SessionSwitchTrace.generation(for: agentId)
@@ -775,7 +789,7 @@ struct AgentView: View {
             links.model = model
             host.openTimeline(agentId)
             host.clearAttention(agentId)
-            if reading.historyWindow != nil { ensureFullHistory() }
+            if reading.historyWindow != nil { ensureFullHistory(reopening: true) }
         }
         .onDisappear {
             model.keyboard.hideTimeline(AgentRef(serverId: host.id, agentId: agentId), scrolls: keyScrolls)
