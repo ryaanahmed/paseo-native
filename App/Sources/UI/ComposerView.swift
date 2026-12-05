@@ -56,6 +56,15 @@ enum SendBehavior: String, CaseIterable {
 }
 
 struct ComposerView: View {
+    /// The stop button's tooltip: Esc is its key only on iPhone and iPad.
+    static var stopHelp: String {
+        #if os(macOS)
+        String(localized: "中断", bundle: AppBuild.resources)
+        #else
+        String(localized: "中断（Esc）", bundle: AppBuild.resources)
+        #endif
+    }
+
     @Environment(AppModel.self) private var model
     let host: HostStore
     let agentId: String
@@ -104,16 +113,20 @@ struct ComposerView: View {
                 if hasContent {
                     RoundButton(systemImage: "arrow.up", busy: sending, help: running ? behavior.label : String(localized: "发送", bundle: AppBuild.resources)) { send() }
                 } else if running {
-                    RoundButton(systemImage: "stop.fill", busy: false, help: String(localized: "中断（Esc）", bundle: AppBuild.resources)) { Task { try? await host.cancel(agentId) } }
+                    RoundButton(systemImage: "stop.fill", busy: false, help: Self.stopHelp) { Task { try? await host.cancel(agentId) } }
                 }
             } onSubmit: { send() }
         }
         .phoneFeedback(.impact(weight: .light), trigger: sentCount)
+        #if !os(macOS)
+        // A hardware keyboard's Esc interrupts a running turn on iPhone and iPad. On the Mac Esc never interrupts:
+        // it closes the completion list or leaves the composer, and the stop button interrupts.
         .onKeyPress(.escape) {
             guard running, !inputMethodComposing() else { return .ignored }
             Task { try? await host.cancel(agentId) }
             return .handled
         }
+        #endif
         .onAppear {
             #if os(macOS)
             // Only on the Mac: on iPhone and iPad focusing would throw the keyboard over half the screen.

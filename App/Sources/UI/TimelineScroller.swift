@@ -13,6 +13,29 @@ struct TimelineScrollRequests {
     /// A row to bring to a distance from the top: a jump's target, a saved position, or the row
     /// being read when the mounted window changes.
     @Binding var pendingHold: TimelineHold?
+    /// Moves asked for from the keyboard: by a distance, or to the top.
+    var keyScrolls: TimelineKeyScrolls? = nil
+}
+
+/// Scrolls the keyboard asks of one session's timeline. Made once per session view and observed by its scroller,
+/// so a request redraws the scroller alone. The bottom is not here: the jump to the newest message, which also
+/// turns following back on, is `ScrollToBottomRequests`.
+@Observable @MainActor final class TimelineKeyScrolls {
+    enum Move: Equatable {
+        /// Points down the timeline; negative is up.
+        case points(CGFloat)
+        /// A fraction of the visible height down the timeline; negative is up.
+        case pages(CGFloat)
+        case top
+    }
+
+    private(set) var serial = 0
+    private(set) var move = Move.top
+
+    func request(_ move: Move) {
+        self.move = move
+        serial += 1
+    }
 }
 
 /// The session timeline's scroll view and the position it binds.
@@ -68,6 +91,8 @@ struct TimelineScroller<Content: View>: View {
                 position = ScrollPosition(idType: String.self)
                 requests.pendingHold = nil
             }
+            // One scroll per key press, from the press; never from a geometry callback.
+            .onChange(of: requests.keyScrolls?.serial) { performKeyScroll() }
     }
 }
 
@@ -130,5 +155,25 @@ extension TimelineScroller {
         TimelineFollowCounters.scrolls += 1
         TimelineFollowCounters.note(reason)
         #endif
+    }
+
+    /// Moves by the keyboard's request from where the list is now, within the content. A move up leaves the bottom,
+    /// so following stops, as when the person scrolls up; a move that reaches the bottom follows again.
+    private func performKeyScroll() {
+        guard let keys = requests.keyScrolls, viewport.height > 0 else { return }
+        let last = max(0, viewport.contentHeight - viewport.height)
+        let target: CGFloat
+        switch keys.move {
+        case .top: target = 0
+        case .points(let distance): target = min(max(0, viewport.offset + distance), last)
+        case .pages(let fraction): target = min(max(0, viewport.offset + fraction * viewport.height), last)
+        }
+        let following = last - target < TimelineFollowGeometry.tolerance
+        if requests.following != following { requests.following = following }
+        #if DEBUG
+        TimelineFollowCounters.scrolls += 1
+        #endif
+        StallRecorder.shared.programmaticScroll()
+        if keys.move == .top { position.scrollTo(edge: .top) } else { position.scrollTo(y: target) }
     }
 }

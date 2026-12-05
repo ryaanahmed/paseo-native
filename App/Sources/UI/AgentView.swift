@@ -40,6 +40,8 @@ struct AgentView: View {
     /// Counts jumps to the bottom (open, send, the chip, back to latest); each is one scroll.
     @State private var bottomJumps = 0
     @State private var bottomRequests = ScrollToBottomRequests()
+    /// Scrolls asked for from the keyboard; made once, so the scroller observes one object.
+    @State private var keyScrolls = TimelineKeyScrolls()
     @State private var displayCache: DisplayItemCache
     /// The history window's display items. Apart from the live cache, so opening the history window
     /// and returning from it rebuild neither: the live cache stays valid for the live timeline and
@@ -545,7 +547,7 @@ struct AgentView: View {
                                           detail: detail, separateReasoning: autoExpandReasoning, scope: reader?.cacheScope)
         let scrollRequests = TimelineScrollRequests(
             following: $atBottom, followEnabled: followEnabled, bottomJumps: bottomJumps,
-            revision: displayedTimeline?.revision, pendingHold: $pendingHold)
+            revision: displayedTimeline?.revision, pendingHold: $pendingHold, keyScrolls: keyScrolls)
         return VStack(spacing: 0) {
             TimelineScroller(initialPosition: initialScrollPosition, requests: scrollRequests, viewport: viewport) {
                 LazyVStack(alignment: .leading, spacing: 14) {
@@ -754,6 +756,8 @@ struct AgentView: View {
         }
         .onAppear {
             SessionSwitchTrace.mark(agentId, "appear")
+            model.keyboard.showTimeline(AgentRef(serverId: host.id, agentId: agentId),
+                                        TimelineKeyTarget(scrolls: keyScrolls, bottom: bottomRequests))
             viewport.itemIndex = itemIndexOnScreen()
             if pendingHold == nil { returnToLatest() }
             if let anchor = restoreAnchor {
@@ -774,6 +778,7 @@ struct AgentView: View {
             if reading.historyWindow != nil { ensureFullHistory() }
         }
         .onDisappear {
+            model.keyboard.hideTimeline(AgentRef(serverId: host.id, agentId: agentId), scrolls: keyScrolls)
             reading.atBottom = atBottom && reading.historyWindow == nil
             reading.hasPosition = true
             reading.anchor = viewport.savedAnchor

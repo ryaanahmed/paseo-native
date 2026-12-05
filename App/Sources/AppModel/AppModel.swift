@@ -262,6 +262,8 @@ final class AppModel {
     var inboxGroups = InboxGroups()
     /// The seats' readout, from the same plugin as the inbox.
     let seats = SeatsModel()
+    /// Where the Mac's single-key navigation is: the focused pane and each list's highlighted row.
+    let keyboard = KeyboardNavigation()
     /// The Seats page's blocks, derived by `followSeatsPage()` while the page is on screen.
     var seatsPage = SeatsPageContent()
     /// The inbox loop is waiting for a host to list the plugin.

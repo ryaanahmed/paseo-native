@@ -359,7 +359,39 @@ struct ShortcutsHelpView: View {
         return items
     }()
 
-    private static let groups: [(String, [(String, String)])] = [
+    /// The single keys that work outside text fields; the Mac only.
+    private static let navigation: [(String, [(String, String)])] = {
+        #if os(macOS)
+        return [(String(localized: "Outside text fields", bundle: AppBuild.resources), [
+            ("i", String(localized: "Open the Inbox", bundle: AppBuild.resources)),
+            ("s", String(localized: "Open the Seats page", bundle: AppBuild.resources)),
+            ("j / k  ↓ / ↑", String(localized: "Next / previous row; in a session, scroll a few lines", bundle: AppBuild.resources)),
+            ("↩", String(localized: "Open the highlighted row", bundle: AppBuild.resources)),
+            ("h / l", String(localized: "Move the keys to the sidebar / the main pane", bundle: AppBuild.resources)),
+            ("J / K", String(localized: "Open the next / previous session with something new", bundle: AppBuild.resources)),
+            (".", String(localized: "Repeat the last J or K", bundle: AppBuild.resources)),
+            ("r", String(localized: "Reply: the session's composer or the card's reply box", bundle: AppBuild.resources)),
+            ("g / G", String(localized: "Top / bottom of the main pane", bundle: AppBuild.resources)),
+            ("⌃D / ⌃U", String(localized: "Half a page down / up", bundle: AppBuild.resources)),
+            ("⌃F / ⌃B", String(localized: "A page down / up", bundle: AppBuild.resources)),
+            ("Esc", String(localized: "Leave a text field", bundle: AppBuild.resources)),
+            ("?", String(localized: "This list", bundle: AppBuild.resources)),
+        ])]
+        #else
+        return []
+        #endif
+    }()
+
+    /// Esc in the composer: on the Mac it closes the completion list or leaves the composer and never interrupts.
+    private static var composerEscape: (String, String) {
+        #if os(macOS)
+        ("Esc", String(localized: "Close the completion list, or leave the composer", bundle: AppBuild.resources))
+        #else
+        ("Esc", String(localized: "中断当前回合", bundle: AppBuild.resources))
+        #endif
+    }
+
+    private static let groups: [(String, [(String, String)])] = navigation + [
         (String(localized: "全局", bundle: AppBuild.resources), [("⌘K", String(localized: "命令面板", bundle: AppBuild.resources)), ("⌘P", String(localized: "搜索当前工作区的文件", bundle: AppBuild.resources)), ("⌘N", String(localized: "新聊天", bundle: AppBuild.resources)), ("⌘O", String(localized: "在当前工作区新建会话", bundle: AppBuild.resources)), ("⌘,", String(localized: "设置", bundle: AppBuild.resources)),
                   ("⌘B", String(localized: "显示/隐藏侧栏", bundle: AppBuild.resources)), ("⌘E", String(localized: "显示/隐藏右栏（改动与文件）", bundle: AppBuild.resources)), ("⌥⌘T", String(localized: "切换主题", bundle: AppBuild.resources)), ("⌘/", String(localized: "键盘快捷键", bundle: AppBuild.resources))]),
         (String(localized: "前往", bundle: AppBuild.resources), goTo),
@@ -368,7 +400,7 @@ struct ShortcutsHelpView: View {
         (String(localized: "会话", bundle: AppBuild.resources), [("⌘L", String(localized: "聚焦输入框", bundle: AppBuild.resources)), ("⌘F", String(localized: "在会话中查找", bundle: AppBuild.resources)), ("⇧⌘O", String(localized: "提问大纲", bundle: AppBuild.resources)), ("⇧⌘R", String(localized: "重命名", bundle: AppBuild.resources)),
                   ("⇧⌘⌫", String(localized: "归档", bundle: AppBuild.resources)), ("⇧⌘P", String(localized: "置顶/取消置顶工作区", bundle: AppBuild.resources))]),
         (String(localized: "输入框", bundle: AppBuild.resources), [("↩", String(localized: "发送", bundle: AppBuild.resources)), ("⇧↩", String(localized: "换行", bundle: AppBuild.resources)), ("⌘↩", String(localized: "换一种方式发送（排队 ↔ 立即）", bundle: AppBuild.resources)), ("↑", String(localized: "空输入框时调出上一条消息", bundle: AppBuild.resources)),
-                   ("⇧⇥", String(localized: "切换权限模式", bundle: AppBuild.resources)), ("Esc", String(localized: "中断当前回合", bundle: AppBuild.resources))]),
+                   ("⇧⇥", String(localized: "切换权限模式", bundle: AppBuild.resources)), composerEscape]),
     ]
 
     var body: some View {

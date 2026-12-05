@@ -86,6 +86,8 @@ struct RootView: View {
         }
         #if os(macOS)
         .frame(minWidth: 900, minHeight: 600)
+        // Single-key navigation: this window's keys go through the app's key monitor.
+        .background { NavKeyWindowReader(model: model) }
         #endif
     }
 
@@ -96,8 +98,9 @@ struct RootView: View {
         #if os(macOS)
         MacPanes(sidebarShown: columns != .detailOnly) {
             SidebarView(showSettings: $showSettings, showAddHost: $showAddHost)
+                .overlay(alignment: .top) { NavPaneEdge(pane: .sidebar) }
         } main: {
-            mainPane
+            mainPane.overlay(alignment: .top) { NavPaneEdge(pane: .main) }
         }
         .toolbar {
             ToolbarItem(placement: .navigation) {
@@ -298,7 +301,8 @@ private struct MacPanes<Sidebar: View, Main: View>: View {
     let sidebarShown: Bool
     @ViewBuilder let sidebar: Sidebar
     @ViewBuilder let main: Main
-    @State private var sidebarWidth: Double = 300
+    /// Remembered between launches, as the right panel's width is.
+    @AppStorage("sidebar.width", store: AppDefaults.store) private var sidebarWidth: Double = 300
 
     var body: some View {
         VStack(spacing: 0) {
