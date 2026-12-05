@@ -53,6 +53,8 @@ private let behaviourTable = """
     /// Light cells draw pixel for pixel as full cells: underlined file and command links, emoji, Chinese, bold,
     /// italic, code, and the web-link cells beside them, at two widths.
     @Test(arguments: [CGFloat(760), 480]) func lightCellsDrawTheSame(width: CGFloat) async throws {
+        MarkdownView.useTableGrid = true
+        defer { MarkdownView.useTableGrid = false }
         for (name, text) in [("links", behaviourTable), ("fixture", tableFrameFixture())] {
             defer { MarkdownView.fullTableCells = false }
             MarkdownView.fullTableCells = true

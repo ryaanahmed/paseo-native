@@ -113,6 +113,8 @@ private func milliseconds(_ duration: Duration) -> String {
     /// An 8-column table streamed from 1 to 59 body rows: each appended row runs the bodies of its own
     /// cells and no others, and the sizes asked per row stay the same at row 59 as at row 5.
     @Test func appendedRowRunsAndMeasuresOnlyItsCells() async throws {
+        MarkdownView.useTableGrid = true
+        defer { MarkdownView.useTableGrid = false }
         let columns = 8
         let reply = TableReply(table(columns: columns, rows: 1))
         let mounted = Mounted(TableReplyView(reply: reply), width: 812, height: 700)
@@ -146,6 +148,8 @@ private func milliseconds(_ duration: Duration) -> String {
     /// header and a body row, and a new font size draws exactly as that table mounted fresh. Each of those
     /// changes asks for new sizes; a size kept under an incomplete key would clip or pad a cell.
     @Test func keptSizesDrawAsAFreshTable() async throws {
+        MarkdownView.useTableGrid = true
+        defer { MarkdownView.useTableGrid = false }
         let columns = 5
         let width: CGFloat = 760, height: CGFloat = 2400
         let reply = TableReply(table(columns: columns, rows: 2))

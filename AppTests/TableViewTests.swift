@@ -10,38 +10,34 @@ import Testing
         let mount = TableTestMount(width: 360, height: 400)
         defer { mount.close() }
         let text = "| Name | Description |\n| --- | --- |\n| Alpha | A sentence that fits in the table. |"
-        try await withDrawingHook {
-            mount.show(MarkdownView(text: text))
-            await mount.layout()
-            let table = try #require(onlyTable(in: mount.view))
-            let geometry = try #require(table.geometry)
-            #expect(geometry.columns == 2)
-            #expect(geometry.rowEdges.count == 3)
-            #expect(table.bounds.size == geometry.size)
-            #expect(table.subviews.isEmpty)
+        mount.show(MarkdownView(text: text))
+        await mount.layout()
+        let table = try #require(onlyTable(in: mount.view))
+        let geometry = try #require(table.geometry)
+        #expect(geometry.columns == 2)
+        #expect(geometry.rowEdges.count == 3)
+        #expect(table.bounds.size == geometry.size)
+        #expect(table.subviews.isEmpty)
 
-            // The existing column minimum can extend beyond a narrow pane. The view clips at the offered width.
-            mount.view.setFrameSize(CGSize(width: 100, height: 400))
-            await mount.layout()
-            let narrow = try #require(table.geometry)
-            #expect(narrow.width == 100)
-            #expect(table.bounds.size == narrow.size)
-            #expect(narrow.columnEdges.last ?? 0 > narrow.width)
-        }
+        // The existing column minimum can extend beyond a narrow pane. The view clips at the offered width.
+        mount.view.setFrameSize(CGSize(width: 100, height: 400))
+        await mount.layout()
+        let narrow = try #require(table.geometry)
+        #expect(narrow.width == 100)
+        #expect(table.bounds.size == narrow.size)
+        #expect(narrow.columnEdges.last ?? 0 > narrow.width)
     }
 
     @Test func drawsOnlyTheRowsInTheDirtyRectangle() async throws {
         let mount = TableTestMount(width: 360, height: 800)
         defer { mount.close() }
-        try await withDrawingHook {
-            mount.show(MarkdownView(text: studyTable(columns: 4, rows: 10)))
-            await mount.layout()
-            let table = try #require(onlyTable(in: mount.view))
-            let geometry = try #require(table.geometry)
-            let dirty = geometry.rect(of: .init(row: 3, column: 0)).insetBy(dx: 0, dy: 1)
-            _ = try tableBitmap(table, geometry: geometry, paper: .white, dirty: dirty)
-            #expect(table.lastDrawnRows == 3..<4)
-        }
+        mount.show(MarkdownView(text: studyTable(columns: 4, rows: 10)))
+        await mount.layout()
+        let table = try #require(onlyTable(in: mount.view))
+        let geometry = try #require(table.geometry)
+        let dirty = geometry.rect(of: .init(row: 3, column: 0)).insetBy(dx: 0, dy: 1)
+        _ = try tableBitmap(table, geometry: geometry, paper: .white, dirty: dirty)
+        #expect(table.lastDrawnRows == 3..<4)
     }
 
     @Test func linkUnderAClickIsOpened() async throws {
@@ -49,102 +45,94 @@ import Testing
         defer { mount.close() }
         let text = "| Links |\n| --- |\n| See [the guide](https://example.com/guide) today. |"
         var opened: [URL] = []
-        try await withDrawingHook {
-            mount.show(MarkdownView(text: text).environment(\.openURL, OpenURLAction { url in
-                opened.append(url)
-                return .handled
-            }))
-            await mount.layout()
-            let table = try #require(onlyTable(in: mount.view))
-            let point = try textPoint(table, row: 1, at: 6)
-            let expected = URL(string: "https://example.com/guide")
-            #expect(table.link(at: point) == expected)
-            try send(.leftMouseDown, at: point, to: table)
-            try send(.leftMouseUp, at: point, to: table)
-            #expect(opened == expected.map { [$0] })
+        mount.show(MarkdownView(text: text).environment(\.openURL, OpenURLAction { url in
+            opened.append(url)
+            return .handled
+        }))
+        await mount.layout()
+        let table = try #require(onlyTable(in: mount.view))
+        let point = try textPoint(table, row: 1, at: 6)
+        let expected = URL(string: "https://example.com/guide")
+        #expect(table.link(at: point) == expected)
+        try send(.leftMouseDown, at: point, to: table)
+        try send(.leftMouseUp, at: point, to: table)
+        #expect(opened == expected.map { [$0] })
 
-            try send(.leftMouseDown, at: point, to: table)
-            try send(.leftMouseDragged, at: textPoint(table, row: 1, at: 10), to: table)
-            try send(.leftMouseUp, at: point, to: table)
-            #expect(opened.count == 1)
-        }
+        try send(.leftMouseDown, at: point, to: table)
+        try send(.leftMouseDragged, at: textPoint(table, row: 1, at: 10), to: table)
+        try send(.leftMouseUp, at: point, to: table)
+        #expect(opened.count == 1)
     }
 
     @Test func dragSelectsTextAndCopyWritesIt() async throws {
         let mount = TableTestMount(width: 360, height: 300)
         defer { mount.close() }
         var reported = false
-        try await withDrawingHook {
-            mount.show(MarkdownView(text: "| Head |\n| --- |\n| alpha beta gamma |")
-                .onPreferenceChange(ReplySelectionPreference.self) { reported = $0 })
-            await mount.layout()
-            let table = try #require(onlyTable(in: mount.view))
-            let start = try textPoint(table, row: 1, at: 6)
-            let finish = try textPoint(table, row: 1, at: 10)
-            table.select(from: start, to: finish)
-            #expect(table.selectedText() == "beta")
+        mount.show(MarkdownView(text: "| Head |\n| --- |\n| alpha beta gamma |")
+            .onPreferenceChange(ReplySelectionPreference.self) { reported = $0 })
+        await mount.layout()
+        let table = try #require(onlyTable(in: mount.view))
+        let start = try textPoint(table, row: 1, at: 6)
+        let finish = try textPoint(table, row: 1, at: 10)
+        table.select(from: start, to: finish)
+        #expect(table.selectedText() == "beta")
 
-            try send(.leftMouseDown, at: start, to: table)
-            try send(.leftMouseDragged, at: finish, to: table)
-            try send(.leftMouseUp, at: finish, to: table)
-            await mount.layout()
-            #expect(table.window?.firstResponder === table)
-            #expect(reported)
-            let pasteboard = NSPasteboard.withUniqueName()
-            defer { pasteboard.releaseGlobally() }
-            table.copy(to: pasteboard)
-            #expect(pasteboard.string(forType: .string) == "beta")
+        try send(.leftMouseDown, at: start, to: table)
+        try send(.leftMouseDragged, at: finish, to: table)
+        try send(.leftMouseUp, at: finish, to: table)
+        await mount.layout()
+        #expect(table.window?.firstResponder === table)
+        #expect(reported)
+        let pasteboard = NSPasteboard.withUniqueName()
+        defer { pasteboard.releaseGlobally() }
+        table.copy(to: pasteboard)
+        #expect(pasteboard.string(forType: .string) == "beta")
 
-            try send(.leftMouseDown, at: textPoint(table, row: 1, at: 8), to: table, clicks: 2)
-            #expect(table.selectedText() == "beta")
-            try send(.leftMouseDown, at: start, to: table, clicks: 3)
-            #expect(table.selectedText() == "alpha beta gamma")
-            table.window?.makeFirstResponder(nil)
-            await mount.layout()
-            #expect(table.selectedText() == nil)
-            #expect(!reported)
-        }
+        try send(.leftMouseDown, at: textPoint(table, row: 1, at: 8), to: table, clicks: 2)
+        #expect(table.selectedText() == "beta")
+        try send(.leftMouseDown, at: start, to: table, clicks: 3)
+        #expect(table.selectedText() == "alpha beta gamma")
+        table.window?.makeFirstResponder(nil)
+        await mount.layout()
+        #expect(table.selectedText() == nil)
+        #expect(!reported)
     }
 
     @Test func copyValidatesOnlyWithASelection() async throws {
         let mount = TableTestMount(width: 360, height: 300)
         defer { mount.close() }
-        try await withDrawingHook {
-            mount.show(MarkdownView(text: "| Select a word |\n| --- |"))
-            await mount.layout()
-            let table = try #require(onlyTable(in: mount.view))
-            let copy = NSMenuItem(title: "", action: #selector(TableView.copy(_:)), keyEquivalent: "")
-            #expect(!table.validateUserInterfaceItem(copy))
-            let start = try textPoint(table, row: 0, at: 0)
-            table.select(from: start, to: try textPoint(table, row: 0, at: 6))
-            #expect(table.validateUserInterfaceItem(copy))
-            table.select(from: start, to: start)
-            #expect(!table.validateUserInterfaceItem(copy))
-        }
+        mount.show(MarkdownView(text: "| Select a word |\n| --- |"))
+        await mount.layout()
+        let table = try #require(onlyTable(in: mount.view))
+        let copy = NSMenuItem(title: "", action: #selector(TableView.copy(_:)), keyEquivalent: "")
+        #expect(!table.validateUserInterfaceItem(copy))
+        let start = try textPoint(table, row: 0, at: 0)
+        table.select(from: start, to: try textPoint(table, row: 0, at: 6))
+        #expect(table.validateUserInterfaceItem(copy))
+        table.select(from: start, to: start)
+        #expect(!table.validateUserInterfaceItem(copy))
     }
 
     @Test func appearanceChangeShapesNothing() async throws {
         let mount = TableTestMount(width: 812, height: 1400)
         defer { mount.close() }
         let text = tableFrameFixture()
-        try await withDrawingHook {
-            mount.show(MarkdownView(text: text), scheme: .light)
-            await mount.layout()
-            let before = tableViews(in: mount.view)
-            #expect(before.count == 2)
-            let light = try mount.png()
-            let metrics = TimelineScrollMetrics()
-            TimelineScrollMetrics.active = metrics
-            defer { TimelineScrollMetrics.active = nil }
-            mount.show(MarkdownView(text: text), scheme: .dark)
-            await mount.layout()
-            let dark = try mount.png()
-            #expect(tableViews(in: mount.view).map(ObjectIdentifier.init) == before.map(ObjectIdentifier.init))
-            #expect(light != dark)
-            #expect(metrics.count(of: "tableGeometry") == 0)
-            #expect(metrics.count(of: "tableCellShape") == 0)
-            #expect(metrics.count(of: "tableCellBreak") == 0)
-        }
+        mount.show(MarkdownView(text: text), scheme: .light)
+        await mount.layout()
+        let before = tableViews(in: mount.view)
+        #expect(before.count == 2)
+        let light = try mount.png()
+        let metrics = TimelineScrollMetrics()
+        TimelineScrollMetrics.active = metrics
+        defer { TimelineScrollMetrics.active = nil }
+        mount.show(MarkdownView(text: text), scheme: .dark)
+        await mount.layout()
+        let dark = try mount.png()
+        #expect(tableViews(in: mount.view).map(ObjectIdentifier.init) == before.map(ObjectIdentifier.init))
+        #expect(light != dark)
+        #expect(metrics.count(of: "tableGeometry") == 0)
+        #expect(metrics.count(of: "tableCellShape") == 0)
+        #expect(metrics.count(of: "tableCellBreak") == 0)
     }
 
     @Test(arguments: [ColorScheme.light, .dark]) func drawsBordersHeaderAndTextWhereTheGeometrySays(scheme: ColorScheme) async throws {
@@ -153,28 +141,29 @@ import Testing
         let text = tableFrameFixture()
         let gridMount = TableTestMount(width: 812, height: 1500)
         defer { gridMount.close() }
+        MarkdownView.useTableGrid = true
+        defer { MarkdownView.useTableGrid = false }
         gridMount.show(MarkdownView(text: text), scheme: scheme)
         await gridMount.layout()
         let name = scheme == .light ? "light" : "dark"
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("paseo-tablebuild", isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         try gridMount.png().write(to: folder.appendingPathComponent("\(name)-grid.png"))
-        try await withDrawingHook {
-            mount.show(MarkdownView(text: text), scheme: scheme)
-            await mount.layout()
-            try mount.png().write(to: folder.appendingPathComponent("\(name)-drawn.png"))
-            print("DRAWN TABLE PICTURES \(folder.path)")
-            var environment = EnvironmentValues()
-            environment.colorScheme = scheme
-            let palette = ReplyPalette.current(for: environment)
-            let paper = ReplyPalette.resolve(Theme.surface0, in: environment)
-            let tables = tableViews(in: mount.view)
-            #expect(tables.count == 2)
-            for table in tables {
-                let geometry = try #require(table.geometry)
-                let bitmap = try tableBitmap(table, geometry: geometry, paper: paper)
-                try checkPixels(bitmap, geometry: geometry, palette: palette, paper: paper)
-            }
+        MarkdownView.useTableGrid = false
+        mount.show(MarkdownView(text: text), scheme: scheme)
+        await mount.layout()
+        try mount.png().write(to: folder.appendingPathComponent("\(name)-drawn.png"))
+        print("DRAWN TABLE PICTURES \(folder.path)")
+        var environment = EnvironmentValues()
+        environment.colorScheme = scheme
+        let palette = ReplyPalette.current(for: environment)
+        let paper = ReplyPalette.resolve(Theme.surface0, in: environment)
+        let tables = tableViews(in: mount.view)
+        #expect(tables.count == 2)
+        for table in tables {
+            let geometry = try #require(table.geometry)
+            let bitmap = try tableBitmap(table, geometry: geometry, paper: paper)
+            try checkPixels(bitmap, geometry: geometry, palette: palette, paper: paper)
         }
     }
 
@@ -182,29 +171,19 @@ import Testing
         let mount = TableTestMount(width: 812, height: 1000)
         defer { mount.close() }
         let baseline = footprintMB()
-        try await withDrawingHook {
-            mount.show(MarkdownView(text: studyTable(columns: 8, rows: 200)))
-            await mount.layout()
-            _ = try mount.png()
-            let table = try #require(onlyTable(in: mount.view))
-            let geometry = try #require(table.geometry)
-            let after = footprintMB()
-            #expect(baseline > 0 && after > 0)
-            let growth = after - baseline
-            print("TABLEMEM height=\(geometry.size.height) dirty=\(table.tallestDirtyRect) rows=\(table.lastDrawnRows) addedMiB=\(growth)")
-            #expect(geometry.size.height > 10_000)
-            #expect(table.tallestDirtyRect > 0 && table.tallestDirtyRect <= 1000)
-            #expect(table.lastDrawnRows.count < 30)
-            #expect(growth < 120)
-        }
-    }
-
-    private func withDrawingHook(_ body: () async throws -> Void) async rethrows {
-        MarkdownView.tableOverride = { rows, aligns, section, cache in
-            AnyView(DrawnMarkdownTable(rows: rows, aligns: aligns, section: section, cache: cache))
-        }
-        defer { MarkdownView.tableOverride = nil }
-        try await body()
+        mount.show(MarkdownView(text: studyTable(columns: 8, rows: 200)))
+        await mount.layout()
+        _ = try mount.png()
+        let table = try #require(onlyTable(in: mount.view))
+        let geometry = try #require(table.geometry)
+        let after = footprintMB()
+        #expect(baseline > 0 && after > 0)
+        let growth = after - baseline
+        print("TABLEMEM height=\(geometry.size.height) dirty=\(table.tallestDirtyRect) rows=\(table.lastDrawnRows) addedMiB=\(growth)")
+        #expect(geometry.size.height > 10_000)
+        #expect(table.tallestDirtyRect > 0 && table.tallestDirtyRect <= 1000)
+        #expect(table.lastDrawnRows.count < 30)
+        #expect(growth < 120)
     }
 
     private func textPoint(_ table: TableView, row: Int, at index: Int) throws -> CGPoint {

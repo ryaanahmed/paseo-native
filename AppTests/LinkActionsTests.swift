@@ -6,10 +6,8 @@ import Testing
 @testable import PaseoUI
 
 // A link in a message reaches its view's link actions through the environment. These tests check two things:
-// the actions keep their identity between passes, so a mounted table's cells do not run their bodies when
-// another reply streams; and a click still reaches the same action in a session, a workspace tab and a
-// provider subagent tab. Counts come from the client's debug counters: `markdownTextBody` per table cell
-// text body, `tableCellSize` per size a table asks a cell for, `sessionBody` per session view body.
+// A table above a streaming reply keeps its geometry, and only the streaming table's changed cells do text
+// work. Clicks in reply text still reach the same action in a session, workspace tab and subagent tab.
 
 /// A session of question and reply turns, one reply per text.
 @MainActor private func session(_ replies: [String]) -> AgentTimeline {
@@ -76,14 +74,18 @@ private func table(columns: Int, rows: Int) -> String {
 /// The work one change did on the main thread.
 private struct Work {
     var cellBodies = 0
-    var sizeRequests = 0
+    var shapes = 0
+    var breaks = 0
+    var geometries = 0
     var sessionBodies = 0
     var rowBodies = 0
     var cpu = Duration.zero
 
     static func += (total: inout Work, step: Work) {
         total.cellBodies += step.cellBodies
-        total.sizeRequests += step.sizeRequests
+        total.shapes += step.shapes
+        total.breaks += step.breaks
+        total.geometries += step.geometries
         total.sessionBodies += step.sessionBodies
         total.rowBodies += step.rowBodies
         total.cpu += step.cpu
@@ -106,13 +108,14 @@ private func milliseconds(_ duration: Duration) -> String {
         try? await Task.sleep(for: .milliseconds(10))
     }
     let cpu = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) - cpuStart
-    return Work(cellBodies: metrics.count(of: "markdownTextBody"), sizeRequests: metrics.count(of: "tableCellSize"),
+    return Work(cellBodies: metrics.count(of: "markdownTextBody"),
+                shapes: metrics.count(of: "tableCellShape"), breaks: metrics.count(of: "tableCellBreak"),
+                geometries: metrics.count(of: "tableGeometry"),
                 sessionBodies: metrics.count(of: "sessionBody"), rowBodies: metrics.rows, cpu: .nanoseconds(Int64(cpu)))
 }
 
 @Suite(.serialized) @MainActor struct LinkActionsTableTests {
-    /// A 5 by 10 table sits above a short last reply that streams. Each append runs the session view's body;
-    /// the table did not change, so none of its 50 cells runs its body.
+    /// Appends to the last reply run the session body but reuse the earlier table's view and geometry.
     @Test func appendsToAnotherReplyRunNoTableCellBody() async throws {
         try await withFullTimelineDetail {
             let fixture = try TimelineScrollFixture(timeline: session([table(columns: 5, rows: 9), "Short reply."]))
@@ -123,22 +126,29 @@ private func milliseconds(_ duration: Duration) -> String {
             stream.append(" Warm-up words.")
             _ = await fixture.settle(passes: 8) { false }
 
+            let held = try #require(tableViews(in: fixture.view).first)
+            let line = try #require(held.geometry?.lines[0].first)
             var total = Work()
             for step in 0..<10 {
                 total += await counted(fixture.view, passes: 6) { stream.append(" More words arrive here \(step).") }
             }
-            print("LINKACTIONS below table5x10 tenAppends cellBodies=\(total.cellBodies) sizeRequests=\(total.sizeRequests) "
+            print("LINKACTIONS below table5x10 tenAppends cellBodies=\(total.cellBodies) shaped=\(total.shapes) broken=\(total.breaks) geometries=\(total.geometries) "
                   + "sessionBodies=\(total.sessionBodies) rowBodies=\(total.rowBodies) cpuPerAppend=\(milliseconds(total.cpu / 10))ms")
             #expect(stream.lastReply.hasSuffix("9."))
             // The appends did reach the session view, so the cells had a parent pass to skip.
             #expect(total.sessionBodies > 0)
             #expect(total.cellBodies == 0)
+            #expect(total.shapes == 0)
+            #expect(total.breaks == 0)
+            #expect(total.geometries == 0)
+            let mounted = try #require(tableViews(in: fixture.view).first)
+            #expect(mounted === held)
+            #expect(mounted.geometry?.lines[0].first?.line === line.line)
         }
     }
 
-    /// A measurement, not a gate on time: an 8-column table that streams from 2 to 60 body rows inside a
-    /// session, the table size cache's fixture. Prints the work per appended row near 10 and near 60 rows.
-    /// Each appended row runs the bodies of its own cells and no others.
+    /// An 8-column table receives real timeline stream events. Preparation skips the live tail, and the
+    /// mounted view shapes only the appended row's distinct cells.
     @Test func appendedTableRowInASession() async throws {
         try await withFullTimelineDetail {
             let columns = 8
@@ -151,23 +161,34 @@ private func milliseconds(_ duration: Duration) -> String {
 
             var window = Work()
             var appends = 0
-            var cellBodiesPerRow: [Int] = []
+            let cache = fixture.display.renders
+            var shapesPerRow: [Int] = []
             for row in 3...60 {
-                let work = await counted(fixture.view, passes: 4) { stream.append("\n" + tableRow(columns: columns, row: row)) }
+                let work = await counted(fixture.view, passes: 4) {
+                    stream.append("\n" + tableRow(columns: columns, row: row))
+                    if let rows = fixture.host.timelines[fixture.agent.id]?.rows, let live = rows.last {
+                        #expect(cache.pending(rows, skipLast: true).allSatisfy { $0.key.rowID != live.id })
+                        #expect(cache.pending(rows, skipLast: false).first?.key.rowID == live.id)
+                    }
+                }
                 window += work
                 appends += 1
-                cellBodiesPerRow.append(work.cellBodies)
+                shapesPerRow.append(work.shapes)
+                #expect(work.cellBodies == 0)
                 if row == 10 || row == 60 || row == 30 {
                     print("LINKACTIONS table8 rows=\(row) perAppend(last \(appends)) cellBodies=\(window.cellBodies / appends) "
-                          + "sizeRequests=\(window.sizeRequests / appends) sessionBodies=\(window.sessionBodies / appends) "
+                          + "shaped=\(window.shapes / appends) broken=\(window.breaks / appends) sessionBodies=\(window.sessionBodies / appends) "
                           + "rowBodies=\(window.rowBodies / appends) cpu=\(milliseconds(window.cpu / appends))ms "
-                          + "lastRow cellBodies=\(work.cellBodies) sizeRequests=\(work.sizeRequests) cpu=\(milliseconds(work.cpu))ms")
+                          + "lastRow cellBodies=\(work.cellBodies) shaped=\(work.shapes) broken=\(work.breaks) cpu=\(milliseconds(work.cpu))ms")
                     window = Work()
                     appends = 0
                 }
             }
             #expect(stream.lastReply.hasSuffix(tableRow(columns: columns, row: 60)))
-            #expect(cellBodiesPerRow.allSatisfy { $0 <= columns }, "cell bodies per appended row: \(cellBodiesPerRow)")
+            #expect(shapesPerRow.allSatisfy { $0 > 0 && $0 <= columns }, "shapes per appended row: \(shapesPerRow)")
+            let table = try #require(tableViews(in: fixture.view).first)
+            #expect(table.geometry?.rowEdges.count == 62)
+            #expect(table.geometry?.cells.contains { $0.text.string == "item 60" } == true)
         }
     }
 }
