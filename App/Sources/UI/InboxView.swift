@@ -323,6 +323,11 @@ private struct InboxConversationView: View {
         _firstFull = State(initialValue: max(0, conversation.messages.count - Self.fullyLaidOut))
     }
 
+    /// The messages in the lazy stack: those older than the ones laid out in full.
+    private var older: ArraySlice<InboxMessage> { conversation.messages.prefix(firstFull) }
+    /// The messages laid out in full: the newest at the opening, and every one that arrived since.
+    private var newer: ArraySlice<InboxMessage> { conversation.messages.dropFirst(firstFull) }
+
     var body: some View {
         let question = model.inbox.openQuestion
         // Read here so the view redraws when focus moves and its key handlers see where it is now.
@@ -352,10 +357,10 @@ private struct InboxConversationView: View {
                     Color.clear.frame(height: 6)
                     if firstFull > 0 {
                         LazyVStack(alignment: .leading, spacing: 14) {
-                            InboxMessageRows(first: 0, end: firstFull)
+                            InboxMessageRows(messages: older).equatable()
                         }
                     }
-                    InboxMessageRows(first: firstFull, end: nil)
+                    InboxMessageRows(messages: newer).equatable()
                     Color.clear.frame(height: 6).id(Self.bottomID)
                 }
                 .scrollTargetLayout()
@@ -494,25 +499,36 @@ private struct InboxConversationView: View {
     }
 }
 
-/// The open conversation's messages from index `first` up to `end`, or through the newest when `end` is nil. They
-/// read the store themselves and take no input, so a keystroke in the reply box, which runs the conversation's
-/// `body` again, does not run theirs.
-private struct InboxMessageRows: View {
-    let first: Int
-    let end: Int?
+/// A run of the open conversation's messages, compared by value. A keystroke in the reply box and each scroll step
+/// run the conversation's `body` again, and a message arriving changes only the newer run, so the older messages'
+/// run is left alone and their lazy stack keeps the height it estimated. Updated, the stack estimated its rows
+/// again: everything below it moved, at an unchanged offset, by 119 points when a message arrived and by hundreds
+/// to thousands on a wheel step, so he lost his place.
+private struct InboxMessageRows: View, Equatable {
+    let messages: ArraySlice<InboxMessage>
+
+    nonisolated static func == (a: Self, b: Self) -> Bool { a.messages == b.messages }
+
+    var body: some View {
+        ForEach(messages) { m in
+            InboxMessageRow(message: m)
+        }
+    }
+}
+
+/// One message row, with what the store derived for it: its parsed text, whether it is the open card question, and
+/// the option his answer chose.
+private struct InboxMessageRow: View {
+    let message: InboxMessage
     @Environment(AppModel.self) private var model
 
     var body: some View {
         let inbox = model.inbox
-        let messages = inbox.open?.messages ?? []
-        let upper = min(end ?? messages.count, messages.count)
-        ForEach(messages[min(first, upper)..<upper]) { m in
-            InboxMessageView(message: m, open: m.id == inbox.openQuestion?.id, text: inbox.openText[m.id],
-                             answered: inbox.openAnswers[m.id])
-                .navRow(.inboxMessages, id: m.id, cornerRadius: 12, inset: -6)
-                .modifier(InboxColumn())
-                .modifier(InboxRowProbe.Mark(id: m.id))
-        }
+        InboxMessageView(message: message, open: message.id == inbox.openQuestion?.id, text: inbox.openText[message.id],
+                         answered: inbox.openAnswers[message.id])
+            .navRow(.inboxMessages, id: message.id, cornerRadius: 12, inset: -6)
+            .modifier(InboxColumn())
+            .modifier(InboxRowProbe.Mark(id: message.id))
     }
 }
 
