@@ -374,7 +374,11 @@ struct MarkdownTable<Cell: View>: View {
                 }
                 Spacer(minLength: 0)
             }.font(.ui(.caption)).buttonStyle(.borderless)
+            #if os(macOS)
+            HeldTableGrid(content: grid)
+            #else
             grid
+            #endif
         }
         .onChange(of: rows) { selection = nil; copied = false }
     }
@@ -443,6 +447,102 @@ struct MarkdownTable<Cell: View>: View {
     }
 }
 
+#if os(macOS)
+/// Only the grid holds its width. The toolbar and the rest of the reply still take the live proposal.
+private struct HeldTableGrid<Content: View>: View {
+    @State private var hold = TableWidthHold()
+    let content: Content
+
+    var body: some View {
+        TableGridViewport(heldWidth: hold.width, observeWidth: hold.offer) {
+            // Move the grid as a unit when wrapping prose changes its vertical position.
+            content.geometryGroup()
+        }
+        .clipped()
+        .onAppear { hold.appear() }
+        .onDisappear { hold.disappear() }
+    }
+}
+
+@MainActor @Observable private final class TableWidthHold {
+    private static let settleDelay: Duration = .milliseconds(150)
+    private(set) var width: CGFloat?
+    @ObservationIgnored private var pending: Task<Void, Never>?
+    @ObservationIgnored private var acceptsOffers = true
+
+    func appear() { acceptsOffers = true }
+
+    func offer(_ offered: CGFloat) {
+        guard acceptsOffers else { return }
+        pending?.cancel()
+        pending = nil
+        guard offered != width else { return }
+        if width == nil {
+            width = offered
+            return
+        }
+
+        pending = Task { [weak self] in
+            do { try await Task.sleep(for: Self.settleDelay) } catch { return }
+            guard !Task.isCancelled else { return }
+            self?.width = offered
+            self?.pending = nil
+        }
+    }
+
+    func disappear() {
+        acceptsOffers = false
+        pending?.cancel()
+        pending = nil
+        width = nil
+    }
+}
+
+/// The viewport takes the live width for clipping, but the grid gets the same proposal throughout a drag.
+private struct TableGridViewport: Layout {
+    let heldWidth: CGFloat?
+    let observeWidth: @MainActor @Sendable (CGFloat) -> Void
+
+    struct Cache {
+        var lastOffer: CGFloat?
+    }
+
+    func makeCache(subviews: Subviews) -> Cache { Cache() }
+    // Changing the grid's content is independent of the width the parent offered.
+    func updateCache(_ cache: inout Cache, subviews: Subviews) {}
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout Cache) -> CGSize {
+        let offered = finiteWidth(proposal)
+        let grid = subviews[0].sizeThatFits(ProposedViewSize(width: heldWidth ?? offered, height: nil))
+        return CGSize(width: offered ?? grid.width, height: grid.height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout Cache) {
+        let offered = finiteWidth(proposal)
+        subviews[0].place(at: CGPoint(x: bounds.minX, y: bounds.minY), anchor: .topLeading,
+                          proposal: ProposedViewSize(width: heldWidth ?? offered, height: nil))
+        // Use the placement proposal, since the stack also tries speculative widths when measuring.
+        // Deliver it after layout, and never feed the held width back into the viewport's offered width.
+        if let offered, heldWidth == nil || offered != cache.lastOffer {
+            cache.lastOffer = offered
+            DispatchQueue.main.async { [observeWidth] in observeWidth(offered) }
+        }
+    }
+
+    // The viewport aligns by its own bounds, so a guide query need not lay out the grid.
+    func explicitAlignment(of guide: HorizontalAlignment, in bounds: CGRect, proposal: ProposedViewSize,
+                           subviews: Subviews, cache: inout Cache) -> CGFloat? { nil }
+
+    func explicitAlignment(of guide: VerticalAlignment, in bounds: CGRect, proposal: ProposedViewSize,
+                           subviews: Subviews, cache: inout Cache) -> CGFloat? { nil }
+
+    private func finiteWidth(_ proposal: ProposedViewSize) -> CGFloat? {
+        guard let width = proposal.width, width.isFinite else { return nil }
+        return width
+    }
+}
+#endif
+
 /// 普通模式不安装单元格手势，让原生文本选择处理双击和拖动。
 private struct TableCellSelectionGesture: ViewModifier {
     let enabled: Bool
@@ -501,6 +601,8 @@ struct TableLayout: Layout {
     var placement: TablePlacement? = nil
 
     #if DEBUG
+    /// Reports the grid's proposal and row count when it places cells in a mounted view.
+    nonisolated(unsafe) static var didPlace: (@MainActor (CGFloat?, Int) -> Void)?
     /// Set by a test: each cell's view is asked as well as measured, the view's answer is used, and both go
     /// here (the key, the offered width or nil for one line, the view's size, the measured width or height).
     nonisolated(unsafe) static var check: (@MainActor (TableCellSize, CGFloat?, CGSize, CGFloat) -> Void)?
@@ -545,6 +647,14 @@ struct TableLayout: Layout {
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout Cache) {
         let (widths, heights) = measured(bounds.width, subviews, &cache)
+        #if DEBUG
+        if Thread.isMainThread {
+            MainActor.assumeIsolated {
+                TimelineScrollMetrics.active?.count("tableCellPlacement", min(subviews.count, widths.count * heights.count))
+                Self.didPlace?(proposal.width, heights.count)
+            }
+        }
+        #endif
         placement?.record(widths: widths, heights: heights)
         var y = bounds.minY
         for r in heights.indices {
@@ -558,6 +668,15 @@ struct TableLayout: Layout {
             y += heights[r]
         }
     }
+
+    #if os(macOS)
+    // Cell alignment is local to the grid. Merging the cells' guides would place them again.
+    func explicitAlignment(of guide: HorizontalAlignment, in bounds: CGRect, proposal: ProposedViewSize,
+                           subviews: Subviews, cache: inout Cache) -> CGFloat? { nil }
+
+    func explicitAlignment(of guide: VerticalAlignment, in bounds: CGRect, proposal: ProposedViewSize,
+                           subviews: Subviews, cache: inout Cache) -> CGFloat? { nil }
+    #endif
 
     private func measure(_ available: CGFloat?, _ subviews: Subviews,
                          _ cells: inout [TableCellSize: CellSizes]) -> ([CGFloat], [CGFloat]) {

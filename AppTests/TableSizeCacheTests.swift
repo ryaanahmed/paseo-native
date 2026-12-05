@@ -175,8 +175,8 @@ private func milliseconds(_ duration: Duration) -> String {
         }
         try await expectDrawsAsFresh("streamed", width: width)
 
-        // A new width: the one-line widths are kept, heights are asked at the new column widths.
-        let narrower = await counted(streamed) { streamed.resize(width: 600) }
+        // After the width settles, the table keeps one-line widths and measures heights at the new column widths.
+        let narrower = await counted(streamed, passes: 25) { streamed.resize(width: 600) }
         #expect(narrower.sizeRequests > 0, "a new width kept the heights of the old one")
         try await expectDrawsAsFresh("width", width: 600)
 
