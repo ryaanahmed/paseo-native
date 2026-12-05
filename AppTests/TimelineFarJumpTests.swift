@@ -275,6 +275,53 @@ import Testing
         }
     }
 
+    @Test func olderPageKeepsRegroupedJumpInTheMountedWindow() async throws {
+        try await withTimelineDetail(.full) {
+            func entry(_ seq: Int, _ item: JSONValue) -> JSONValue {
+                ["seqStart": .number(Double(seq)), "seqEnd": .number(Double(seq)), "turnId": "one", "item": item]
+            }
+            func tool(_ id: String) -> JSONValue {
+                ["type": "tool_call", "callId": .string(id), "name": "shell", "status": "completed",
+                 "detail": ["type": "shell", "command": "make test"]]
+            }
+
+            var timeline = AgentTimeline()
+            let replies = (42...440).map { seq in
+                entry(seq, ["type": "assistant_message", "messageId": .string("reply-\(seq)"), "text": .string("Reply \(seq)")])
+            }
+            timeline.applyPage(["direction": "tail", "epoch": "fixture", "hasOlder": true,
+                                "startCursor": ["seq": 41], "endCursor": ["seq": 440],
+                                "entries": .array([entry(41, tool("page-head"))] + replies)])
+            let fixture = try TimelineScrollFixture(timeline: timeline)
+            defer { fixture.close() }
+            _ = await fixture.settle { fixture.display.mountedRange.count == TimelineWindow.tailCount }
+
+            let oldGroup = "g-tool-page-head"
+            let newGroup = "g-tool-before"
+            fixture.jump(to: "tool-page-head")
+            let landed = await fixture.settle {
+                TimelineFollowCounters.log.contains { $0.hasPrefix("landed \(oldGroup) ") }
+            }
+            try #require(landed && fixture.reading.window.firstID == oldGroup)
+            #expect(!fixture.reading.window.attached && fixture.reading.historyWindow == nil)
+
+            fixture.host.timelines[fixture.agent.id]?.applyPage([
+                "direction": "before", "epoch": "fixture", "hasOlder": false,
+                "startCursor": ["seq": 39], "endCursor": ["seq": 40],
+                "entries": .array([entry(39, ["type": "user_message", "text": "Start.", "messageId": "prompt"]),
+                                   entry(40, tool("before"))]),
+            ])
+            let recovered = await fixture.settle {
+                guard let index = fixture.display.index(of: newGroup) else { return false }
+                return fixture.display.mountedRange.contains(index) && fixture.reading.window.firstID == newGroup
+            }
+            #expect(recovered, "window=\(fixture.reading.window) mounted=\(fixture.display.mountedRange)")
+            #expect(!fixture.reading.window.attached && fixture.reading.historyWindow == nil)
+            #expect(fixture.display.mountedRange.count <= TimelineWindow.cap)
+            #expect(fixture.display.itemID(drawing: "tool-page-head") == newGroup)
+        }
+    }
+
     @Test func farJumpsWithFoldedTurns() async throws {
         try await withTimelineDetail(.collapseTurns) {
             let s = try await Session(turns: 6_000)

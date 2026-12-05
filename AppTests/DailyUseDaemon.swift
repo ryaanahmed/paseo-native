@@ -11,6 +11,10 @@ actor DailyUseDaemon: FrameTransport {
     private let timeline: String
     private let tail: String
     private let wholeTurns: Bool
+    private let history: @Sendable (Range<Int>, Bool) throws -> String
+    private let epoch: String
+    private(set) var timelineRequests: [JSONValue] = []
+    private(set) var timelineBytesServed = 0
     private var incoming: [WireFrame] = []
     private var receiver: CheckedContinuation<WireFrame, Error>?
     private var closed = false
@@ -19,10 +23,13 @@ actor DailyUseDaemon: FrameTransport {
     private(set) var helloAt: ContinuousClock.Instant?
     private let historySize: Int
 
-    init(id: String, historySize: Int, wholeTurns: Bool = false) throws {
+    init(id: String, historySize: Int, wholeTurns: Bool = false, epoch: String = "fixture",
+         history: @escaping @Sendable (Range<Int>, Bool) throws -> String = DailyUseDaemon.history) throws {
         self.id = id
         self.historySize = historySize
         self.wholeTurns = wholeTurns
+        self.history = history
+        self.epoch = epoch
         // The fork asks the daemon to exclude background work at the source.
         let allWorkspaces = (0..<620).map { Self.workspace($0, pool: id) }
         let allAgents = (0..<213).map { Self.agent($0, pool: id) }
@@ -32,8 +39,8 @@ actor DailyUseDaemon: FrameTransport {
         // them, mostly closed, as on a seat's host.
         let workers = (0..<200).map { Self.worker($0, pool: id) }
         children = try Self.directory((allAgents.prefix(13) + workers).map { ["agent": $0] }, subscription: "children")
-        timeline = try Self.history(0..<historySize, wholeTurn: wholeTurns)
-        tail = try Self.history(max(0, historySize - 40)..<historySize, wholeTurn: wholeTurns)
+        timeline = try history(0..<historySize, wholeTurns)
+        tail = try history(max(0, historySize - 40)..<historySize, wholeTurns)
     }
 
     static func agent(_ index: Int, pool: String, status: String = "running") -> JSONValue {
@@ -133,12 +140,30 @@ actor DailyUseDaemon: FrameTransport {
             guard agents.indices.contains(page), request["filter"]?["includeBackground"]?.boolValue == false
             else { throw FixtureError.unexpectedRequest }
             body = agents[page]
-        case "fetch_agent_timeline_request" where request["direction"]?.stringValue != "after":
-            let full = request["limit"]?.doubleValue == 0 || request["wholeTurns"]?.boolValue == true
-            timelineEntriesServed += full ? historySize : min(40, historySize)
-            body = full ? timeline : tail
         case "fetch_agent_timeline_request":
-            body = #"{"entries":[],"direction":"after","epoch":"fixture","hasNewer":false}"#
+            timelineRequests.append(request)
+            switch request["direction"]?.stringValue {
+            case "after":
+                body = try JSONValue.object(["entries": [], "direction": "after", "epoch": .string(epoch),
+                                             "hasNewer": false]).serialized()
+            case "before":
+                guard let cursor = request["cursor"]?["seq"]?.doubleValue.map(Int.init),
+                      let limit = request["limit"]?.doubleValue.map(Int.init),
+                      (2...historySize).contains(cursor), limit > 0
+                else { throw FixtureError.unexpectedRequest }
+                let end = cursor - 1
+                let start = max(0, end - limit)
+                let entries = try JSONValue.parse(history(start..<end, wholeTurns))
+                var payload = entries.objectValue ?? [:]
+                payload["direction"] = "before"
+                payload["hasNewer"] = true
+                body = try JSONValue.object(payload).serialized()
+                timelineEntriesServed += end - start
+            default:
+                let full = request["limit"]?.doubleValue == 0 || request["wholeTurns"]?.boolValue == true
+                timelineEntriesServed += full ? historySize : min(40, historySize)
+                body = full ? timeline : tail
+            }
         case "agent.timeline.set_subscription.request":
             body = #"{"subscriptionId":"timeline"}"#
         default:
@@ -148,7 +173,9 @@ actor DailyUseDaemon: FrameTransport {
         let responseType = try JSONValue.string(response).serialized()
         let encodedID = try JSONValue.string(requestID).serialized()
         // Reuse the encoded payload and prepend the request ID without encoding the history again.
-        deliver(.text(#"{"type":"session","message":{"type":\#(responseType),"payload":{"requestId":\#(encodedID),\#(body.dropFirst())}}"#))
+        let responseText = #"{"type":"session","message":{"type":\#(responseType),"payload":{"requestId":\#(encodedID),\#(body.dropFirst())}}"#
+        if type == "fetch_agent_timeline_request" { timelineBytesServed += responseText.utf8.count }
+        deliver(.text(responseText))
     }
 
     func receive() async throws -> WireFrame {

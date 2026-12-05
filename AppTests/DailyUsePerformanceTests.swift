@@ -13,8 +13,7 @@ import Testing
     @Test func bootstrapAndOpen() async throws {
         try #require(AppDefaults.isTesting)
         for total in [5_000, 30_000] {
-            // Normal open requests a 40-item tail. A daemon advertising whole turns
-            // can return a single long turn even though the request's item limit is 40.
+            // Both short turns and a single long turn use the same 40-entry cold request.
             for wholeTurn in [false, true] {
                 let fixture = try DailyUseDaemon(id: "daily-open", historySize: total, wholeTurns: wholeTurn)
                 let host = makeHost(fixture)
@@ -48,7 +47,7 @@ import Testing
                 defer { trace.stop() }
                 trace.begin(ref, cachedRows: 0)
                 model.open(ref)
-                let expected = wholeTurn ? total : 40
+                let expected = 40
                 try await wait(surface) { host.timelines[ref.agentId]?.isLoaded == true }
                 #expect(host.timelines[ref.agentId]?.rows.count == expected)
                 #expect(await fixture.timelineEntriesServed == expected)
@@ -61,7 +60,7 @@ import Testing
 
                 // Compare an equivalent page's decoding and main-actor reduction without a view.
                 // Each measurement starts from pre-encoded payload bytes.
-                let payload = try DailyUseDaemon.history(0..<expected, wholeTurn: wholeTurn)
+                let payload = try DailyUseDaemon.history((total - expected)..<total, wholeTurn: wholeTurn)
                 let decode = try await Task.detached {
                     let start = ContinuousClock.now
                     let parsed = try JSONValue.parse(payload)

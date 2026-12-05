@@ -144,6 +144,37 @@ private func text(_ row: TimelineRow) -> String {
         #expect(t.startSeq == 0 && !t.hasOlder)
     }
 
+    @Test func beforePageReconcilesALiveUpdateToAnUnloadedTool() {
+        let tool: JSONValue = ["type": "tool_call", "name": "shell", "callId": "unloaded", "status": "running"]
+        let completed: JSONValue = ["type": "tool_call", "name": "shell", "callId": "unloaded", "status": "completed"]
+        var timeline = AgentTimeline()
+        timeline.applyPage(page("tail", [entry(3, ["type": "assistant_message", "text": "newer"])],
+                                start: 3, end: 3, hasOlder: true))
+        #expect(timeline.applyStream(stream(4, completed)) == .applied)
+
+        let prompt = entry(1, ["type": "user_message", "text": "Start.", "messageId": "prompt"])
+        timeline.applyProjectedOlderPage(page("before", [prompt, entry(2, tool)], start: 1, end: 2))
+
+        #expect(timeline.rows.map(\.id) == ["prompt", "tool-unloaded", "seq-3"])
+        #expect(timeline.rows.map(text) == ["Start.", "shell:completed", "newer"])
+        #expect(!timeline.hasOlder && timeline.startSeq == 1 && timeline.endSeq == 4)
+    }
+
+    @Test func beforePageFoldsTodoAndCompactionAcrossTheSeam() {
+        let todo = entry(2, ["type": "todo", "items": [["text": "Read", "status": "pending"]]])
+        let compacting = entry(3, ["type": "compaction", "status": "running"])
+        let compacted = entry(4, ["type": "compaction", "status": "completed"])
+        let finishedTodo = entry(5, ["type": "todo", "items": [["text": "Read", "status": "completed"]]])
+        var timeline = AgentTimeline()
+        timeline.applyPage(page("tail", [compacted, finishedTodo], start: 4, end: 5, hasOlder: true))
+        timeline.applyProjectedOlderPage(page("before", [todo, compacting], start: 2, end: 3))
+        var whole = AgentTimeline()
+        whole.applyPage(page("tail", [todo, compacting, compacted, finishedTodo], start: 2, end: 5))
+
+        #expect(timeline.rows.map(\.id) == whole.rows.map(\.id))
+        #expect(timeline.rows.map { String(reflecting: $0.item) } == whole.rows.map { String(reflecting: $0.item) })
+    }
+
     @Test func resetReplacesButKeepsUnclaimedPending() {
         var t = loaded()
         t.appendPendingUserMessage(text: "pending", messageId: "msg_p")

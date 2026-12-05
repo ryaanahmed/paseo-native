@@ -32,7 +32,7 @@ indirect enum DisplayItem: Identifiable {
     /// `separateReasoning`: with 设置「自动展开思考过程」 on, thinking is not merged into tool-call groups, so each
     /// thought shows on its own, opened (official: presentation groups reasoning only while Expand thinking is off).
     static func build(_ rows: [TimelineRow], lastTurnActive: Bool, collapse: Bool = true,
-                      separateReasoning: Bool = false) -> [DisplayItem] {
+                      separateReasoning: Bool = false, hasOlder: Bool = false) -> [DisplayItem] {
         let rows = dropReadImageEchoes(rows)
         // Split into turns: each user message starts one.
         var turns: [[TimelineRow]] = []
@@ -94,7 +94,10 @@ indirect enum DisplayItem: Identifiable {
                 items += groupOps(Array(body[finalIndex...]), finalIndex: 0, separateReasoning: separateReasoning)
             }
             // The reply that closes a finished turn carries how long it took and the whole turn's text.
-            if !(isLast && lastTurnActive),
+            // A leading fragment still has per-message actions, but its duration and joined reply
+            // are available only after paging reaches the prompt (or the beginning of history).
+            let hasTurnStart = head != nil || i > 0 || !hasOlder
+            if hasTurnStart, !(isLast && lastTurnActive),
                let k = items.lastIndex(where: { if case .row(let r, true, _) = $0, case .assistantMessage = r.item { true } else { false } }),
                case .row(let r, _, _) = items[k] {
                 let start = head?.timestamp ?? body.first?.timestamp
@@ -218,6 +221,7 @@ extension DisplayItem {
     private struct Settings: Equatable {
         var collapse: Bool
         var separateReasoning: Bool
+        var hasOlder: Bool
     }
 
     /// A row that feeds `foldedCompletions` or `peerServers`, by its row index.
@@ -254,7 +258,8 @@ extension DisplayItem {
 
     func items(_ timeline: AgentTimeline?, lastTurnActive: Bool, collapse: Bool, separateReasoning: Bool) -> [DisplayItem] {
         let revision = timeline?.revision ?? -1
-        let settings = Settings(collapse: collapse, separateReasoning: separateReasoning)
+        let settings = Settings(collapse: collapse, separateReasoning: separateReasoning,
+                                hasOlder: timeline?.hasOlder == true)
         if revision == self.revision, settings == self.settings, lastTurnActive == self.lastTurnActive { return items }
         let rows = timeline?.rows ?? []
 
@@ -335,6 +340,26 @@ extension DisplayItem {
             if case .group(let id, let rows) = item, rows.contains(where: { $0.id == rowID }) { return id }
         }
         return nil
+    }
+
+    /// An older page can extend the first group or summary and change its id. Find where
+    /// its old first row is drawn, including inside a folded summary. Jumps still use
+    /// `itemID(drawing:)` so a tool hidden by a summary can open in the history window.
+    func regroupedItemID(_ formerID: String) -> String? {
+        let rowID: String
+        if formerID.hasPrefix("g-") { rowID = String(formerID.dropFirst(2)) }
+        else if formerID.hasPrefix("turn-") { rowID = String(formerID.dropFirst(5)) }
+        else { return nil }
+
+        func contains(_ item: DisplayItem) -> Bool {
+            switch item {
+            case .row(let row, _, _): row.id == rowID
+            case .group(_, let rows): rows.contains { $0.id == rowID }
+            case .turnSummary(_, _, let hidden): hidden.contains(where: contains)
+            }
+        }
+
+        return items.first(where: contains)?.id
     }
 
     /// The remembered index when its item is still `id`.
@@ -427,7 +452,8 @@ extension DisplayItem {
             turnRows.append(start)
             turnItems.append(items.count)
             items += DisplayItem.build(Array(rows[start..<end]), lastTurnActive: end == rows.count && lastTurnActive,
-                                       collapse: settings.collapse, separateReasoning: settings.separateReasoning)
+                                       collapse: settings.collapse, separateReasoning: settings.separateReasoning,
+                                       hasOlder: start == 0 && settings.hasOlder)
             start = end
         }
         if !oldIDs.elementsEqual(items[itemStart...].lazy.map(\.id)) { invalidatePositions() }
