@@ -167,8 +167,8 @@ private func milliseconds(_ duration: Duration) -> String {
                 let work = await counted(fixture.view, passes: 4) {
                     stream.append("\n" + tableRow(columns: columns, row: row))
                     if let rows = fixture.host.timelines[fixture.agent.id]?.rows, let live = rows.last {
-                        #expect(cache.pending(rows, skipLast: true).allSatisfy { $0.key.rowID != live.id })
-                        #expect(cache.pending(rows, skipLast: false).first?.key.rowID == live.id)
+                        #expect(cache.pending(rows, streaming: live.id).allSatisfy { $0.key.rowID != live.id })
+                        #expect(cache.pending(rows, streaming: nil).first?.key.rowID == live.id)
                     }
                 }
                 window += work

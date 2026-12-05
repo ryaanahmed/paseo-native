@@ -101,15 +101,19 @@ import SwiftUI
     /// The replies and messages to prepare for this revision of the rows, newest first. It walks back from the
     /// end and stops after eight replies in a row that the cache already holds, so a streamed chunk or
     /// an appended row costs a few lookups, not a walk of the session; at most `preparedLimit` rows.
-    /// `skipLast` leaves a reply that is still streaming to its view. `whole` walks every row: for rows
-    /// a window is about to add, where the held rows at the end say nothing of those before them.
-    func pending(_ rows: [TimelineRow], skipLast: Bool, whole: Bool = false) -> [Pending] {
+    /// `streaming` is the id of the session's newest row while its reply may still stream: that row is
+    /// left to its view, which parses its open tail as it grows. It is named by id, not taken to be the
+    /// last of `rows`, because `rows` may be a slice that ends well above the session's end, such as the
+    /// rows an extended window adds above the mounted ones. `whole` walks every row: for rows a window is
+    /// about to add, where the held rows at the end say nothing of those before them.
+    func pending(_ rows: [TimelineRow], streaming: String?, whole: Bool = false) -> [Pending] {
         var result: [Pending] = []
         var heldInARow = 0
-        var index = rows.count - (skipLast ? 2 : 1)
+        var index = rows.count - 1
         while index >= 0, result.count < preparedLimit, whole || heldInARow < 8 {
             let row = rows[index]
             index -= 1
+            if row.id == streaming { continue }
             let text: String, reply: Bool
             switch row.item {
             case .assistantMessage(let message, _): text = message; reply = true
@@ -127,8 +131,8 @@ import SwiftUI
     /// Parses, builds and measures the replies `pending` finds, off the main actor, and keeps them.
     /// Documents need the palette and sizes the reply width, both learnt from the first reply drawn;
     /// until then only the Markdown is prepared.
-    func prepare(_ rows: [TimelineRow], skipLast: Bool, whole: Bool = false) async {
-        let pending = pending(rows, skipLast: skipLast, whole: whole)
+    func prepare(_ rows: [TimelineRow], streaming: String?, whole: Bool = false) async {
+        let pending = pending(rows, streaming: streaming, whole: whole)
         guard !pending.isEmpty else { return }
         let palette = palette, width = replyWidth
         let work = Task.detached(priority: .utility) {
