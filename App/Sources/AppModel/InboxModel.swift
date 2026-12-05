@@ -45,6 +45,8 @@ struct InboxGroups: Equatable {
     var closed: [InboxConversation] = []
     /// The seat's live state for each conversation waiting on a seat, and for the open one, by conversation id.
     var seatStatuses: [String: InboxSeatStatus] = [:]
+    /// The Mac's index: these groups in the index's order, filtered, or the Done list.
+    var index = InboxIndex()
 
     /// The conversations waiting on him: the sidebar row's count.
     var waitingCount: Int { waitingOnYou.count }
@@ -104,6 +106,109 @@ struct InboxGroups: Equatable {
         let agentId = conversation.seatAgentId ?? seats.first { $0.name == conversation.seat }?.agentId
         guard let agentId, let agent = agents[agentId] else { return nil }
         return agent.status == .running ? .midTurn : .idle
+    }
+}
+
+/// One row of the Mac's index: a conversation, a session waiting on him, or a discussion.
+struct InboxIndexRow: Identifiable, Equatable {
+    enum Item: Equatable {
+        case conversation(InboxConversation)
+        case prompt(InboxPrompt)
+        case discussion(InboxDiscussion)
+    }
+
+    /// "c:" and the conversation id, "p:" and the session for a prompt, "d:" and the session for a discussion.
+    let id: String
+    let item: Item
+    /// The marks in the row's left column.
+    let waitingOnYou: Bool
+    let card: Bool
+
+    var conversationId: String? {
+        if case .conversation(let c) = item { c.id } else { nil }
+    }
+
+    static func conversation(_ c: InboxConversation) -> InboxIndexRow {
+        InboxIndexRow(id: "c:" + c.id, item: .conversation(c), waitingOnYou: c.state == .waitingOnYou, card: c.kind == .card)
+    }
+
+    static func prompt(_ p: InboxPrompt) -> InboxIndexRow {
+        InboxIndexRow(id: "p:" + p.id, item: .prompt(p), waitingOnYou: true, card: false)
+    }
+
+    static func discussion(_ d: InboxDiscussion) -> InboxIndexRow {
+        InboxIndexRow(id: "d:" + d.id, item: .discussion(d), waitingOnYou: false, card: false)
+    }
+
+    /// The text `/` matches against: the seat, subject and snippet, or the session's title and request.
+    var searchText: [String] {
+        switch item {
+        case .conversation(let c): [c.seat, c.subject, c.snippet]
+        case .prompt(let p): [p.sessionTitle, p.request, p.hostLabel]
+        case .discussion(let d): [d.title]
+        }
+    }
+}
+
+/// The Mac inbox's index, in the order it draws: what waits on him above a divider, what waits on a seat below it,
+/// dimmed. With Done shown, the closed conversations alone. Derived with the groups, once per change of the list,
+/// the sessions, the filter or the Done switch.
+struct InboxIndex: Equatable {
+    /// Conversations waiting on him, newest activity first, then sessions waiting on him for a permission or an
+    /// answer. With Done shown, the closed conversations, newest first.
+    var waiting: [InboxIndexRow] = []
+    /// Conversations waiting on a seat, newest activity first, then open discussions. Empty with Done shown.
+    var onSeats: [InboxIndexRow] = []
+
+    var rows: [InboxIndexRow] { waiting + onSeats }
+    /// Every row's id in the index's order: what j and k walk.
+    var ids: [String] { rows.map(\.id) }
+    /// The conversation ids in the index's order: what n and p walk in the reader.
+    var conversationIds: [String] { rows.compactMap(\.conversationId) }
+
+    static func make(_ groups: InboxGroups, done: Bool, filter: String) -> InboxIndex {
+        var index = InboxIndex()
+        if done {
+            index.waiting = newestFirst(groups.closed).map(InboxIndexRow.conversation)
+        } else {
+            index.waiting = newestFirst(groups.waitingOnYou).map(InboxIndexRow.conversation) + groups.prompts.map(InboxIndexRow.prompt)
+            index.onSeats = newestFirst(groups.waitingOnSeats).map(InboxIndexRow.conversation) + groups.discussions.map(InboxIndexRow.discussion)
+        }
+
+        // `/`: rows whose text holds every word typed, in any case.
+        let words = filter.split(whereSeparator: \.isWhitespace).map(String.init)
+        if !words.isEmpty {
+            func matches(_ row: InboxIndexRow) -> Bool {
+                let text = row.searchText
+                return words.allSatisfy { word in text.contains { $0.localizedCaseInsensitiveContains(word) } }
+            }
+            index.waiting = index.waiting.filter(matches)
+            index.onSeats = index.onSeats.filter(matches)
+        }
+        return index
+    }
+
+    /// Newest activity first. The plugin's own order breaks ties and places a conversation without a time.
+    static func newestFirst(_ conversations: [InboxConversation]) -> [InboxConversation] {
+        conversations.enumerated().sorted { a, b in
+            let at = a.element.updatedAt ?? .distantPast, bt = b.element.updatedAt ?? .distantPast
+            return at != bt ? at > bt : a.offset < b.offset
+        }.map(\.element)
+    }
+
+    /// The conversation `n` (+1) or `p` (-1) opens from `current` in `order`; nil at either end. From a conversation
+    /// no longer in the order, both start at the first.
+    static func step(from current: String?, in order: [String], by delta: Int) -> String? {
+        guard let current, let at = order.firstIndex(of: current) else { return order.first }
+        let next = at + delta
+        return order.indices.contains(next) ? order[next] : nil
+    }
+
+    /// The row highlighted once `id` leaves the index: the one after it, else the one before it.
+    static func neighbour(of id: String, in ids: [String]) -> String? {
+        guard let at = ids.firstIndex(of: id) else { return ids.first }
+        if at + 1 < ids.count { return ids[at + 1] }
+        return at > 0 ? ids[at - 1] : nil
     }
 }
 
@@ -243,8 +348,6 @@ enum DiscussSource: Equatable, Identifiable {
 enum InboxFocus: Hashable {
     case to, subject, text, send, delivery, closeAfterSending, discuss, done
     case option(Int)
-    /// The conversation's message pane, where number keys answer an open card. It is not in the Tab order.
-    case messages
 }
 
 /// The order Tab walks the detail pane's controls in: visual order, left to right and top to bottom, skipping
@@ -314,10 +417,16 @@ final class InboxModel {
     var closeAfterSending = false
     /// Unsent text, kept across switching, leaving the inbox and relaunching.
     let drafts: InboxDrafts
-    var showClosed = false
+    /// The Mac's index lists the closed conversations, under Done, instead of the open ones.
+    var showDone = false
+    /// The text `/` filters the Mac's index by; empty lists every row.
+    var filter = ""
     /// The discussion sheet's subject while it is open.
     var discussing: DiscussSource?
     private(set) var busy = false
+    /// Counts the sends the plugin took (replies, answers, new messages), so the open conversation scrolls to his
+    /// message once per send, whichever key or button sent it.
+    private(set) var sends = 0
     /// Counts ⌘N presses, so the new message form takes the keyboard even when it is already shown.
     private(set) var newMessageRequests = 0
 
@@ -428,6 +537,13 @@ final class InboxModel {
         openAnswers = answeredOptions(conversation)
     }
 
+    /// Leaves the reader or the new message form for the index. The open conversation is dropped; opening it again
+    /// reads it again.
+    func showIndex() {
+        selection = nil
+        hide()
+    }
+
     /// ⌘N in the inbox: shows the new message form with the keyboard in its first field.
     func newMessage() {
         selection = .write
@@ -534,6 +650,7 @@ final class InboxModel {
             if resetsChoices {
                 delivery = Self.defaultDelivery
                 closeAfterSending = false
+                sends += 1
             }
             lastError = nil
             return true

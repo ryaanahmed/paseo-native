@@ -40,10 +40,11 @@ extension AppModel {
 
     var inboxHost: HostStore? { inbox.hostId.flatMap { host($0) } }
 
-    func inboxClient() -> InboxClient? { try? inboxHost?.inboxClient() }
+    func inboxClient() -> InboxClient? { inboxClientForTests ?? (try? inboxHost?.inboxClient()) }
 
     /// The list's groups: the plugin's conversations, plus the prompts and discussions from every host's sessions,
-    /// and the seat status of each conversation waiting on a seat and of the open one. Walks every host's sessions.
+    /// the seat status of each conversation waiting on a seat and of the open one, and the index made from them.
+    /// Walks every host's sessions.
     func makeInboxGroups() -> InboxGroups {
         let prompts = InboxGroups.prompts(in: hosts.map { ($0.id, $0.label, Array($0.agents.values)) }, workerRuns: seats.workerRuns)
         let discussions = InboxGroups.discussions(in: hosts.map { ($0.id, Array($0.agents.values)) })
@@ -52,6 +53,7 @@ extension AppModel {
         for conversation in groups.waitingOnSeats + (inbox.open.map { [$0] } ?? []) {
             groups.seatStatuses[conversation.id] = InboxGroups.seatStatus(of: conversation, seats: inbox.list.seats, agents: agents)
         }
+        groups.index = InboxIndex.make(groups, done: inbox.showDone, filter: inbox.filter)
         return groups
     }
 
@@ -68,6 +70,50 @@ extension AppModel {
         destination = .inbox
         revealDetail += 1
         Task { await pollInbox(force: true) }
+    }
+
+    /// Opens a row of the index, as a click or Enter does: a conversation in the reader, a session in the main pane.
+    func openInboxRow(_ row: InboxIndexRow) {
+        switch row.item {
+        case .conversation(let c):
+            openInboxConversation(c.id, order: inboxGroups.index.conversationIds)
+        case .prompt(let p):
+            open(p.ref)
+            revealDetail += 1
+        case .discussion(let d):
+            open(d.ref)
+            revealDetail += 1
+        }
+    }
+
+    /// Shows a conversation in the reader. `order` is what n and p walk from it; the highlight follows it so u
+    /// returns to it.
+    func openInboxConversation(_ id: String, order: [String]) {
+        keyboard.pane = .main
+        keyboard.inboxRow = "c:" + id
+        keyboard.messageRow = nil
+        keyboard.readerOrder = order
+        let client = inboxClient()
+        Task { await inbox.select(id, client: client) }
+    }
+
+    /// A number key or an answer button: answers the open card's option at once, with the reply box as its note.
+    func answerInboxCard(_ option: Int) {
+        guard let client = inboxClient() else { return }
+        Task { _ = await inbox.answer(option, client: client) }
+    }
+
+    /// e, or Done: closes the open conversation with the plugin's `close`. Once the plugin has closed it the index
+    /// shows, with the next conversation in its order highlighted, else the one before it. A failed close leaves the reader open with the error.
+    func archiveInboxConversation() {
+        guard case .conversation(let id) = inbox.selection, let client = inboxClient() else { return }
+        let next = InboxIndex.neighbour(of: id, in: inboxGroups.index.conversationIds).map { "c:" + $0 }
+        Task {
+            guard await inbox.close(client: client) else { return }
+            inbox.showIndex()
+            keyboard.pane = .main
+            keyboard.inboxRow = next
+        }
     }
 
     /// Reads the list when a poll is due: every few seconds while the inbox is in front, every half minute for

@@ -1,5 +1,5 @@
-// The inbox (Mac only): the list in its groups on the left, a conversation, a card or Write on the right,
-// and the sheet that starts a discussion on a picked model.
+// The inbox (Mac only): one pane that shows the index of conversations, or one of them (or the new message form) at
+// the pane's full width, and the sheet that starts a discussion on a picked model.
 
 #if os(macOS)
 import PaseoKit
@@ -16,34 +16,35 @@ struct InboxView: View {
 
     var body: some View {
         @Bindable var inbox = model.inbox
-        HStack(spacing: 0) {
-            InboxListPane()
-                .frame(width: 330)
-                .background(Theme.surface1)
-            PaneDivider(.vertical)
-            detail
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-        }
-        .background(Theme.surface0)
-        .environment(\.openURL, links.action)
-        .sheet(item: $inbox.discussing) { source in DiscussSheet(source: source) }
-        .task { await model.followInboxGroups() }
+        page
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(Theme.surface0)
+            .environment(\.openURL, links.action)
+            .sheet(item: $inbox.discussing) { source in DiscussSheet(source: source) }
+            .task { await model.followInboxGroups() }
     }
 
-    @ViewBuilder private var detail: some View {
+    /// The index, or what it opened in its place.
+    @ViewBuilder private var page: some View {
         switch model.inbox.selection {
+        case nil:
+            InboxIndexView()
         case .write:
-            InboxWriteView()
+            VStack(spacing: 0) {
+                InboxBackBar()
+                PaneDivider(.horizontal)
+                InboxWriteView()
+            }
         case .conversation(let id):
             if let open = model.inbox.open, open.id == id {
                 InboxConversationView(conversation: open).id(id)
             } else {
-                ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+                VStack(spacing: 0) {
+                    InboxBackBar()
+                    PaneDivider(.horizontal)
+                    ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
             }
-        case nil:
-            Text("Pick a conversation, or write to a seat.")
-                .font(.ui(size: 14)).foregroundStyle(Theme.muted)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
     }
 }
@@ -59,161 +60,222 @@ struct InboxView: View {
     }
 }
 
-// MARK: List
-
-private struct InboxListPane: View {
+/// The way back to the index from the reader or the new message form, as u does.
+private struct InboxBackBar: View {
     @Environment(AppModel.self) private var model
+
+    var body: some View {
+        HStack {
+            Button { model.performNav(.backToIndex) } label: {
+                Label(model.inbox.showDone ? "Done" : "Inbox", systemImage: "chevron.left").font(.ui(size: 13))
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(Theme.accentBright)
+            .help("Back to the list (u)")
+            Spacer()
+        }
+        .padding(.horizontal, 14).frame(height: 34)
+    }
+}
+
+// MARK: Index
+
+/// The index: what waits on him, newest first; under a thin line and dimmed, what waits on a seat. With Done shown,
+/// the closed conversations. Each row has a column of marks at its left: waiting on him, and a card.
+private struct InboxIndexView: View {
+    @Environment(AppModel.self) private var model
+    @FocusState private var filterFocused: Bool
 
     var body: some View {
         @Bindable var inbox = model.inbox
         let groups = model.inboxGroups
+        let index = groups.index
+        let done = model.inbox.showDone
+        let drafts = model.inbox.drafts.conversationsWithDrafts
         VStack(spacing: 0) {
-            HStack {
-                Text("Inbox").font(.ui(size: 16, weight: .medium))
+            HStack(spacing: 12) {
+                Text(done ? "Done" : "Inbox").font(.ui(size: 16, weight: .medium))
+                TextField("Filter (/)", text: $inbox.filter)
+                    .textFieldStyle(.roundedBorder).font(.ui(size: 13))
+                    .frame(maxWidth: 260)
+                    .focused($filterFocused)
+                    // Return keeps the filter and gives the keys to the rows; Esc clears it.
+                    .onSubmit { leaveFilter(clearing: false) }
+                    .onExitCommand { leaveFilter(clearing: true) }
                 Spacer()
-                Button { model.inbox.selection = .write } label: {
+                Button { model.performNav(.toggleDone) } label: {
+                    Label(done ? "Inbox" : "Done", systemImage: done ? "tray" : "checkmark.circle").font(.ui(size: 13))
+                }
+                .buttonStyle(.plain)
+                .help(done ? "Show the open conversations (d)" : "Show the closed conversations (d)")
+                Button { model.inbox.newMessage() } label: {
                     Label("Write", systemImage: "square.and.pencil").font(.ui(size: 13))
                 }
                 .buttonStyle(.plain)
-                .foregroundStyle(model.inbox.selection == .write ? Theme.accent : Theme.foreground)
                 .help("Write to a seat")
             }
             .padding(.horizontal, 14).frame(height: 44)
             PaneDivider(.horizontal)
 
             ScrollViewReader { proxy in
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 0) {
-                    header(String(localized: "Waiting on you · \(groups.waitingOnYou.count + groups.prompts.count)", bundle: AppBuild.resources))
-                    ForEach(groups.waitingOnYou) { c in conversationRow(c, status: nil) }
-                    ForEach(groups.prompts) { p in promptRow(p) }
-
-                    header(String(localized: "Waiting on seats · \(groups.waitingOnSeats.count)", bundle: AppBuild.resources))
-                    ForEach(groups.waitingOnSeats) { c in conversationRow(c, status: groups.seatStatuses[c.id]) }
-
-                    header(String(localized: "Discussions · \(groups.discussions.count)", bundle: AppBuild.resources))
-                    ForEach(groups.discussions) { d in discussionRow(d) }
-
-                    if !groups.closed.isEmpty {
-                        Button { inbox.showClosed.toggle() } label: {
-                            HStack(spacing: 6) {
-                                Image(systemName: inbox.showClosed ? "chevron.down" : "chevron.right").font(.ui(size: 10, weight: .semibold))
-                                Text("Closed · \(groups.closed.count)")
-                            }
-                            .font(.ui(size: 12, weight: .medium)).foregroundStyle(Theme.muted)
-                            .padding(.horizontal, 14).padding(.top, 18).padding(.bottom, 6)
-                            .contentShape(Rectangle())
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 0) {
+                        ForEach(index.waiting) { row in
+                            InboxIndexRowView(row: row, dimmed: false, status: nil,
+                                              draft: row.conversationId.map { drafts.contains($0) } ?? false)
                         }
-                        .buttonStyle(.plain)
-                        if inbox.showClosed {
-                            ForEach(groups.closed) { c in conversationRow(c, status: nil) }
+                        if !index.waiting.isEmpty && !index.onSeats.isEmpty {
+                            Rectangle().fill(Theme.borderAccent.opacity(0.5)).frame(height: 1)
+                                .padding(.horizontal, 14).padding(.vertical, 6)
+                        }
+                        ForEach(index.onSeats) { row in
+                            InboxIndexRowView(row: row, dimmed: true, status: row.conversationId.flatMap { groups.seatStatuses[$0] },
+                                              draft: row.conversationId.map { drafts.contains($0) } ?? false)
+                        }
+                        if index.rows.isEmpty {
+                            Text(emptyText(done: done)).font(.ui(size: 13)).foregroundStyle(Theme.muted)
+                                .padding(.horizontal, 14).padding(.vertical, 18)
                         }
                     }
+                    .padding(.vertical, 6)
                 }
-                .padding(.bottom, 20)
-            }
-            .background { NavListFollower(list: .inbox, proxy: proxy) }
+                .background { NavListFollower(list: .inbox, proxy: proxy) }
             }
             if let error = model.inbox.lastError {
                 Text(error).font(.ui(size: 11)).foregroundStyle(Theme.destructive).lineLimit(2)
                     .padding(10).frame(maxWidth: .infinity, alignment: .leading)
             }
         }
+        .onReceive(NotificationCenter.default.publisher(for: .focusInboxFilter)) { _ in filterFocused = true }
     }
 
-    private func header(_ title: String) -> some View {
-        Text(title).font(.ui(size: 12, weight: .medium)).foregroundStyle(Theme.muted)
-            .padding(.horizontal, 14).padding(.top, 18).padding(.bottom, 6)
+    private func emptyText(done: Bool) -> String {
+        if !model.inbox.filter.isEmpty { return String(localized: "Nothing matches the filter", bundle: AppBuild.resources) }
+        return done ? String(localized: "No closed conversations", bundle: AppBuild.resources)
+            : String(localized: "Nothing waiting", bundle: AppBuild.resources)
     }
 
-    private func conversationRow(_ c: InboxConversation, status: InboxSeatStatus?) -> some View {
-        let selected = model.inbox.selection == .conversation(c.id)
-        return Button {
-            Task { await model.inbox.select(c.id, client: model.inboxClient()) }
-        } label: {
-            HStack(alignment: .top, spacing: 10) {
-                Image(systemName: c.state == .waitingOnYou ? "circle.fill" : "circle")
-                    .font(.ui(size: 8)).padding(.top, 5)
-                    .foregroundStyle(c.state == .waitingOnYou ? Theme.accent : Theme.muted)
-                VStack(alignment: .leading, spacing: 2) {
-                    HStack(spacing: 6) {
-                        Text(c.seat).font(.ui(size: 13, weight: .medium)).lineLimit(1)
-                        if c.kind == .card {
-                            Text("Card").font(.ui(size: 10)).foregroundStyle(Theme.muted)
-                                .padding(.horizontal, 5).padding(.vertical, 1)
-                                .background(Theme.surface2, in: RoundedRectangle(cornerRadius: 4))
-                        }
-                        Spacer(minLength: 4)
-                        if model.inbox.drafts.conversationsWithDrafts.contains(c.id) {
-                            Text("draft").font(.ui(size: 11)).foregroundStyle(Theme.accent)
-                        }
-                        if let at = c.updatedAt { InboxTime(date: at).font(.ui(size: 11)).foregroundStyle(Theme.muted) }
-                    }
-                    Text(c.subject).font(.ui(size: 13)).lineLimit(1)
-                    if let status {
-                        Text(seatStatusText(status)).font(.ui(size: 11)).foregroundStyle(Theme.muted).lineLimit(1)
-                    } else if !c.snippet.isEmpty {
-                        Text(c.snippet).font(.ui(size: 11)).foregroundStyle(Theme.muted).lineLimit(1)
-                    }
-                }
-            }
-            .padding(.horizontal, 14).padding(.vertical, 7)
-            .background(selected ? Theme.selection : .clear)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .navRow(.inbox, id: "c:" + c.id, cornerRadius: 6)
+    /// Leaves the filter for nav mode, with the highlight on the first row it kept.
+    private func leaveFilter(clearing: Bool) {
+        if clearing { model.inbox.filter = "" }
+        filterFocused = false
+        model.keyboard.inboxRow = nil
+        model.performNav(.leaveText)
     }
+}
 
-    private func promptRow(_ p: InboxPrompt) -> some View {
-        Button {
-            model.open(p.ref)
-            model.revealDetail += 1
-        } label: {
-            HStack(alignment: .top, spacing: 10) {
-                Image(systemName: "questionmark.bubble").font(.ui(size: 12)).foregroundStyle(Theme.dotWarning).padding(.top, 2)
-                VStack(alignment: .leading, spacing: 2) {
-                    HStack(spacing: 6) {
-                        Text(p.sessionTitle).font(.ui(size: 13, weight: .medium)).lineLimit(1)
-                        Spacer(minLength: 4)
-                        Text(p.hostLabel).font(.ui(size: 11)).foregroundStyle(Theme.muted).lineLimit(1)
-                    }
-                    Text(p.count > 1 ? String(localized: "\(p.request) and \(p.count - 1) more", bundle: AppBuild.resources) : p.request)
-                        .font(.ui(size: 12)).foregroundStyle(Theme.muted).lineLimit(1)
-                }
-            }
-            .padding(.horizontal, 14).padding(.vertical, 7)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .help(p.tooltip ?? String(localized: "Open the session at its question", bundle: AppBuild.resources))
-        .navRow(.inbox, id: "p:" + p.id, cornerRadius: 6)
-    }
+/// One row of the index. A conversation shows its subject, seat and last words (or the seat's state while it waits on
+/// the seat); a session waiting on him shows its question; a discussion has its close button.
+private struct InboxIndexRowView: View {
+    let row: InboxIndexRow
+    let dimmed: Bool
+    let status: InboxSeatStatus?
+    let draft: Bool
+    @Environment(AppModel.self) private var model
 
-    private func discussionRow(_ d: InboxDiscussion) -> some View {
-        HStack(alignment: .center, spacing: 10) {
-            Button {
-                model.open(d.ref)
-                model.revealDetail += 1
-            } label: {
-                HStack(spacing: 10) {
-                    Image(systemName: "bubble.left.and.bubble.right").font(.ui(size: 11))
-                        .foregroundStyle(d.running ? Theme.dotRunning : Theme.muted)
-                    Text(d.title.hasPrefix(SAInbox.discussTitlePrefix) ? String(d.title.dropFirst(SAInbox.discussTitlePrefix.count)) : d.title)
-                        .font(.ui(size: 13)).lineLimit(1)
-                    Spacer(minLength: 4)
-                    if let m = d.model { Text(m).font(.ui(size: 11)).foregroundStyle(Theme.muted).lineLimit(1) }
+    var body: some View {
+        HStack(alignment: .top, spacing: 6) {
+            Button { model.openInboxRow(row) } label: {
+                HStack(alignment: .top, spacing: 4) {
+                    InboxMarks(waitingOnYou: row.waitingOnYou, card: row.card).padding(.top, 2)
+                    content
                 }
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            Button { model.closeDiscussion(d) } label: { Image(systemName: "xmark").font(.ui(size: 10, weight: .semibold)) }
-                .buttonStyle(.plain).foregroundStyle(Theme.muted)
-                .help("Close the discussion: archives it and its running workers")
-                .accessibilityLabel("Close discussion")
+            .help(help)
+            if case .discussion(let d) = row.item {
+                Button { model.closeDiscussion(d) } label: { Image(systemName: "xmark").font(.ui(size: 10, weight: .semibold)) }
+                    .buttonStyle(.plain).foregroundStyle(Theme.muted).padding(.top, 3)
+                    .help("Close the discussion: archives it and its running workers")
+                    .accessibilityLabel("Close discussion")
+            }
         }
-        .padding(.horizontal, 14).padding(.vertical, 7)
-        .navRow(.inbox, id: "d:" + d.id, cornerRadius: 6)
+        .padding(.leading, 8).padding(.trailing, 14).padding(.vertical, 7)
+        .opacity(dimmed ? 0.55 : 1)
+        .navRow(.inbox, id: row.id, cornerRadius: 6)
+    }
+
+    private var help: String {
+        switch row.item {
+        case .conversation: String(localized: "Open the conversation", bundle: AppBuild.resources)
+        case .prompt(let p): p.tooltip ?? String(localized: "Open the session at its question", bundle: AppBuild.resources)
+        case .discussion: String(localized: "Open the discussion", bundle: AppBuild.resources)
+        }
+    }
+
+    @ViewBuilder private var content: some View {
+        switch row.item {
+        case .conversation(let c):
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 8) {
+                    Text(c.subject).font(.ui(size: 13)).lineLimit(1)
+                    Spacer(minLength: 8)
+                    if draft { Text("draft").font(.ui(size: 11)).foregroundStyle(Theme.accent) }
+                    if let at = c.updatedAt { InboxTime(date: at).font(.ui(size: 11)).foregroundStyle(Theme.muted) }
+                }
+                HStack(spacing: 6) {
+                    Text(c.seat)
+                    if let status {
+                        Text(verbatim: "·")
+                        Text(seatStatusText(status))
+                    } else if !c.snippet.isEmpty {
+                        Text(verbatim: "·")
+                        Text(c.snippet)
+                    }
+                }
+                .font(.ui(size: 11)).foregroundStyle(Theme.muted).lineLimit(1)
+            }
+        case .prompt(let p):
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 8) {
+                    Image(systemName: "questionmark.bubble").font(.ui(size: 11)).foregroundStyle(Theme.dotWarning)
+                    Text(p.sessionTitle).font(.ui(size: 13)).lineLimit(1)
+                    Spacer(minLength: 8)
+                    Text(p.hostLabel).font(.ui(size: 11)).foregroundStyle(Theme.muted).lineLimit(1)
+                }
+                Text(p.count > 1 ? String(localized: "\(p.request) and \(p.count - 1) more", bundle: AppBuild.resources) : p.request)
+                    .font(.ui(size: 11)).foregroundStyle(Theme.muted).lineLimit(1)
+            }
+        case .discussion(let d):
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 8) {
+                    Image(systemName: "bubble.left.and.bubble.right").font(.ui(size: 11))
+                        .foregroundStyle(d.running ? Theme.dotRunning : Theme.muted)
+                    Text(d.title.hasPrefix(SAInbox.discussTitlePrefix) ? String(d.title.dropFirst(SAInbox.discussTitlePrefix.count)) : d.title)
+                        .font(.ui(size: 13)).lineLimit(1)
+                    Spacer(minLength: 8)
+                }
+                if let m = d.model { Text(m).font(.ui(size: 11)).foregroundStyle(Theme.muted).lineLimit(1) }
+            }
+        }
+    }
+}
+
+/// The index's mark column: a dot while the row waits on him, and a card's mark. Each mark keeps its slot, so the
+/// rows' text lines up whichever marks they carry.
+private struct InboxMarks: View {
+    let waitingOnYou: Bool
+    let card: Bool
+
+    var body: some View {
+        HStack(spacing: 2) {
+            slot(waitingOnYou) {
+                Image(systemName: "circle.fill").font(.ui(size: 7)).foregroundStyle(Theme.accent)
+                    .help("Waiting on you").accessibilityLabel("Waiting on you")
+            }
+            .frame(width: 12)
+            slot(card) {
+                Image(systemName: "list.bullet.rectangle").font(.ui(size: 10)).foregroundStyle(Theme.muted)
+                    .help("A decision card").accessibilityLabel("Card")
+            }
+            .frame(width: 14)
+        }
+        .frame(width: 30, height: 16, alignment: .leading)
+    }
+
+    @ViewBuilder private func slot(_ shown: Bool, @ViewBuilder _ mark: () -> some View) -> some View {
+        if shown { mark() } else { Color.clear }
     }
 }
 
@@ -247,6 +309,8 @@ private struct InboxConversationView: View {
     /// scrolls up, they leave his place alone. `InboxFollow` keeps `following`.
     @State private var position = ScrollPosition(idType: String.self, edge: .bottom)
     @State private var following = true
+    /// Space and the paging keys while this reader is on screen.
+    @State private var keyScrolls = TimelineKeyScrolls()
     /// The index of the first message laid out in full: the newest ones when the conversation opened, and every
     /// message that arrives while it is open. Fixed at the opening, so no row moves between the two stacks.
     @State private var firstFull: Int
@@ -264,6 +328,7 @@ private struct InboxConversationView: View {
         // Read here so the view redraws when focus moves and its key handlers see where it is now.
         let focused = focus
         VStack(spacing: 0) {
+            InboxBackBar()
             VStack(alignment: .leading, spacing: 3) {
                 Text(conversation.subject).font(.ui(size: 17, weight: .medium)).lineLimit(2)
                 HStack(spacing: 6) {
@@ -273,7 +338,7 @@ private struct InboxConversationView: View {
                 }
                 .font(.ui(size: 12)).foregroundStyle(Theme.muted)
             }
-            .padding(.horizontal, 20).padding(.vertical, 12)
+            .padding(.horizontal, 20).padding(.bottom, 12)
             .frame(maxWidth: .infinity, alignment: .leading)
             Rectangle().fill(Theme.borderAccent).frame(height: 1)
 
@@ -281,6 +346,7 @@ private struct InboxConversationView: View {
             // A lazy stack places a row it has not measured from estimated heights, so with every row lazy the
             // scroll to the marker could come to rest where no row was mounted (a blank pane), or part way up.
             // Laid out in full, the marker's place is exact and the opening's one scroll lands on it.
+            ScrollViewReader { proxy in
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
                     Color.clear.frame(height: 6)
@@ -297,27 +363,21 @@ private struct InboxConversationView: View {
             .scrollPosition($position)
             .defaultScrollAnchor(.bottom, for: .initialOffset)
             .defaultScrollAnchor(.bottom, for: .alignment)
-            .modifier(InboxFollow(following: $following, position: $position))
-            // The message pane takes the keyboard when a card question is open, so its number keys answer it.
-            .focusable()
-            .focused($focus, equals: .messages)
-            .focusEffectDisabled()
+            .modifier(InboxFollow(following: $following, position: $position, keyScrolls: keyScrolls))
+            .background { InboxMessageFollower(proxy: proxy, following: $following) }
             .onAppear {
-                if question != nil { focus = .messages }
                 // Opening a conversation shows its newest message: one scroll, from the opening.
                 scrollToNewest()
+            }
             }
 
             Rectangle().fill(Theme.borderAccent).frame(height: 1)
             composer(question: question)
         }
-        // Number keys answer an open card while the reply box does not have the keyboard.
-        .onKeyPress(characters: .decimalDigits) { press in
-            guard focused != .text, let question, let n = Int(press.characters), question.options.contains(where: { $0.n == n })
-            else { return .ignored }
-            answer(n)
-            return .handled
-        }
+        // A send of his, by key or button, shows his message: one scroll per send.
+        .onChange(of: model.inbox.sends) { scrollToNewest() }
+        .onAppear { model.keyboard.showReader(keyScrolls) }
+        .onDisappear { model.keyboard.hideReader(keyScrolls) }
         .inboxKeyboard($focus, focused: focused, order: tabOrder(question: question), press: press, step: step)
         .inboxNavKeys($focus, focused: focused)
     }
@@ -347,7 +407,7 @@ private struct InboxConversationView: View {
         case .closeAfterSending: model.inbox.closeAfterSending.toggle()
         case .discuss: discuss()
         case .done: close()
-        case .to, .subject, .text, .messages: return false
+        case .to, .subject, .text: return false
         }
         return true
     }
@@ -391,7 +451,7 @@ private struct InboxConversationView: View {
                 Spacer()
                 if conversation.state != .closed {
                     Button("Done") { close() }
-                        .help("Close the conversation")
+                        .help("Close the conversation and return to the list (e)")
                         .disabled(model.inbox.busy)
                         .focusable()
                         .focused($focus, equals: .done)
@@ -421,17 +481,16 @@ private struct InboxConversationView: View {
 
     private func reply() {
         guard let client else { return }
-        Task { if await model.inbox.reply(client: client) { scrollToNewest() } }
+        Task { _ = await model.inbox.reply(client: client) }
     }
 
     private func answer(_ n: Int) {
-        guard let client else { return }
-        Task { if await model.inbox.answer(n, client: client) { scrollToNewest() } }
+        model.answerInboxCard(n)
     }
 
+    /// Done does what e does: closes the conversation and returns to the list.
     private func close() {
-        guard let client else { return }
-        Task { _ = await model.inbox.close(client: client) }
+        model.archiveInboxConversation()
     }
 }
 
@@ -450,9 +509,28 @@ private struct InboxMessageRows: View {
         ForEach(messages[min(first, upper)..<upper]) { m in
             InboxMessageView(message: m, open: m.id == inbox.openQuestion?.id, text: inbox.openText[m.id],
                              answered: inbox.openAnswers[m.id])
+                .navRow(.inboxMessages, id: m.id, cornerRadius: 12, inset: -6)
                 .modifier(InboxColumn())
                 .modifier(InboxRowProbe.Mark(id: m.id))
         }
+    }
+}
+
+/// Keeps the reader's highlighted message in view: one scroll per change of the highlight, which only j, k, g and
+/// G make. A message above the newest stops following, so a message arriving leaves his place alone.
+private struct InboxMessageFollower: View {
+    let proxy: ScrollViewProxy
+    @Binding var following: Bool
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        Color.clear
+            .onChange(of: model.keyboard.highlighted(.inboxMessages, page: model.navMainPage)) { _, id in
+                guard let id else { return }
+                let newest = model.inbox.open?.messages.last?.id == id
+                if following != newest { following = newest }
+                proxy.scrollTo(KeyboardNavigation.scrollID(.inboxMessages, id), anchor: newest ? .bottom : .top)
+            }
     }
 }
 
@@ -491,11 +569,14 @@ private struct InboxMessageRows: View {
 struct InboxFollow: ViewModifier {
     @Binding var following: Bool
     @Binding var position: ScrollPosition
+    /// Space and the paging keys, from nav mode.
+    var keyScrolls: TimelineKeyScrolls? = nil
     @State private var tracker = InboxFollowTracker()
     @State private var scrollEvents = 0
 
     func body(content: Content) -> some View {
         content
+            .onChange(of: keyScrolls?.serial) { performKeyScroll() }
             .defaultScrollAnchor(following ? .bottom : .top, for: .sizeChanges)
             .onScrollGeometryChange(for: InboxScrollGeometry.self, of: InboxScrollGeometry.init) { old, new in
                 tracker.note(old, new, following: following, positionedByUser: position.isPositionedByUser)
@@ -524,6 +605,16 @@ struct InboxFollow: ViewModifier {
                 if let next = tracker.take(following: following), next != following { following = next }
             }
     }
+
+    /// Moves by the key's request from where the reader is, within its content. A move that leaves the newest
+    /// message stops following; one that reaches it follows again.
+    private func performKeyScroll() {
+        guard let keys = keyScrolls, let geometry = tracker.latest, geometry.viewport > 0 else { return }
+        let target = geometry.target(of: keys.move)
+        let follow = geometry.height - geometry.viewport - target < InboxScrollGeometry.bottomTolerance
+        if following != follow { following = follow }
+        position.scrollTo(y: target)
+    }
 }
 
 /// The conversation's latest scroll geometry and what his scrolling decided about following. A reference that no
@@ -531,12 +622,15 @@ struct InboxFollow: ViewModifier {
 @MainActor final class InboxFollowTracker {
     var phase: ScrollPhase = .idle
     private(set) var geometryChanges = 0
+    /// The geometry as it was last reported, for the paging keys.
+    private(set) var latest: InboxScrollGeometry?
     /// Whether to follow, as his scrolling left it since `following` last changed; nil when it agrees.
     var decided: Bool?
 
     /// Records a change of geometry, and what it says about following when the move was his.
     func note(_ old: InboxScrollGeometry, _ new: InboxScrollGeometry, following: Bool, positionedByUser: Bool) {
         geometryChanges += 1
+        latest = new
         let next = InboxScrollGeometry.following(after: old, new, was: decided ?? following, phase: phase,
                                                  positionedByUser: positionedByUser)
         decided = next == following ? nil : next
@@ -564,8 +658,21 @@ struct InboxScrollGeometry: Equatable {
         self.init(offset: geometry.contentOffset.y, height: geometry.contentSize.height, viewport: geometry.containerSize.height)
     }
 
+    /// How close to the end counts as at the newest message.
+    static let bottomTolerance: CGFloat = 32
+
     /// At the newest message, within a few points.
-    var nearBottom: Bool { height - offset - viewport < 32 }
+    var nearBottom: Bool { height - offset - viewport < Self.bottomTolerance }
+
+    /// The offset a key's move scrolls to from here, within the content.
+    func target(of move: TimelineKeyScrolls.Move) -> CGFloat {
+        let last = max(0, height - viewport)
+        switch move {
+        case .top: return 0
+        case .points(let distance): return min(max(0, offset + distance), last)
+        case .pages(let fraction): return min(max(0, offset + fraction * viewport), last)
+        }
+    }
 
     /// Whether to keep following after the geometry moved from `old` to `new`. He scrolled when the scroll view is
     /// in a gesture or its momentum, or when the position is his and the content and viewport kept their size (a
@@ -911,7 +1018,7 @@ struct InboxWriteView: View {
         case .closeAfterSending: model.inbox.closeAfterSending.toggle()
         case .send: if hasMessage && !model.inbox.busy { send() } else { return false }
         case .discuss: if trimmedSubject.isEmpty { return false } else { startDiscussion() }
-        case .subject, .text, .done, .option, .messages: return false
+        case .subject, .text, .done, .option: return false
         }
         return true
     }

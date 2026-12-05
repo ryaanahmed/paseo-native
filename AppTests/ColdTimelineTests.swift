@@ -99,9 +99,9 @@ private func seamPage(_ range: Range<Int>, _ whole: Bool) throws -> String {
         let reduce = host.reduceTimelinePage
         var reducedEntries = 0
         var reduction = Duration.zero
-        host.reduceTimelinePage = { base, page, edits in
+        host.reduceTimelinePage = { base, page, edits, open in
             let start = ContinuousClock.now
-            let timeline = await reduce(base, page, edits)
+            let timeline = await reduce(base, page, edits, open)
             reduction += start.duration(to: .now)
             reducedEntries += page["entries"]?.arrayValue?.count ?? 0
             return timeline
