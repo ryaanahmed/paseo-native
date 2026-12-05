@@ -70,19 +70,18 @@ import Testing
                 Color.white.frame(width: 200, height: MarkFixture.rowHeight).navRow(.sidebar, id: id)
             }
         }
-        .overlay(alignment: .top) { NavPaneEdge(pane: .sidebar) }
         .background(Color.white)
         .environment(model)
 
-        // The keys in the sidebar: its accent along the top, the outline on b alone.
+        // The keys in the sidebar: the outline on b alone.
         model.keyboard.pane = .sidebar
         let drawn = try MarkFixture.render(marks)
-        #expect(drawn.inked(fromY: 0, toY: 2) > 100, "accent")
+        #expect(drawn.inked(fromY: 0, toY: 2) == 0, "no strip along the top")
         #expect(drawn.inked(fromY: 4, toY: 36) == 0, "row a")
         #expect(drawn.inked(fromY: 40, toY: 80) > 100, "row b")
         #expect(drawn.inked(fromY: 84, toY: 120) == 0, "row c")
 
-        // The keys in the main pane: the sidebar draws neither.
+        // The keys in the main pane: the sidebar draws nothing.
         model.keyboard.pane = .main
         let quiet = try MarkFixture.render(marks)
         #expect(quiet.inked(fromY: 0, toY: 120) == 0)

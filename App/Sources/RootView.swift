@@ -98,9 +98,8 @@ struct RootView: View {
         #if os(macOS)
         MacPanes(sidebarShown: columns != .detailOnly) {
             SidebarView(showSettings: $showSettings, showAddHost: $showAddHost)
-                .overlay(alignment: .top) { NavPaneEdge(pane: .sidebar) }
         } main: {
-            mainPane.overlay(alignment: .top) { NavPaneEdge(pane: .main) }
+            mainPane
         }
         .toolbar {
             ToolbarItem(placement: .navigation) {

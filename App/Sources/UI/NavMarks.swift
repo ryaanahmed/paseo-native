@@ -1,5 +1,5 @@
-// What the single-key navigation draws: a thin accent along the top of the pane that takes the keys, a quiet
-// outline on the highlighted row of that pane's list, and the scroll that keeps the highlighted row in view.
+// What the single-key navigation draws: a quiet outline on the highlighted row of the list in the pane that takes
+// the keys, which is also the only mark of which pane that is, and the scroll that keeps that row in view.
 // Each is a small view of its own that reads the keyboard store, so a key press redraws these marks and not the
 // rows or the lists around them. On iPhone and iPad they draw nothing.
 
@@ -49,20 +49,6 @@ private struct NavRowOutline: View {
     }
 }
 #endif
-
-/// The accent along the top edge of the pane that takes the nav keys.
-struct NavPaneEdge: View {
-    let pane: NavPane
-    @Environment(AppModel.self) private var model
-
-    var body: some View {
-        #if os(macOS)
-        if model.keyboard.pane == pane {
-            Rectangle().fill(Theme.accent).frame(height: 2).allowsHitTesting(false)
-        }
-        #endif
-    }
-}
 
 /// Keeps a list's highlighted row in view: one scroll per change of the highlight, which only a key press makes.
 struct NavListFollower: View {
