@@ -365,7 +365,13 @@ struct FileViewer: View {
                     switch c.kind {
                     case .text:
                         if ["md", "markdown"].contains(ext) && line == nil && preview {
-                            ScrollView { MarkdownView(text: c.text ?? "").padding(20) }
+                            ScrollView {
+                                #if os(macOS)
+                                MarkdownView(text: c.text ?? "", continuousSelection: true).padding(20)
+                                #else
+                                MarkdownView(text: c.text ?? "").padding(20)
+                                #endif
+                            }
                         } else if ["html", "htm"].contains(ext) && line == nil && preview {
                             HTMLPreview(html: c.text ?? "")
                         } else {

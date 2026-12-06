@@ -13,6 +13,7 @@ actor DailyUseDaemon: FrameTransport {
     private let wholeTurns: Bool
     private let history: @Sendable (Range<Int>, Bool) throws -> String
     private let epoch: String
+    private let fileText: String?
     private(set) var timelineRequests: [JSONValue] = []
     private(set) var timelineBytesServed = 0
     private var incoming: [WireFrame] = []
@@ -23,13 +24,14 @@ actor DailyUseDaemon: FrameTransport {
     private(set) var helloAt: ContinuousClock.Instant?
     private let historySize: Int
 
-    init(id: String, historySize: Int, wholeTurns: Bool = false, epoch: String = "fixture",
+    init(id: String, historySize: Int, wholeTurns: Bool = false, epoch: String = "fixture", fileText: String? = nil,
          history: @escaping @Sendable (Range<Int>, Bool) throws -> String = DailyUseDaemon.history) throws {
         self.id = id
         self.historySize = historySize
         self.wholeTurns = wholeTurns
         self.history = history
         self.epoch = epoch
+        self.fileText = fileText
         // The fork asks the daemon to exclude background work at the source.
         let allWorkspaces = (0..<620).map { Self.workspace($0, pool: id) }
         let allAgents = (0..<213).map { Self.agent($0, pool: id) }
@@ -126,6 +128,13 @@ actor DailyUseDaemon: FrameTransport {
         guard let request = value["message"], let type = request["type"]?.stringValue else { return }
         counts[type, default: 0] += 1
         guard let requestID = request["requestId"]?.stringValue else { return }
+        if type == "file_explorer_request", let fileText {
+            deliver(try Self.push("file_explorer_response", [
+                "requestId": .string(requestID),
+                "file": ["kind": "text", "content": .string(fileText), "size": .number(Double(fileText.utf8.count))],
+            ]))
+            return
+        }
         let page = Int(request["page"]?["cursor"]?.stringValue ?? "0") ?? -1
         let body: String
         switch type {
