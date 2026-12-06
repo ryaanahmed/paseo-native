@@ -19,42 +19,45 @@ struct LaunchPhases: Sendable {
     init(entry: SuspendingClock.Instant) { self.entry = entry }
 
     mutating func mark(_ next: Phase, at now: SuspendingClock.Instant) {
-        guard layoutAt == nil else { return }
         switch next {
         case .appInit: break
         case .hosts:
             hostsAt = milliseconds(entry.duration(to: now))
         case .keychainLoad:
             loadStarted = now
+            return
         case .keychainRead:
             calls += 1
             readStarted = now
+            return
         case .keychainReadDone:
             if let start = readStarted { readTime += start.duration(to: now) }
             readStarted = nil
-            phase = .keychainLoad
             return
         case .hostsLoaded:
             hostsLoadedAt = milliseconds(entry.duration(to: now))
         case .modelBuilt:
             modelAt = milliseconds(entry.duration(to: now))
         case .rootLayout:
+            guard layoutAt == nil else { return }
             layoutAt = milliseconds(entry.duration(to: now))
+            phase = .rootLayout
         }
-        phase = next
+        if layoutAt == nil { phase = next }
     }
 
     mutating func keychainLoaded(at now: SuspendingClock.Instant) {
         guard let start = loadStarted else { return }
         loadTime = start.duration(to: now)
         loadStarted = nil
-        phase = .hosts
     }
 
     func line(at now: SuspendingClock.Instant) -> String {
         let times = [hostsAt, hostsLoadedAt, modelAt, layoutAt].map { $0.map(String.init) ?? "-" }
         let load = loadTime ?? loadStarted.map { $0.duration(to: now) }
         let read = readTime + (readStarted.map { $0.duration(to: now) } ?? .zero)
+        // Keychain work can overlap layout. Keep both the active operation and the layout timestamp.
+        let phase: Phase = if readStarted != nil { .keychainRead } else if loadStarted != nil { .keychainLoad } else { self.phase }
         return "\(phase.rawValue) " + times.joined(separator: "/")
             + " \(calls)/\(milliseconds(read))/\(load.map { String(milliseconds($0)) } ?? "-")"
     }

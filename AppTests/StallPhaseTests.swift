@@ -165,14 +165,57 @@ import Testing
             window.contentView = nil
             window.close()
         }
+
+        struct StoredHost: Encodable { let label: String; let offer: PairingOffer }
+        let fixture = StoredHost(label: "Slow read host", offer: .direct(serverId: "slow-read-host", endpoint: "localhost:1",
+                                                                        useTls: false, password: nil))
+        let data = try JSONEncoder().encode([fixture])
+        let (samples, readStarted) = AsyncStream<(SuspendingClock.Instant, Bool)>.makeStream()
+        let load = Task {
+            await model.loadSavedHosts { account, launch in
+                Keychain.read(account, service: "unused-test-service", launch: launch) { _, out in
+                    readStarted.yield((.now, Thread.isMainThread))
+                    readStarted.finish()
+                    Thread.sleep(forTimeInterval: 2)
+                    out?.pointee = data as CFData
+                    return errSecSuccess
+                }
+            }
+        }
+
+        var pending = samples.makeAsyncIterator()
+        let (start, readOnMainThread) = try #require(await pending.next())
+        let (probeAt, hostsWereEmpty) = await Task { @MainActor in
+            (SuspendingClock.now, model.hosts.isEmpty)
+        }.value
+        let responseTime = start.duration(to: probeAt)
+        #expect(!readOnMainThread)
+        #expect(responseTime <= .milliseconds(100))
+        #expect(hostsWereEmpty)
         for _ in 0..<5 {
             view.layoutSubtreeIfNeeded()
             try await Task.sleep(for: .milliseconds(20))
         }
+        #expect(model.hosts.isEmpty)
+        await load.value
+        #expect(model.host(fixture.offer.serverId)?.label == fixture.label)
+
         recorder.start()
         let recorded = try nextStall(recorder)
-        #expect(recorded.0.launch?.hasPrefix("rootLayout ") == true)
-        print("STALLPHASE root \(recorded.0.launch ?? "-") lineBytes=\(recorded.1)")
+        let field = try #require(recorded.0.launch)
+        let parts = field.split(separator: " ")
+        try #require(parts.count == 3)
+        #expect(parts[0] == "rootLayout")
+        let marks = parts[1].split(separator: "/").compactMap { Int($0) }
+        try #require(marks.count == 4)
+        #expect(marks[2] <= marks[3]) // Model built before first layout.
+        #expect(marks[3] < marks[1])  // First layout before saved hosts were applied.
+        let keychain = parts[2].split(separator: "/").compactMap { Int($0) }
+        try #require(keychain.count == 3)
+        #expect(keychain[0] == 1)
+        #expect(keychain[1] >= 2_000)
+        #expect(keychain[2] >= keychain[1])
+        print("STALLPHASE root \(field) mainActorResponse=\(responseTime) lineBytes=\(recorded.1)")
     }
 
     @Test(arguments: [8, 1000]) func aColdOpenWritesSevenMarks(historySize: Int) async throws {

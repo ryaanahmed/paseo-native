@@ -14,19 +14,22 @@ enum Keychain {
     }
 
     static func load(_ account: String, launch: StallRecorder? = nil) -> Data? {
-        launch?.launch(.keychainLoad)
-        defer { launch?.keychainLoaded() }
         guard let service else { return testItems.withLock { $0[account] } }
-        if let data = read(account, service: service, launch: launch) { return data }
-        // Seed the normal host list locally once; never seed test accounts or write the production item.
-        let marker = "dev.hostsSeeded"
-        if AppBuild.isDevelopment, account == "hosts.v1", !AppDefaults.store.bool(forKey: marker),
-           let data = read(account, service: productionService, launch: launch) {
-            save(data, account: account)
-            AppDefaults.store.set(true, forKey: marker)
-            return data
-        }
-        return nil
+        return read(account, service: service, launch: launch)
+    }
+
+    private static let developmentSeedMarker = "dev.hostsSeeded"
+
+    // A development build can read the regular host list once to seed its own item.
+    static func readDevelopmentSeed(_ account: String, launch: StallRecorder) -> Data? {
+        guard !AppDefaults.isTesting, AppBuild.isDevelopment, account == "hosts.v1",
+              !AppDefaults.store.bool(forKey: developmentSeedMarker) else { return nil }
+        return read(account, service: productionService, launch: launch)
+    }
+
+    static func seedDevelopmentHosts(_ data: Data, account: String) {
+        save(data, account: account)
+        AppDefaults.store.set(true, forKey: developmentSeedMarker)
     }
 
     static func read(_ account: String, service: String, launch: StallRecorder?,

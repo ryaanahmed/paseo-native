@@ -475,8 +475,12 @@ final class AppModel {
     }()
     private let clientId: String
     private let appVersion = AppBuild.version ?? "0.1.0"
+    private let launch: StallRecorder
+    private static let hostKeychainQueue = DispatchQueue(label: "paseo.host-keychain", qos: .userInitiated)
+    @ObservationIgnored private var savedHostsLoad: Task<Void, Never>?
+    @ObservationIgnored private var savedHostsApplied = false
 
-    private struct StoredHost: Codable {
+    private struct StoredHost: Codable, Sendable {
         var label: String
         var offer: PairingOffer
     }
@@ -484,18 +488,22 @@ final class AppModel {
     #if DEBUG
     /// 隔离性能测试只注入内存状态，不读取钥匙串或启动连接。
     init(testHosts: [HostStore]) {
+        launch = .shared
         clientId = "sidebar-performance-test"
         hosts = testHosts
+        savedHostsApplied = true
         for host in testHosts { followSessions(of: host) }
     }
     #endif
 
     init(launch: StallRecorder = .shared) {
+        self.launch = launch
         defer { launch.launch(.modelBuilt) }
         #if DEBUG && PASEO_REPLAY
         if let replay = DebugStreamReplay.loadIfRequested() {
             clientId = "isolated-replay"
             hosts = [replay.host]
+            savedHostsApplied = true
             followSessions(of: replay.host)
             sort = .manual
             grouping = .project
@@ -514,19 +522,6 @@ final class AppModel {
             clientId = "cid_" + UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
             AppDefaults.store.set(clientId, forKey: "clientId")
         }
-        launch.launch(.hosts)
-        let storedHosts = Keychain.load(Self.hostsKey, launch: launch)
-        if let storedHosts, let stored = try? JSONDecoder().decode([StoredHost].self, from: storedHosts) {
-            hosts = stored.map { makeStore($0.offer, label: $0.label) }
-        }
-        launch.launch(.hostsLoaded)
-        #if DEBUG
-        // Development: seed a machine from the environment so the link never has to be typed or shown.
-        if !AppDefaults.isTesting, let link = ProcessInfo.processInfo.environment["PASEO_PAIRING"], !link.isEmpty,
-           let offer = try? PairingOffer.parse(link), host(offer.serverId) == nil {
-            try? addHost(link: link, label: ProcessInfo.processInfo.environment["PASEO_LABEL"] ?? "本机", password: nil)
-        }
-        #endif
         let d = AppDefaults.store
         if let data = d.data(forKey: "destination") { destination = try? JSONDecoder().decode(Destination.self, from: data) }
         if let data = d.data(forKey: "workspaceTabs"), let t = try? JSONDecoder().decode([String: WorkspaceTabState].self, from: data) {
@@ -535,6 +530,58 @@ final class AppModel {
         if let data = d.data(forKey: "draftWorkspace") { draftWorkspace = try? JSONDecoder().decode(WorkspaceRef.self, from: data) }
         hostFilter = d.string(forKey: "hostFilter")
         sort = SidebarSort(rawValue: d.string(forKey: "sidebarSort") ?? "") ?? .updated
+    }
+
+    deinit {
+        savedHostsLoad?.cancel()
+    }
+
+    /// Windows and notification actions share a read. The model owns it across window lifetimes.
+    func loadSavedHosts(
+        read: @escaping @Sendable (String, StallRecorder) -> Data? = { Keychain.load($0, launch: $1) }
+    ) async {
+        guard !savedHostsApplied else { return }
+        if savedHostsLoad == nil {
+            launch.launch(.hosts)
+            let account = Self.hostsKey
+            savedHostsLoad = Task { [weak self, launch] in
+                let (stored, developmentSeed): ([StoredHost], Data?) = await withCheckedContinuation { continuation in
+                    Self.hostKeychainQueue.async {
+                        launch.launch(.keychainLoad)
+                        let saved = read(account, launch)
+                        let developmentSeed = saved == nil ? Keychain.readDevelopmentSeed(account, launch: launch) : nil
+                        launch.keychainLoaded()
+                        let stored = (saved ?? developmentSeed).flatMap { try? JSONDecoder().decode([StoredHost].self, from: $0) }
+                        continuation.resume(returning: (stored ?? [], developmentSeed))
+                    }
+                }
+                guard let self, !Task.isCancelled else { return }
+                self.applySavedHosts(stored, developmentSeed: developmentSeed)
+                self.savedHostsLoad = nil
+            }
+        }
+        await savedHostsLoad?.value
+    }
+
+    private func applySavedHosts(_ stored: [StoredHost], developmentSeed: Data?) {
+        hosts = stored.map { makeStore($0.offer, label: $0.label) }
+        savedHostsApplied = true
+        launch.launch(.hostsLoaded)
+
+        if let developmentSeed {
+            let account = Self.hostsKey
+            Self.hostKeychainQueue.async { Keychain.seedDevelopmentHosts(developmentSeed, account: account) }
+        }
+        #if DEBUG
+        // Seed an environment-provided pairing only after the saved list is available.
+        let environment = ProcessInfo.processInfo.environment
+        if !AppDefaults.isTesting, let link = environment["PASEO_PAIRING"], !link.isEmpty,
+           let offer = try? PairingOffer.parse(link), host(offer.serverId) == nil {
+            let label = environment["PASEO_LABEL"] ?? "本机"
+            hosts.append(makeStore(offer, label: label.isEmpty ? Self.unnamedHost : label))
+            persist(inBackground: true)
+        }
+        #endif
     }
 
     // MARK: Waiting sessions
@@ -1449,8 +1496,11 @@ final class AppModel {
     }
 
     /// 只跑一次：iOS 上实时活动的推送令牌可能在后台把 App 唤醒，那时窗口还没出来就要先连上机器。
-    func start() {
-        guard !started else { return }
+    func start() async {
+        guard !started else {
+            await loadSavedHosts()
+            return
+        }
         started = true
         #if DEBUG && PASEO_REPLAY
         if let replay = DebugStreamReplay.active { replay.play(); return }
@@ -1458,7 +1508,11 @@ final class AppModel {
         NotificationManager.shared.setUp()
         NotificationManager.shared.onOpen = { [weak self] ref in self?.open(ref) }
         NotificationManager.shared.onAction = { [weak self] ref, action in await self?.handleNotification(action, ref: ref) }
-        hosts.forEach { $0.start() }
+        await loadSavedHosts()
+        hosts.forEach {
+            $0.setAppVisible(appActive)
+            $0.start()
+        }
         hosts.filter { $0.label == Self.unnamedHost }.forEach { adoptHostname($0) }
         #if os(macOS)
         // 在窗口里点、敲键盘、滚动都算在用：坐在 Mac 前看会话时，daemon 不该把通知推到手机。
@@ -1558,9 +1612,10 @@ final class AppModel {
 
     /// Parses a pairing link and adds (or updates) the machine. Throws on an invalid link.
     @discardableResult
-    func addHost(link: String, label: String, password: String?) throws -> HostStore {
+    func addHost(link: String, label: String, password: String?) async throws -> HostStore {
         var offer = try PairingOffer.parse(link)
         if let password, !password.isEmpty { offer.password = password }
+        await loadSavedHosts()
         if let existing = host(offer.serverId) {
             existing.label = label.isEmpty ? existing.label : label
             existing.updatePassword(offer.password)
@@ -1584,9 +1639,9 @@ final class AppModel {
         Task { [weak self] in
             for _ in 0..<120 {
                 if let name = store.serverInfo?.hostname?.trimmingCharacters(in: .whitespaces), !name.isEmpty {
-                    guard store.label == Self.unnamedHost else { return }
+                    guard let self, self.host(store.id) === store, store.label == Self.unnamedHost else { return }
                     store.label = name.hasSuffix(".local") ? String(name.dropLast(6)) : name
-                    self?.persist()
+                    self.persist(inBackground: true)
                     return
                 }
                 try? await Task.sleep(for: .seconds(1))
@@ -1596,6 +1651,7 @@ final class AppModel {
 
     /// Adds a daemon reached by address (no relay): connects once to learn its server id, then saves it.
     func addDirectHost(address: String, useTls: Bool, label: String, password: String?) async throws -> HostStore {
+        await loadSavedHosts()
         var endpoint = address.trimmingCharacters(in: .whitespaces)
         for prefix in ["ws://", "wss://", "http://", "https://", "tcp://"] where endpoint.hasPrefix(prefix) { endpoint.removeFirst(prefix.count) }
         if let slash = endpoint.firstIndex(of: "/") { endpoint = String(endpoint[..<slash]) }
@@ -1623,6 +1679,7 @@ final class AppModel {
     }
 
     func removeHost(_ serverId: String) {
+        guard savedHostsApplied else { return }
         host(serverId)?.stop()
         AppDefaults.store.removeObject(forKey: "hostAutoConnectPaused." + serverId)
         AppDefaults.store.removeObject(forKey: "hostReconnectProgress." + serverId)
@@ -1678,7 +1735,7 @@ final class AppModel {
         let bg = UIApplication.shared.beginBackgroundTask(withName: "paseo.notification-action")
         defer { if bg != .invalid { UIApplication.shared.endBackgroundTask(bg) } }
         #endif
-        start()
+        await start()
         guard let host = host(ref.serverId) else { return }
         let isReply: Bool = { if case .reply = action { return true } else { return false } }()
         for _ in 0..<40 {
@@ -1760,13 +1817,24 @@ final class AppModel {
         return store
     }
 
-    private func persist() {
+    private func persist(inBackground: Bool = false) {
+        // An empty list is writable only after the original list has been applied.
+        guard savedHostsApplied else { return }
         #if DEBUG && PASEO_REPLAY
         // 回放设置中的操作也不得写入日常连接所在的钥匙串。
         guard DebugStreamReplay.active == nil else { return }
         #endif
         let stored = hosts.map { StoredHost(label: $0.label, offer: $0.offer) }
-        if let data = try? JSONEncoder().encode(stored) { Keychain.save(data, account: Self.hostsKey) }
+        let account = Self.hostsKey
+        let save: @Sendable () -> Void = {
+            if let data = try? JSONEncoder().encode(stored) { Keychain.save(data, account: account) }
+        }
+        // Preserve write order if a settings edit follows a startup seed or automatic rename.
+        if inBackground {
+            Self.hostKeychainQueue.async(execute: save)
+        } else {
+            Self.hostKeychainQueue.sync(execute: save)
+        }
     }
 }
 
