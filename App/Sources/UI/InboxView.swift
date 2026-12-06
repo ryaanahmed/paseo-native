@@ -376,8 +376,14 @@ private struct InboxConversationView: View {
             Rectangle().fill(Theme.borderAccent).frame(height: 1)
             composer(question: question)
         }
-        // A send of his, by key or button, shows his message: one scroll per send.
-        .onChange(of: model.inbox.sends) { scrollToNewest() }
+        // A send of his, by key or button, shows his message: one scroll per send. It also ends text mode as Esc
+        // does, so the reader holds the keys and j, k, i, u and e work at once; r starts the next reply. The
+        // draft is empty after a send, so nothing is lost. A failed send counts nothing and keeps the box focused.
+        .onChange(of: model.inbox.sends) {
+            scrollToNewest()
+            focus = nil
+            model.performNav(.leaveText)
+        }
         .onAppear { model.keyboard.showReader(keyScrolls) }
         .onDisappear { model.keyboard.hideReader(keyScrolls) }
         .inboxKeyboard($focus, focused: focused, order: tabOrder(question: question), press: press, step: step)

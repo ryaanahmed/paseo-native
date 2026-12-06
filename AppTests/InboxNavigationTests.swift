@@ -4,7 +4,8 @@ import Testing
 @testable import PaseoUI
 
 /// A plugin whose conversations change as he works: `list` and `get` read them by id, `close` closes one, `answer`
-/// records his option, and a seat's message reopens a closed conversation, as the plugin's state rule does.
+/// records his option, `send` adds his reply (or fails while `failingSends` is set), and a seat's message reopens
+/// a closed conversation, as the plugin's state rule does.
 actor IndexInboxPlugin: InboxTransport {
     struct Conversation {
         var id: String
@@ -19,6 +20,9 @@ actor IndexInboxPlugin: InboxTransport {
 
     private var conversations: [String: Conversation] = [:]
     private(set) var calls: [FakeInboxPlugin.Call] = []
+    private var failingSends = false
+
+    func setFailingSends(_ value: Bool) { failingSends = value }
 
     init(_ rows: [Conversation]) {
         for row in rows { conversations[row.id] = row }
@@ -54,6 +58,13 @@ actor IndexInboxPlugin: InboxTransport {
         case "answer":
             guard var c = conversations[id], let option = input["option"] else { throw HostStore.ActionError.rejected("no conversation") }
             c.messages.append(.object(["id": .string(id + "-answer"), "from": "ryaan", "text": "", "answer": option]))
+            c.state = "waiting_on_seat"
+            conversations[id] = c
+            return Self.json(c, messages: true)
+        case "send":
+            if failingSends { throw HostStore.ActionError.rejected("send failed") }
+            guard var c = conversations[id], let text = input["text"] else { throw HostStore.ActionError.rejected("no conversation") }
+            c.messages.append(.object(["id": .string(id + "-m-\(c.messages.count + 1)"), "from": "ryaan", "text": text]))
             c.state = "waiting_on_seat"
             conversations[id] = c
             return Self.json(c, messages: true)

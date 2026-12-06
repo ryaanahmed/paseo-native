@@ -291,6 +291,129 @@ import Testing
         #expect(await InboxKeyboardTests.until { InboxKeyboardTests.find(NSTextView.self, in: view) == nil })
     }
 
+    // MARK: Sending returns the keys to the reader
+
+    /// ⌘↵: the monitor returns it in text mode, and the window offers it as a key equivalent, as the application
+    /// does, before the first responder sees it.
+    static func commandReturn(_ monitor: NavKeyMonitor, _ window: NSWindow) async {
+        let down = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [.command], timestamp: 0,
+                                    windowNumber: window.windowNumber, context: nil, characters: "\r",
+                                    charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: NavKeyPress.returnKeyCode)!
+        if let event = monitor.handle(down), !window.performKeyEquivalent(with: event) { window.sendEvent(event) }
+        await InboxKeyboardTests.settle()
+    }
+
+    /// Opens `id` as a click on its row does, then r and `text` in the reply box. Returns the reply box.
+    static func replying(_ id: String, _ text: String, model: AppModel, monitor: NavKeyMonitor, window: NSWindow,
+                         view: NSView) async throws -> NSTextView {
+        #expect(await InboxKeyboardTests.until { model.inboxGroups.index.ids == ["c:b", "c:a", "c:d", "c:c"] })
+        let row = try #require(model.inboxGroups.index.rows.first { $0.id == "c:" + id })
+        model.openInboxRow(row)
+        #expect(await InboxKeyboardTests.until { InboxRowProbe.frames[id + "-m-3"] != nil })
+        let editor = try #require(InboxKeyboardTests.find(NSTextView.self, in: view))
+        await Self.press(monitor, window, "r", keyCode: 15)
+        #expect(await InboxKeyboardTests.until { window.firstResponder === editor })
+        await Self.type(monitor, window, text)
+        #expect(await InboxKeyboardTests.until { editor.string == text })
+        return editor
+    }
+
+    /// The reader holds the keys: nav mode, nothing in Tab's order focused, the main pane.
+    static func readerHoldsTheKeys(_ model: AppModel, _ monitor: NavKeyMonitor, _ window: NSWindow) -> Bool {
+        monitor.mode(of: window, controlHoldsKeys: model.keyboard.controlHoldsKeys) == .nav
+            && !model.keyboard.controlHoldsKeys && model.keyboard.pane == .main
+    }
+
+    @Test func aReplySentByKeyLeavesTheReaderHoldingTheKeys() async throws {
+        let plugin = InboxNavigationTests.plugin()
+        let (model, monitor, window, view) = await Self.inbox(plugin)
+        defer { window.contentView = nil }
+        let editor = try await Self.replying("a", "ok", model: model, monitor: monitor, window: window, view: view)
+
+        // ⌘↵ sends; the keyboard is back in nav mode with the draft empty.
+        await Self.commandReturn(monitor, window)
+        #expect(await InboxKeyboardTests.until { model.inbox.sends == 1 })
+        #expect(await plugin.calls.contains { $0.method == "send" && $0.input["id"] == "a" && $0.input["text"] == "ok" })
+        #expect(await InboxKeyboardTests.until { Self.readerHoldsTheKeys(model, monitor, window) })
+        #expect(window.firstResponder !== editor)
+        #expect(model.inbox.drafts.reply("a") == "")
+
+        // j at once: d, the next in the order the reader opened with, and no letter typed anywhere.
+        await Self.press(monitor, window, "j", keyCode: 38)
+        #expect(await InboxKeyboardTests.until { model.inbox.open?.id == "d" })
+        #expect(model.inbox.drafts.reply("a") == "")
+        #expect(model.inbox.drafts.reply("d") == "")
+        #expect(model.inbox.filter == "")
+        #expect(await InboxKeyboardTests.until { InboxRowProbe.frames["d-m-3"] != nil })
+        #expect(InboxKeyboardTests.find(NSTextView.self, in: view)?.string == "")
+        #expect(Self.readerHoldsTheKeys(model, monitor, window))
+
+        // r starts the next reply.
+        await Self.press(monitor, window, "r", keyCode: 15)
+        #expect(await InboxKeyboardTests.until { window.firstResponder is NSTextView })
+    }
+
+    @Test func aReplySentWithTheSendButtonLeavesTheReaderHoldingTheKeys() async throws {
+        let plugin = InboxNavigationTests.plugin()
+        let (model, monitor, window, view) = await Self.inbox(plugin)
+        defer { window.contentView = nil }
+        _ = try await Self.replying("a", "ok", model: model, monitor: monitor, window: window, view: view)
+
+        // Tab to Send, which holds the keys, and Space presses it.
+        await Self.tab(monitor, window)
+        #expect(await InboxKeyboardTests.until { model.keyboard.controlHoldsKeys })
+        await Self.press(monitor, window, " ", keyCode: NavKeyPress.spaceKeyCode)
+        #expect(await InboxKeyboardTests.until { model.inbox.sends == 1 })
+        #expect(await InboxKeyboardTests.until { Self.readerHoldsTheKeys(model, monitor, window) })
+
+        // u at once: the index, with a highlighted.
+        await Self.press(monitor, window, "u", keyCode: 32)
+        #expect(await InboxKeyboardTests.until { model.inbox.selection == nil })
+        #expect(model.keyboard.inboxRow == "c:a")
+        #expect(model.inbox.drafts.reply("a") == "")
+    }
+
+    @Test func anAnswerByItsButtonLeavesTheReaderHoldingTheKeys() async throws {
+        let plugin = InboxNavigationTests.plugin()
+        let (model, monitor, window, view) = await Self.inbox(plugin)
+        defer { window.contentView = nil }
+        _ = try await Self.replying("b", "note", model: model, monitor: monitor, window: window, view: view)
+
+        // Shift+Tab from the reply box reaches the card's last option, 2; Space answers with the note.
+        await Self.tab(monitor, window, backward: true)
+        #expect(await InboxKeyboardTests.until { model.keyboard.controlHoldsKeys })
+        await Self.press(monitor, window, " ", keyCode: NavKeyPress.spaceKeyCode)
+        #expect(await InboxKeyboardTests.until { model.inbox.sends == 1 })
+        #expect(await plugin.calls.contains { $0.method == "answer" && $0.input["option"] == .number(2) && $0.input["text"] == "note" })
+        #expect(await InboxKeyboardTests.until { Self.readerHoldsTheKeys(model, monitor, window) })
+
+        // j at once: a, the next conversation.
+        await Self.press(monitor, window, "j", keyCode: 38)
+        #expect(await InboxKeyboardTests.until { model.inbox.open?.id == "a" })
+        #expect(model.inbox.drafts.reply("b") == "")
+    }
+
+    @Test func aFailedSendKeepsTheTextAndTheReplyBox() async throws {
+        let plugin = InboxNavigationTests.plugin()
+        await plugin.setFailingSends(true)
+        let (model, monitor, window, view) = await Self.inbox(plugin)
+        defer { window.contentView = nil }
+        let editor = try await Self.replying("a", "ok", model: model, monitor: monitor, window: window, view: view)
+
+        await Self.commandReturn(monitor, window)
+        #expect(await InboxKeyboardTests.until { model.inbox.lastError != nil })
+        #expect(await plugin.calls.contains { $0.method == "send" })
+        #expect(model.inbox.sends == 0)
+
+        // Still text mode in the reply box, with the text kept: j types a letter there and opens nothing.
+        #expect(window.firstResponder === editor)
+        #expect(monitor.mode(of: window, controlHoldsKeys: model.keyboard.controlHoldsKeys) == .text)
+        #expect(model.inbox.drafts.reply("a") == "ok")
+        await Self.type(monitor, window, "j")
+        #expect(await InboxKeyboardTests.until { editor.string == "okj" })
+        #expect(model.inbox.open?.id == "a")
+    }
+
     // MARK: Renders for the owner to look at
 
     /// The index and the reader drawn to PNG files in the temporary directory, for a person to look at; the test

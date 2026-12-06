@@ -425,7 +425,7 @@ final class InboxModel {
     var discussing: DiscussSource?
     private(set) var busy = false
     /// Counts the sends the plugin took (replies, answers, new messages), so the open conversation scrolls to his
-    /// message once per send, whichever key or button sent it.
+    /// message and returns the keyboard to nav mode once per send, whichever key or button sent it.
     private(set) var sends = 0
     /// Counts ⌘N presses, so the new message form takes the keyboard even when it is already shown.
     private(set) var newMessageRequests = 0
