@@ -142,6 +142,22 @@ import Testing
         #expect(SessionOpenPhases.snapshot()?.marks == 3)
     }
 
+    @Test func aSeatsWheelStallKeepsThePreviousTimelineBreadcrumb() throws {
+        let line = try stall { recorder in
+            recorder.noteDestination(.agent(AgentRef(serverId: "fixture", agentId: "session")))
+            recorder.noteTimeline(session: "session", displayItems: 26, followingBottom: true)
+            recorder.noteDestination(.seats)
+            recorder.action(.wheel)
+        }
+        #expect(line.page == "seats")
+        #expect(line.session == nil)
+        #expect(line.timelineSession == "session")
+        #expect(line.displayItems == 26)
+        #expect(line.followingBottom == true)
+        #expect(line.lastAction == .wheel)
+        #expect(line.counts == StallCounts())
+    }
+
     @Test func theFirstRootLayoutIsRecordedOffscreen() async throws {
         let recorder = recorder()
         recorder.beginLaunch(at: .now)
