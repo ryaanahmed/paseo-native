@@ -88,16 +88,22 @@ struct AddHostView: View {
 
     private func add() {
         error = nil
-        if method == "link" {
-            do { try model.addHost(link: link, label: label, password: password); dismiss() }
-            catch { self.error = String(localized: "链接无效：\(error)", bundle: AppBuild.resources) }
-            return
-        }
         connecting = true
+        let addingLink = method == "link"
         Task {
-            do { _ = try await model.addDirectHost(address: address, useTls: useTls, label: label, password: password); dismiss() }
-            catch { self.error = String(localized: "连不上：\(error)", bundle: AppBuild.resources) }
-            connecting = false
+            defer { connecting = false }
+            do {
+                if addingLink {
+                    try await model.addHost(link: link, label: label, password: password)
+                } else {
+                    _ = try await model.addDirectHost(address: address, useTls: useTls, label: label, password: password)
+                }
+                dismiss()
+            } catch {
+                self.error = addingLink
+                    ? String(localized: "链接无效：\(error)", bundle: AppBuild.resources)
+                    : String(localized: "连不上：\(error)", bundle: AppBuild.resources)
+            }
         }
     }
 }

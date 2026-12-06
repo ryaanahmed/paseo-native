@@ -171,8 +171,9 @@ struct RootView: View {
         }
         // PASEO_RENDER_QUESTION=<request.json> [PASEO_RENDER_WIDTH=402]: renders a permission / question card to
         // <request.json>.png at that width (phone by default) and quits; needs a saved machine for the card's host.
-        if let path = ProcessInfo.processInfo.environment["PASEO_RENDER_QUESTION"], let host = model.hosts.first {
-            renderQuestionCard(path, host: host)
+        if let path = ProcessInfo.processInfo.environment["PASEO_RENDER_QUESTION"] {
+            await model.loadSavedHosts()
+            if let host = model.hosts.first { renderQuestionCard(path, host: host) }
         }
         if let path = ProcessInfo.processInfo.environment["PASEO_RENDER_LEGEND"] {
             let renderer = ImageRenderer(content: MarkerLegend())
@@ -185,6 +186,7 @@ struct RootView: View {
         }
         // PASEO_RENDER_MENUBAR=<png> renders the menu bar panel once the hosts have loaded, then quits.
         if let path = ProcessInfo.processInfo.environment["PASEO_RENDER_MENUBAR"] {
+            await model.loadSavedHosts()
             try? await Task.sleep(for: .seconds(6))
             let renderer = ImageRenderer(content: MenuBarContent().environment(model).padding(8)
                 .background(Color(nsColor: .windowBackgroundColor)).environment(\.colorScheme, .dark))
@@ -208,6 +210,9 @@ struct RootView: View {
                 win.setFrame(f, display: true)
             }
         }
+        #endif
+        #if DEBUG
+        if ProcessInfo.processInfo.environment["PASEO_OPEN"] != nil { await model.start() }
         #endif
         try? await Task.sleep(for: .seconds(2))
         if model.debugPane == "palette" { showPalette = true }

@@ -54,7 +54,7 @@ public struct PaseoApp: App {
                     #if os(macOS)
                     appDelegate.model = model
                     #endif
-                    model.start()
+                    await model.start()
                 }
                 .onChange(of: scenePhase) { _, phase in
                     model.setAppVisible(phase == .active)
