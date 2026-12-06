@@ -7,6 +7,30 @@ import Testing
 
 /// Measures synchronous passes separately from main-queue delays and RPC wall time.
 @MainActor @Suite(.serialized) struct SeatsStallTests {
+    @Test func largeReadoutKeepsRefreshMainWorkShort() async throws {
+        let output = Self.readout()
+        let changed = Self.readout(staleRows: 3)
+        let plugin = FakeInboxPlugin(["seat_state": output])
+        let client = InboxClient(transport: plugin)
+        let seats = SeatsModel()
+        let now = Date(timeIntervalSince1970: 1000)
+
+        for (index, sample) in [("initial", output), ("equal", output), ("changed", changed)].enumerated() {
+            let (label, wire) = sample
+            await plugin.set("seat_state", wire)
+            let readAt = now.addingTimeInterval(Double(index))
+            var mainWork: Duration?
+            await seats.refresh(client: client, now: readAt) { mainWork = $0 }
+            let elapsed = try #require(mainWork)
+            print("SEATS refresh main \(label)=\(elapsed)")
+            #expect(elapsed < .milliseconds(20), "Main-actor refresh work for \(label)")
+            #expect(seats.readAt == readAt)
+            #expect(seats.planProgress.count == 40)
+            #expect(seats.workerRuns.count == 200)
+            #expect(seats.state?.seats.first?.plans.first?.staleRows?.count == (label == "changed" ? 3 : 2))
+        }
+    }
+
     @Test func largeReadoutAndWheelScroll() async throws {
         let clock = ContinuousClock()
         let output = Self.readout()
@@ -38,8 +62,7 @@ import Testing
         #expect(model.seats.workerRuns.count == 200)
         #expect(model.seats.planProgress.count == 40)
 
-        // The client decodes on the generic executor. These forced-main timings give a comparison;
-        // the progress, lookup and page derivations below also run on main in the application.
+        // Force decode, progress and lookup onto main for comparison. Only page assembly runs there in the app.
         let wireDecode = try clock.measure { _ = try JSONDecoder().decode(JSONValue.self, from: bytes) }
         let stateDecode = clock.measure { _ = SeatState(output) }
         let progress = clock.measure { _ = SeatsPage.progress(state) }
