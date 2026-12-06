@@ -51,13 +51,15 @@ struct TimelineScroller<Content: View>: View {
     let requests: TimelineScrollRequests
     /// Where the list is, written by the session view's geometry callbacks; read here by the tasks.
     let viewport: TimelineViewport
+    private let mountedRange: Range<Int>
     let content: Content
 
-    init(initialPosition: ScrollPosition, requests: TimelineScrollRequests, viewport: TimelineViewport,
+    init(initialPosition: ScrollPosition, requests: TimelineScrollRequests, viewport: TimelineViewport, mountedRange: Range<Int>,
          @ViewBuilder content: () -> Content) {
         _position = State(initialValue: initialPosition)
         self.requests = requests
         self.viewport = viewport
+        self.mountedRange = mountedRange
         self.content = content()
     }
 
@@ -121,7 +123,7 @@ extension TimelineScroller {
             }
             let step = landing.step(TimelineLanding.Observation(
                 offset: offset, contentHeight: viewport.contentHeight, viewport: viewport.height, minY: minY,
-                targetAway: minY == nil ? viewport.estimatedTop(of: anchor.id) : nil))
+                targetAway: minY == nil ? viewport.estimatedTop(of: anchor.id, in: mountedRange) : nil))
             if step.forget { viewport.forget(anchor.id) }
             #if DEBUG
             if step.rejected {

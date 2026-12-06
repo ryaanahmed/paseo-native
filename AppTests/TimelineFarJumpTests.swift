@@ -197,7 +197,7 @@ import Testing
             }, until: { s.landed(target.marker) })
             print("FARJUMP jump state=\(state) \(jump) top=\(s.fixture.top(of: target.marker).map { Int($0) } ?? -1) \(s.fixture.geometrySummary)")
             #expect(jump.done, "\(state): the target lands at 20 points, \(String(describing: s.fixture.top(of: target.marker))), log \(TimelineFollowCounters.log)")
-            #expect(jump.scrolls <= 5, "\(state)")
+            #expect(jump.scrolls <= 5, "\(state): \(TimelineFollowCounters.log)")
             #expect(jump.mounted <= TimelineWindow.cap, "\(state)")
             #expect(jump.rowBodies <= 120, "\(state)")
             #expect(!s.window.attached)

@@ -563,7 +563,8 @@ struct AgentView: View {
             following: $atBottom, followEnabled: followEnabled, bottomJumps: bottomJumps,
             revision: displayedTimeline?.revision, pendingHold: $pendingHold, keyScrolls: keyScrolls)
         return VStack(spacing: 0) {
-            TimelineScroller(initialPosition: initialScrollPosition, requests: scrollRequests, viewport: viewport) {
+            TimelineScroller(initialPosition: initialScrollPosition, requests: scrollRequests, viewport: viewport,
+                             mountedRange: live ? mountedRange : items.indices) {
                 LazyVStack(alignment: .leading, spacing: 14) {
                     // The scroll target layout must start at (0, 0) and span the full width: SwiftUI resolves scroll
                     // targets from its left / bottom edge, so an outer padding of 16 showed up as a sideways offset of 16
