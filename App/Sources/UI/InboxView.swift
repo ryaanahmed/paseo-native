@@ -379,9 +379,12 @@ private struct InboxConversationView: View {
         // A send of his, by key or button, shows his message: one scroll per send. It also ends text mode as Esc
         // does, so the reader holds the keys and j, k, i, u and e work at once; r starts the next reply. The
         // draft is empty after a send, so nothing is lost. A failed send counts nothing and keeps the box focused.
+        // An answer removes the option buttons, so a focused one goes without a focus change to report: the
+        // control's hold on the keys is let go here, as Esc lets go of it.
         .onChange(of: model.inbox.sends) {
             scrollToNewest()
             focus = nil
+            model.keyboard.controlHoldsKeys = false
             model.performNav(.leaveText)
         }
         .onAppear { model.keyboard.showReader(keyScrolls) }

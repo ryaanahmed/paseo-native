@@ -385,7 +385,8 @@ import Testing
         await Self.press(monitor, window, " ", keyCode: NavKeyPress.spaceKeyCode)
         #expect(await InboxKeyboardTests.until { model.inbox.sends == 1 })
         #expect(await plugin.calls.contains { $0.method == "answer" && $0.input["option"] == .number(2) && $0.input["text"] == "note" })
-        #expect(await InboxKeyboardTests.until { Self.readerHoldsTheKeys(model, monitor, window) })
+        #expect(await InboxKeyboardTests.until { Self.readerHoldsTheKeys(model, monitor, window) },
+                "holds \(model.keyboard.controlHoldsKeys) pane \(model.keyboard.pane) responder \(String(describing: window.firstResponder))")
 
         // j at once: a, the next conversation.
         await Self.press(monitor, window, "j", keyCode: 38)
