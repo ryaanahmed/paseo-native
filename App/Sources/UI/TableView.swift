@@ -9,11 +9,15 @@ import SwiftUI
 final class TableView: NSView, NSUserInterfaceValidations {
     /// The copy line's height, and where the grid starts below it after the gap the line leaves.
     static let copyLineHeight: CGFloat = 16
-    static let gridTop: CGFloat = 22
+    nonisolated static let gridTop: CGFloat = 22
 
     /// The view's size for a geometry: the copy line above the grid.
-    static func size(of geometry: TableGeometry) -> CGSize {
+    nonisolated static func size(of geometry: TableGeometry) -> CGSize {
         CGSize(width: geometry.size.width, height: geometry.size.height + gridTop)
+    }
+
+    var coveredByTextSelection = false {
+        didSet { if coveredByTextSelection != oldValue { needsDisplay = true } }
     }
 
     private(set) var geometry: TableGeometry?
@@ -113,6 +117,10 @@ final class TableView: NSView, NSUserInterfaceValidations {
         context.translateBy(x: 0, y: Self.gridTop)
         geometry.draw(in: context, rows: rows, aligns: aligns, palette: palette, scale: window?.backingScaleFactor ?? 1,
                       selectedCell: anchor?.cell, selection: selection, selectedCells: selectedCells, query: findQuery)
+        if coveredByTextSelection, let color = palette.color(Theme.textSelection)?.cgColor {
+            context.setFillColor(color)
+            context.fill(CGRect(origin: .zero, size: geometry.size).intersection(dirty.offsetBy(dx: 0, dy: -Self.gridTop)))
+        }
         context.restoreGState()
     }
 

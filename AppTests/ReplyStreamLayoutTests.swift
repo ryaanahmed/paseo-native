@@ -93,6 +93,36 @@ final class MainThreadLineCounter: @unchecked Sendable {
         return layout.size(width: width).height
     }
 
+    @Test func closedTableKeepsItsAttachmentAndDoesNotRelayoutTheReply() async throws {
+        MainThreadLineCounter.shared.install()
+        let cache = ReplyDocumentCache()
+        let markdown = MarkdownRenderCache()
+        let content = studyTable(columns: 4, rows: 5) + "\n\n" + Self.reply(characters: 20_000)
+        func document(_ text: String) -> ReplyDocument {
+            cache.document(markdown.blocks(text), query: "", environment: EnvironmentValues(), markdown: markdown)
+        }
+        let coordinator = ReplyTextCoordinator()
+        let host = ReplyTextHostView(coordinator: coordinator)
+        host.frame = CGRect(x: 0, y: 0, width: 700, height: 700)
+        let first = document(content)
+        host.update(first)
+        for _ in 0..<20 where coordinator.view == nil { await Task.yield() }
+        let reply = try #require(coordinator.view)
+        let index = try #require(first.tables.first?.characterIndex)
+        _ = host.replySize(for: 700)
+        let last = document(content + " More output.")
+        let start = MainThreadLineCounter.shared.count
+        host.update(last)
+        _ = host.replySize(for: 700)
+        let laidOut = MainThreadLineCounter.shared.count - start
+        let changed = Self.changedLines(reply, since: first.text.string)
+        let attachment = try #require(first.text.attribute(.attachment, at: index, effectiveRange: nil) as? NSTextAttachment)
+        #expect(last.text.attribute(.attachment, at: index, effectiveRange: nil) as? NSTextAttachment === attachment)
+        #expect(ReplyTextEdit.commonPrefix(first.text, last.text) >= first.text.length - 1)
+        #expect(laidOut <= changed + Self.constant)
+        print("REPLYSTREAM table=closed laidOut=\(laidOut) changed=\(changed)")
+    }
+
     /// The bound: lines an append changed, plus a constant. Measured 4 December 2026: one line more
     /// than changed per append, at both lengths; before the tail replace, twice the reply's lines
     /// (478 to 502 at 21,500 characters).

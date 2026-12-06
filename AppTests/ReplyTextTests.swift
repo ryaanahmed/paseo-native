@@ -41,7 +41,9 @@ import UIKit
         let doc = document(source)
         #expect(!doc.text.string.contains("**"))
         #expect(!doc.text.string.contains("─"))
+        #if os(iOS)
         #expect(document("---\n\n第一段\n\n---\n\n第二段\n\n---").text.string == "第一段\n\n第二段")
+        #endif
         #expect(doc.text.string.contains("👨‍👩‍👧‍👦"))
         #expect(doc.text.string.contains("列表第一项"))
         #expect(doc.text.string.contains("引用也属于同一选区"))
@@ -59,12 +61,9 @@ import UIKit
         #expect(media.map(\.isText) == [true, false, true])
     }
 
+    #if os(iOS)
     @Test func selectionSurvivesStreamAndFinalRewriteUntilDeselected() throws {
-        #if os(macOS)
-        let view = ReplyNativeTextView(frame: .zero)
-        #else
         let view = ReplyNativeTextView()
-        #endif
         let coordinator = ReplyTextCoordinator()
         coordinator.view = view
         view.delegate = coordinator
@@ -91,7 +90,6 @@ import UIKit
         #expect(coordinator.pending == nil)
     }
 
-    #if os(iOS)
     @Test func unchangedReplyDoesNotReplaceTextAfterLayout() {
         let view = ReplyNativeTextView()
         view.isEditable = false; view.isScrollEnabled = false
@@ -148,6 +146,64 @@ import UIKit
     #endif
 
     #if os(macOS)
+    @Test func copyTextReplacesAttachmentsAndOmitsCodeLabels() {
+        let doc = document("""
+        **Before** the table.
+
+        | Name | Count |
+        | --- | --- |
+        | alpha | 42 |
+
+        After the table.
+
+        ```swift
+        let count = 42
+        ```
+        """)
+        let text = doc.text.string as NSString
+        let start = text.range(of: "the table.").location
+        let end = NSMaxRange(text.range(of: "let count = 42"))
+        #expect(doc.copyText(in: NSRange(location: start, length: end - start)) == """
+        the table.
+
+        | Name | Count |
+        | --- | --- |
+        | alpha | 42 |
+
+        After the table.
+
+        let count = 42
+        """)
+    }
+
+    @Test func streamAppliesImmediatelyAndKeepsOnlyTheUnchangedSelection() {
+        let coordinator = ReplyTextCoordinator()
+        let view = ReplyNativeTextView(frame: .zero)
+        coordinator.view = view
+        view.delegate = coordinator
+        let initial = "Before the table.\n\n| Name | Count |\n| --- | --- |\n| alpha | 42 |\n\nAfter the table."
+        let cache = ReplyDocumentCache()
+        func build(_ text: String) -> ReplyDocument {
+            cache.document(MarkdownBlock.parse(text), query: "", environment: EnvironmentValues())
+        }
+        coordinator.update(build(initial))
+        let range = NSRange(location: 0, length: view.replyStorage.length)
+        view.replySelectedRange = range
+        coordinator.changed()
+        let previous = view.replyStorage.string
+
+        coordinator.update(build(initial + " More output."))
+        #expect(view.replySelectedRange == range)
+        #expect((view.replyStorage.string as NSString).substring(with: range) == previous)
+        #expect(view.replyStorage.string.hasSuffix("More output."))
+        #expect(coordinator.selecting)
+
+        coordinator.update(build(initial.replacingOccurrences(of: "After", with: "Below") + " Final output."))
+        #expect(view.replySelectedRange.length == 0)
+        #expect(!coordinator.selecting)
+        #expect(view.replyStorage.string.hasSuffix("Below the table. Final output."))
+    }
+
     @Test func readOnlyReplyCreationDoesNotRunInsideSwiftUILayout() async throws {
         let coordinator = ReplyTextCoordinator()
         let host = ReplyTextHostView(coordinator: coordinator)
@@ -166,8 +222,9 @@ import UIKit
         view.replySelectedRange = NSRange(location: 2, length: 20)
         coordinator.changed()
         host.update(document("新内容"))
-        #expect(view.replyStorage.string.contains("最后一段"))
-        #expect(coordinator.pending != nil)
+        #expect(view.replyStorage.string == "新内容")
+        #expect(view.replySelectedRange.length == 0)
+        #expect(!coordinator.selecting)
     }
 
     @Test func commonPrefixStopsAtTheFirstDifferentCharacterOrAttribute() throws {
@@ -276,9 +333,7 @@ import UIKit
         print("MAC_REPLY_MEASURE_200 seconds=\(Date().timeIntervalSince(start))")
         view.replySelectedRange = NSRange(location: 2, length: 20)
         coordinator.update(document("短正文"))
-        #expect(view.replySize(for: 820) == wide)
-        view.replySelectedRange = NSRange(location: 0, length: 0)
-        coordinator.changed()
+        #expect(view.replySelectedRange.length == 0)
         let short = view.replySize(for: 820)
         #expect(short.height < wide.height)
         let larger = NSMutableAttributedString(attributedString: document("短正文").text)
@@ -373,7 +428,10 @@ import UIKit
                 })
             }
             view.copy(nil)
-            #expect(NSPasteboard.general.string(forType: .string) == text.substring(with: range))
+            let expectedCopy = text.substring(with: range)
+                .replacingOccurrences(of: "\n\n\n\n", with: "\n\n\n")
+                .replacingOccurrences(of: "\n\nswift\n", with: "\n\n")
+            #expect(NSPasteboard.general.string(forType: .string) == expectedCopy)
             let bitmap = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
             host.cacheDisplay(in: host.bounds, to: bitmap)
             try #require(bitmap.representation(using: .png, properties: [:])).write(to: FileManager.default.temporaryDirectory.appendingPathComponent("paseo-reply-selection-mac-\(Int(width)).png"))

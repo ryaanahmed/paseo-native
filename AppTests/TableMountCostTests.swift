@@ -30,7 +30,8 @@ func studyTable(columns: Int, rows: Int) -> String {
 
 private struct TableTextView: View {
     let table: TableText
-    var body: some View { MarkdownView(text: table.text) }
+    var continuousSelection = false
+    var body: some View { MarkdownView(text: table.text, continuousSelection: continuousSelection) }
 }
 
 @MainActor private func viewCount(_ view: NSView) -> Int { 1 + view.subviews.map(viewCount).reduce(0, +) }
@@ -67,6 +68,24 @@ private func milliseconds(_ duration: Duration) -> Double {
         #expect(metrics.count(of: "tableGeometry") == 20)
     }
 
+    @Test func largestTableReplyLayout() async throws {
+        let text = "Before the table.\n\n" + studyTable(columns: 8, rows: 200) + "\n\nAfter the table."
+        for round in 0...5 {
+            let mount = TableTestMount(width: 812, height: 700)
+            defer { mount.close() }
+            let metrics = TimelineScrollMetrics()
+            TimelineScrollMetrics.active = metrics
+            defer { TimelineScrollMetrics.active = nil }
+            let start = threadCPU()
+            mount.show(MarkdownView(text: text, continuousSelection: true))
+            await mount.layout()
+            let cpu = Double(threadCPU() - start) / 1e6
+            let table = try #require(tableViews(in: mount.view).first)
+            #expect(table.geometry?.rowEdges.count == 201)
+            print("TABLELARGEST round=\(round) cpu=\(cpu)ms views=\(viewCount(mount.view)) \(metrics.summary)")
+        }
+    }
+
     @Test func resizedTableMatchesFreshLayout() async throws {
         let text = tableFrameFixture()
         let resized = TableTestMount(width: 812, height: 1500)
@@ -96,6 +115,33 @@ private func milliseconds(_ duration: Duration) -> Double {
         let table = try #require(tableViews(in: mount.view).first)
         #expect(table.geometry?.width == 680)
         #expect(table.geometry?.rowEdges.count == 6)
+    }
+
+    @Test func growingAttachmentReplacesFromTheTableAndReusesShapedCells() async throws {
+        let prefix = "Before the table.\n\n"
+        let source = TableText(prefix + studyTable(columns: 4, rows: 4))
+        let mount = TableTestMount(width: 700, height: 900)
+        defer { mount.close() }
+        mount.show(TableTextView(table: source, continuousSelection: true))
+        await mount.layout()
+        let table = try #require(tableViews(in: mount.view).first)
+        let reply = try #require(table.superview as? ReplyNativeTextView)
+        let before = NSAttributedString(attributedString: reply.replyStorage)
+        let geometry = try #require(table.geometry)
+
+        let metrics = TimelineScrollMetrics()
+        TimelineScrollMetrics.active = metrics
+        defer { TimelineScrollMetrics.active = nil }
+        source.text += "\n| streamed | new file | New text | **done** |"
+        await mount.layout()
+        #expect(tableViews(in: mount.view).first === table)
+        #expect(ReplyTextEdit.commonPrefix(before, reply.replyStorage) == prefix.utf16.count)
+        #expect(reply.replyStorage.string == prefix + "\u{FFFC}")
+        let grown = try #require(table.geometry)
+        #expect(grown.rowEdges.count == geometry.rowEdges.count + 1)
+        #expect(grown.cells[0] === geometry.cells[0])
+        #expect(metrics.count(of: "tableCellShape") == 3)
+        print("TABLESTREAM \(metrics.summary)")
     }
 
     @Test(arguments: [[5, 10], [8, 60]]) func tableMountWork(size: [Int]) async throws {

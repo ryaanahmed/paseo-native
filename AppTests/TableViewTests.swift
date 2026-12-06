@@ -64,11 +64,11 @@ import Testing
         #expect(opened.count == 1)
     }
 
-    @Test func dragSelectsTextAndCopyWritesIt() async throws {
+    @Test(arguments: [false, true]) func dragSelectsTextAndCopyWritesIt(continuousSelection: Bool) async throws {
         let mount = TableTestMount(width: 360, height: 300)
         defer { mount.close() }
         var reported = false
-        mount.show(MarkdownView(text: "| Head |\n| --- |\n| alpha beta gamma |")
+        mount.show(MarkdownView(text: "| Head |\n| --- |\n| alpha beta gamma |", continuousSelection: continuousSelection)
             .onPreferenceChange(ReplySelectionPreference.self) { reported = $0 })
         await mount.layout()
         let table = try #require(onlyTable(in: mount.view))
@@ -288,11 +288,11 @@ import Testing
         #expect(pasteboard.string(forType: .string) == "alpha")
     }
 
-    @Test func dragAcrossCellsSelectsTheirRectangle() async throws {
+    @Test(arguments: [false, true]) func dragAcrossCellsSelectsTheirRectangle(continuousSelection: Bool) async throws {
         let mount = TableTestMount(width: 500, height: 400)
         defer { mount.close() }
         var reported = false
-        mount.show(MarkdownView(text: rangeTable).onPreferenceChange(ReplySelectionPreference.self) { reported = $0 })
+        mount.show(MarkdownView(text: rangeTable, continuousSelection: continuousSelection).onPreferenceChange(ReplySelectionPreference.self) { reported = $0 })
         await mount.layout()
         let table = try #require(onlyTable(in: mount.view))
         let geometry = try #require(table.geometry)
@@ -320,6 +320,11 @@ import Testing
         try send(.leftMouseUp, at: middle(2, 1), to: table)
         await mount.layout()
         #expect(reported)
+
+        let pasteboard = NSPasteboard.withUniqueName()
+        defer { pasteboard.releaseGlobally() }
+        table.copy(to: pasteboard)
+        #expect(pasteboard.string(forType: .string) == "a\tb\nd\te")
 
         // The selected cells are filled; nothing outside them changes.
         var environment = EnvironmentValues()

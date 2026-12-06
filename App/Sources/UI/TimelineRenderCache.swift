@@ -182,7 +182,7 @@ enum TimelineRenderPreparation {
         let width: CGFloat?
         let sections: [Section]
         #if os(macOS)
-        /// The reply's tables shaped, and laid out at the reply's width, by section index.
+        /// The reply's tables shaped, and laid out at the reply's width, by block index.
         let tables: (shaped: [TableCellText.Key: TableCellText.Shaped], geometries: [Int: TableGeometry])
         #endif
     }
@@ -197,20 +197,6 @@ enum TimelineRenderPreparation {
         for reply in pending {
             if Task.isCancelled { break }
             let blocks = MarkdownBlock.parse(reply.text)
-            var sections: [Section] = []
-            if let palette, reply.reply {
-                for section in ReplyTextSection.split(blocks) where section.isText {
-                    guard let document = ReplyDocumentBuilder.prepared(section.blocks, palette: palette) else { continue }
-                    var size: CGSize?
-                    #if os(macOS)
-                    if let width {
-                        layout.setText(document.text)
-                        size = layout.size(width: width)
-                    }
-                    #endif
-                    sections.append(Section(id: section.id, blocks: section.blocks, document: document, size: size))
-                }
-            }
             #if os(macOS)
             var shaped: [TableCellText.Key: TableCellText.Shaped] = [:]
             var geometries: [Int: TableGeometry] = [:]
@@ -222,6 +208,26 @@ enum TimelineRenderPreparation {
                                                              shaped: &shaped)
                 }
             }
+            #endif
+            var sections: [Section] = []
+            if let palette, reply.reply {
+                for section in ReplyTextSection.split(blocks) where section.isText {
+                    #if os(macOS)
+                    guard let document = ReplyDocumentBuilder.prepared(section.blocks, palette: palette,
+                                                                        section: section.id, geometries: geometries) else { continue }
+                    var size: CGSize?
+                    if let width {
+                        layout.setText(document.text)
+                        size = layout.size(width: width)
+                    }
+                    #else
+                    guard let document = ReplyDocumentBuilder.prepared(section.blocks, palette: palette) else { continue }
+                    let size: CGSize? = nil
+                    #endif
+                    sections.append(Section(id: section.id, blocks: section.blocks, document: document, size: size))
+                }
+            }
+            #if os(macOS)
             result.append(Prepared(pending: reply, blocks: blocks, palette: palette, width: width, sections: sections,
                                    tables: (shaped, geometries)))
             #else
