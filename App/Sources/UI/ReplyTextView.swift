@@ -3,6 +3,7 @@ import SwiftUI
 
 #if os(macOS)
 import AppKit
+import os
 #else
 import UIKit
 #endif
@@ -19,6 +20,9 @@ struct ReplyTextSection: Identifiable {
             let isText: Bool
             switch block {
             case .heading, .paragraph, .list, .quote, .rule, .code: isText = true
+            #if os(macOS)
+            case .table: isText = true
+            #endif
             default: isText = false
             }
             if isText, result.last?.isText == true { result[result.count - 1].blocks.append(block) }
@@ -37,6 +41,7 @@ struct ReplyTextView: View {
     let blocks: [MarkdownBlock]
     /// The section's index in its reply, which names its document in the row's render cache entry.
     var section = 0
+    var markdown: MarkdownRenderCache? = nil
     @Environment(\.findQuery) private var query
     @Environment(\.self) private var environment
     @Environment(\.openURL) private var openURL
@@ -51,10 +56,17 @@ struct ReplyTextView: View {
         let entry = renderRow?.entry
         let documents = entry?.documents(section: section) ?? cache
         let _ = notePalette()
-        NativeReplyText(document: documents.document(blocks, query: query, environment: environment),
-                        sizes: entry?.sizes(section: section),
-                        openLink: { openURL($0) }, openInApp: links?.openInApp, selectionChanged: { selecting = $0 })
-            .preference(key: ReplySelectionPreference.self, value: selecting)
+        let document = documents.document(blocks, query: query, environment: environment,
+                                          section: section, markdown: markdown)
+        #if os(macOS)
+        let native = NativeReplyText(document: document, sizes: entry?.sizes(section: section),
+                                     openLink: { openURL($0) }, openInApp: links?.openInApp, selectionChanged: { selecting = $0 },
+                                     palette: document.tables.isEmpty ? nil : ReplyPalette.current(for: environment), query: query)
+        #else
+        let native = NativeReplyText(document: document, sizes: entry?.sizes(section: section),
+                                     openLink: { openURL($0) }, openInApp: links?.openInApp, selectionChanged: { selecting = $0 })
+        #endif
+        native.preference(key: ReplySelectionPreference.self, value: selecting)
     }
 
     /// Replies that arrive later are built ahead in the appearance the rows draw in.
@@ -72,7 +84,110 @@ struct ReplyDocument: @unchecked Sendable {
     }
     let text: NSAttributedString
     var codes: [Code] = []
+
+    #if os(macOS)
+    struct Table: Equatable {
+        let characterIndex: Int
+        let blockIndex: Int
+        let rows: [[String]]
+        let aligns: [TextAlignment]
+    }
+    var tables: [Table] = []
+
+    fileprivate func attachment(at index: Int) -> NSTextAttachment? {
+        text.attribute(.attachment, at: index, effectiveRange: nil) as? NSTextAttachment
+    }
+
+    func copyText(in range: NSRange) -> String {
+        guard range.length > 0, range.location <= text.length, range.length <= text.length - range.location else {
+            return ""
+        }
+        let source = text.string as NSString
+        var replacements: [(NSRange, String)] = []
+        for table in tables where NSLocationInRange(table.characterIndex, range) {
+            guard let columns = table.rows.map(\.count).max(), columns > 0 else { continue }
+            let cells = TableCellRange(anchor: .init(row: 0, column: 0),
+                                       end: .init(row: table.rows.count - 1, column: columns - 1))
+            replacements.append((NSRange(location: table.characterIndex, length: 1), cells.markdown(from: table.rows)))
+        }
+        // The language line labels the on-screen copy button.
+        for code in codes where NSIntersectionRange(code.range, range).length > 0 {
+            let newline = source.range(of: "\n", options: [], range: code.range)
+            guard newline.location != NSNotFound else { continue }
+            let label = NSRange(location: code.range.location, length: NSMaxRange(newline) - code.range.location)
+            let selected = NSIntersectionRange(range, label)
+            if selected.length > 0 { replacements.append((selected, "")) }
+        }
+        text.enumerateAttribute(.replyRule, in: range) { value, marked, _ in
+            if value != nil { replacements.append((marked, "")) }
+        }
+
+        var result = ""
+        var offset = range.location
+        for (replaced, replacement) in replacements.sorted(by: { $0.0.location < $1.0.location }) {
+            result += source.substring(with: NSRange(location: offset, length: replaced.location - offset))
+            result += replacement
+            offset = NSMaxRange(replaced)
+        }
+        result += source.substring(with: NSRange(location: offset, length: NSMaxRange(range) - offset))
+        return result
+    }
+    #endif
 }
+
+#if os(macOS)
+private extension NSAttributedString.Key {
+    static let replyRule = NSAttributedString.Key("ReplyRule")
+}
+
+/// TextKit asks its attachment cell for the box during layout, including on the preparation thread.
+private final class ReplyTableCell: NSTextAttachmentCell {
+    nonisolated let rows: [[String]]
+    nonisolated let fontSize: CGFloat
+    nonisolated private let sizes: OSAllocatedUnfairLock<[CGFloat: CGSize]>
+    @MainActor weak var markdown: MarkdownRenderCache?
+    nonisolated let blockIndex: Int
+
+    nonisolated init(rows: [[String]], blockIndex: Int, fontSize: CGFloat, prepared: TableGeometry?) {
+        self.rows = rows
+        self.blockIndex = blockIndex
+        self.fontSize = fontSize
+        let initialSizes = prepared.map { [$0.width: TableView.size(of: $0)] } ?? [:]
+        self.sizes = OSAllocatedUnfairLock(initialState: initialSizes)
+        super.init(imageCell: NSImage(size: CGSize(width: 1, height: 1)))
+    }
+
+    required init(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    nonisolated override func cellFrame(for textContainer: NSTextContainer, proposedLineFragment line: NSRect,
+                                        glyphPosition position: NSPoint, characterIndex index: Int) -> NSRect {
+        let width = line.width.rounded()
+        guard width > 0, width.isFinite else { return .zero }
+        let size = sizes.withLock { $0[width] } ?? sizeAtWidth(width)
+        return CGRect(x: 0, y: 0, width: line.width, height: size.height)
+    }
+
+    nonisolated private func sizeAtWidth(_ width: CGFloat) -> CGSize {
+        // The main-thread geometry goes in the same cache the drawn table will read.
+        let cached: TableGeometry? = Thread.isMainThread ? MainActor.assumeIsolated {
+            markdown?.tableGeometry(section: blockIndex, rows: rows, width: width)
+        } : nil
+        let geometry: TableGeometry
+        if let cached {
+            geometry = cached
+        } else {
+            var shaped: [TableCellText.Key: TableCellText.Shaped] = [:]
+            geometry = TableGeometry.build(rows: rows, width: width, fontSize: fontSize, shaped: &shaped)
+        }
+        let size = TableView.size(of: geometry)
+        sizes.withLock {
+            if $0.count >= 4 { $0.removeAll(keepingCapacity: true) }
+            $0[width] = size
+        }
+        return size
+    }
+}
+#endif
 
 /// The fonts and colours reply text uses in one appearance, resolved on the main actor from a row's
 /// environment. A document built from a palette needs no environment, so it can be built on any
@@ -170,9 +285,14 @@ enum ReplyDocumentBuilder {
                       color resolveColor: (Color) -> PlatformColor?,
                       font resolveFont: (ReplyPalette.FontKey) -> PlatformFont?,
                       pieces: inout [String: NSAttributedString], used: inout Set<String>,
+                      tableAttachment: (_ index: Int, _ rows: [[String]]) -> NSTextAttachment? = { _, _ in nil },
                       highlightCode: (_ index: Int, _ code: String, _ language: String) -> AttributedString) -> ReplyDocument? {
         let result = NSMutableAttributedString(string: "")
         var codes: [ReplyDocument.Code] = []
+        #if os(macOS)
+        var tables: [ReplyDocument.Table] = []
+        var endsInRule = false
+        #endif
         var failed = false
         func color(_ value: Color) -> PlatformColor {
             if let resolved = resolveColor(value) { return resolved }
@@ -221,9 +341,13 @@ enum ReplyDocumentBuilder {
             result.append(text)
         }
         for (index, block) in blocks.enumerated() {
-            // 分隔符不占文字行，跨段复制时也不混入装饰字符。
+            #if os(macOS)
+            if result.length > 0 { append(endsInRule ? "\n" : "\n\n") }
+            endsInRule = false
+            #else
             if case .rule = block { continue }
             if result.length > 0 { append("\n\n") }
+            #endif
             switch block {
             case .heading(let level, let text): append(text, size: Theme.content + CGFloat(max(0, 4 - level)) * 1.5, bold: true)
             case .paragraph(let text): append(text)
@@ -240,20 +364,58 @@ enum ReplyDocumentBuilder {
                 append((language ?? "") + "\n", size: 11, indent: 10, muted: true)
                 append(code, indent: 10, literal: true, code: highlightCode(index, code, language ?? ""))
                 codes.append(.init(range: NSRange(location: start, length: result.length - start), text: code))
+            #if os(macOS)
+            case .table(let rows, let aligns):
+                guard let attachment = tableAttachment(index, rows),
+                      let cell = attachment.attachmentCell as? ReplyTableCell else { return nil }
+                tables.append(.init(characterIndex: result.length, blockIndex: cell.blockIndex, rows: rows, aligns: aligns))
+                result.append(NSAttributedString(attachment: attachment))
+            case .rule:
+                let key = ReplyPalette.FontKey(size: Theme.content, semibold: false, italic: false)
+                guard let font = resolveFont(key) else { return nil }
+                result.append(NSAttributedString(string: "\n", attributes: [.font: font, .replyRule: true]))
+                endsInRule = true
+            #endif
             default: break
             }
             if failed { return nil }
         }
         if failed { return nil }
+        #if os(macOS)
+        return ReplyDocument(text: NSAttributedString(attributedString: result), codes: codes, tables: tables)
+        #else
         return ReplyDocument(text: NSAttributedString(attributedString: result), codes: codes)
+        #endif
     }
 
-    /// A document for a reply that has just arrived, with no find query. nil when it uses a colour
-    /// or a size the palette does not hold; its row then builds it on the main actor when drawn.
+    #if os(macOS)
+    fileprivate static func attachment(rows: [[String]], blockIndex: Int, prepared: TableGeometry? = nil) -> NSTextAttachment {
+        let attachment = NSTextAttachment()
+        attachment.attachmentCell = ReplyTableCell(rows: rows, blockIndex: blockIndex,
+                                                  fontSize: TableCellText.fontSize, prepared: prepared)
+        return attachment
+    }
+
+    static func prepared(_ blocks: [MarkdownBlock], palette: ReplyPalette, section: Int = 0,
+                         geometries: [Int: TableGeometry] = [:]) -> ReplyDocument? {
+        prepared(blocks, palette: palette) { index, rows in
+            let blockIndex = section + index
+            return attachment(rows: rows, blockIndex: blockIndex, prepared: geometries[blockIndex])
+        }
+    }
+    #else
     static func prepared(_ blocks: [MarkdownBlock], palette: ReplyPalette) -> ReplyDocument? {
+        prepared(blocks, palette: palette, tableAttachment: { _, _ in nil })
+    }
+    #endif
+
+    /// A newly arrived reply can build from the palette alone unless a font or colour is missing.
+    private static func prepared(_ blocks: [MarkdownBlock], palette: ReplyPalette,
+                                 tableAttachment: (Int, [[String]]) -> NSTextAttachment?) -> ReplyDocument? {
         var pieces: [String: NSAttributedString] = [:]
         var used = Set<String>()
-        return build(blocks, query: "", color: palette.color, font: palette.font, pieces: &pieces, used: &used) { _, code, language in
+        return build(blocks, query: "", color: palette.color, font: palette.font,
+                     pieces: &pieces, used: &used, tableAttachment: tableAttachment) { _, code, language in
             var cache = CodeHighlightCache()
             return cache.highlight(code, language: language)
         }
@@ -271,12 +433,21 @@ enum ReplyDocumentBuilder {
     /// What a document is built for: the palette's appearance and the find query.
     private static func key(_ palette: ReplyPalette, _ query: String) -> String { palette.appearance + "-" + query }
 
-    func document(_ blocks: [MarkdownBlock], query: String, environment: EnvironmentValues) -> ReplyDocument {
+    func document(_ blocks: [MarkdownBlock], query: String, environment: EnvironmentValues,
+                  section: Int = 0, markdown: MarkdownRenderCache? = nil) -> ReplyDocument {
         let palette = ReplyPalette.current(for: environment)
         let appearance = Self.key(palette, query)
         if appearance == self.appearance {
             // Updating the timeline environment can revisit every reply while only the tail text changed.
-            if let previousDocument, previousBlocks == blocks { return previousDocument }
+            if let previousDocument, previousBlocks == blocks {
+                #if os(macOS)
+                for table in previousDocument.tables {
+                    let cell = previousDocument.attachment(at: table.characterIndex)?.attachmentCell as? ReplyTableCell
+                    if cell?.markdown == nil { cell?.markdown = markdown }
+                }
+                #endif
+                return previousDocument
+            }
         } else {
             pieces.removeAll(keepingCapacity: true)
             self.appearance = appearance
@@ -291,8 +462,26 @@ enum ReplyDocumentBuilder {
         var usedCodes = Set<Int>()
         let resolve = { (value: Color) -> PlatformColor? in palette.color(value) ?? ReplyPalette.resolve(value, in: environment) }
         let font = { (key: ReplyPalette.FontKey) -> PlatformFont? in palette.font(key) ?? ReplyPalette.lookUp(key) }
+        #if os(macOS)
+        let heldTables = Dictionary(uniqueKeysWithValues: (previousDocument?.tables ?? []).map { ($0.blockIndex, $0) })
+        let tableAttachment: (Int, [[String]]) -> NSTextAttachment? = { index, rows in
+            let blockIndex = section + index
+            let attachment: NSTextAttachment
+            if let held = heldTables[blockIndex], held.rows == rows,
+               let previous = self.previousDocument?.attachment(at: held.characterIndex),
+               let cell = previous.attachmentCell as? ReplyTableCell, cell.fontSize == TableCellText.fontSize {
+                attachment = previous
+            } else {
+                attachment = ReplyDocumentBuilder.attachment(rows: rows, blockIndex: blockIndex)
+            }
+            (attachment.attachmentCell as? ReplyTableCell)?.markdown = markdown
+            return attachment
+        }
+        #else
+        let tableAttachment: (Int, [[String]]) -> NSTextAttachment? = { _, _ in nil }
+        #endif
         let document = ReplyDocumentBuilder.build(blocks, query: query, color: resolve, font: font,
-                                                  pieces: &pieces, used: &used) { index, code, language in
+                                                  pieces: &pieces, used: &used, tableAttachment: tableAttachment) { index, code, language in
             usedCodes.insert(index)
             var cache = codeCaches[index] ?? CodeHighlightCache()
             let highlighted = cache.highlight(code, language: language)
@@ -429,11 +618,15 @@ enum ReplyTextEdit {
     }
 }
 
-/// 选中期间暂存最新内容，避免未闭合 Markdown 或服务端定稿改变选区对应的文字。
 @MainActor final class ReplyTextCoordinator: NSObject {
     var openLink: (URL) -> Void = { _ in }
     var selectionChanged: (Bool) -> Void = { _ in }
+    #if os(iOS)
     var pending: ReplyDocument?
+    #else
+    var tablePalette: ReplyPalette?
+    var tableQuery = ""
+    #endif
     var applying = false
     var selecting = false
     weak var view: ReplyNativeTextView?
@@ -441,38 +634,67 @@ enum ReplyTextEdit {
 
     func update(_ document: ReplyDocument) {
         guard let view else { return }
+        #if os(iOS)
         if view.replySelectedRange.length > 0 { pending = document; return }
         pending = nil
+        #endif
         // TextKit normalizes attributes in its storage, so the new document is compared with the
         // original of the one applied last, not with the storage.
         let prefix: Int
         if let appliedText {
             prefix = appliedText === document.text ? appliedText.length : ReplyTextEdit.commonPrefix(appliedText, document.text)
             let sameText = prefix == appliedText.length && prefix == document.text.length
-            if sameText, view.codes == document.codes { return }
+            if sameText, view.codes == document.codes {
+                #if os(macOS)
+                view.updateDocument(document, unchangedPrefix: prefix, coordinator: self)
+                #endif
+                return
+            }
         } else {
             prefix = 0
         }
         appliedText = document.text.copy() as? NSAttributedString
         applying = true
+        #if os(macOS)
+        let selection = view.selectedRanges.filter { $0.rangeValue.length > 0 }
+        let keepSelection = !selection.isEmpty && selection.allSatisfy { NSMaxRange($0.rangeValue) <= prefix }
+        #endif
         // The storage holds the applied text, so its first `prefix` characters already match.
         ReplyTextEdit.replaceTail(of: view.replyStorage, from: prefix, with: document.text)
+        #if os(macOS)
+        if keepSelection {
+            if view.selectedRanges != selection { view.selectedRanges = selection }
+        } else {
+            view.replySelectedRange = NSRange(location: 0, length: 0)
+        }
+        view.updateDocument(document, unchangedPrefix: prefix, coordinator: self)
+        #else
         view.replySelectedRange = NSRange(location: 0, length: 0)
+        #endif
         if view.codes != document.codes { view.codes = document.codes }
         view.invalidateReplyLayout()
         applying = false
+        #if os(macOS)
+        changed()
+        #endif
     }
 
     func changed() {
         guard !applying, let view else { return }
+        #if os(macOS)
+        let active = view.selectedRanges.contains { $0.rangeValue.length > 0 } || view.hasTableSelection
+        #else
         let active = view.replySelectedRange.length > 0
+        #endif
         if active != selecting {
             selecting = active
             // 不在 Representable 更新/拆卸的布局回调里同步修改 SwiftUI 状态。
             let callback = selectionChanged
             Task { @MainActor in callback(active) }
         }
+        #if os(iOS)
         if !active, let pending { update(pending) }
+        #endif
     }
 }
 
@@ -485,19 +707,22 @@ struct NativeReplyText: NSViewRepresentable {
     let openInApp: ((URL) -> Void)?
     let selectionChanged: (Bool) -> Void
     func makeCoordinator() -> ReplyTextCoordinator { ReplyTextCoordinator() }
+    var palette: ReplyPalette? = nil
+    var query = ""
     func makeNSView(context: Context) -> ReplyTextHostView {
         ReplyTextHostView(coordinator: context.coordinator)
     }
     func updateNSView(_ host: ReplyTextHostView, context: Context) {
         context.coordinator.openLink = openLink
         context.coordinator.selectionChanged = selectionChanged
+        context.coordinator.tablePalette = palette
+        context.coordinator.tableQuery = query
         host.openInApp = openInApp
         host.update(document)
     }
     func sizeThatFits(_ proposal: ProposedViewSize, nsView host: ReplyTextHostView, context: Context) -> CGSize? {
         guard let width = proposal.width, width > 0, width.isFinite else { return nil }
-        // While a selection holds back a new document, the view shows the old one: measure that.
-        guard let sizes, context.coordinator.pending == nil else { return host.replySize(for: width) }
+        guard let sizes else { return host.replySize(for: width) }
         if let size = sizes.size(of: document.text, width: width) { return size }
         let size = host.replySize(for: width)
         sizes.store(size, of: document.text, width: width)
@@ -552,7 +777,7 @@ final class ReplyTextHostView: NSView {
     }
 
     func replySize(for width: CGFloat) -> CGSize {
-        // 首次排版不依赖 NSTextView；选中文字时仍按正在显示的旧文档测量。
+        // The initial size is available before the deferred text view has been created.
         if let view = coordinator.view { return view.replySize(for: width) }
         guard let document else { return CGSize(width: width, height: 0) }
         return measurement!.size(document.text, width: width)
@@ -597,7 +822,10 @@ final class ReplyTextHostView: NSView {
 }
 
 extension ReplyTextCoordinator: NSTextViewDelegate {
-    func textViewDidChangeSelection(_ notification: Notification) { changed() }
+    func textViewDidChangeSelection(_ notification: Notification) {
+        view?.updateCoveredTables()
+        changed()
+    }
     func textView(_ textView: NSTextView, clickedOnLink link: Any, at charIndex: Int) -> Bool {
         if let url = link as? URL { openLink(url); return true }
         return false
@@ -629,7 +857,100 @@ final class ReplyNativeTextView: NSTextView {
         if layout.extraLineFragmentTextContainer != nil { return measurement.size(replyStorage, width: width) }
         return CGSize(width: width, height: ceil(layout.usedRect(for: container).height))
     }
-    var openInApp: ((URL) -> Void)?
+    var openInApp: ((URL) -> Void)? {
+        didSet { for view in tableViews.values { view.openInApp = openInApp } }
+    }
+    private var document = ReplyDocument(text: NSAttributedString(string: ""))
+    private var tableViews: [Int: TableView] = [:]
+    private lazy var localTables = MarkdownRenderCache()
+    private var tableQuery = ""
+    private var tableAppearance: String?
+    private var firstRule: Int?
+
+    var hasTableSelection: Bool {
+        guard let table = window?.firstResponder as? TableView, table.superview === self else { return false }
+        return table.selectedCells != nil || table.selectedText() != nil
+    }
+
+    func updateDocument(_ document: ReplyDocument, unchangedPrefix: Int, coordinator: ReplyTextCoordinator) {
+        let palette = coordinator.tablePalette
+        let query = coordinator.tableQuery
+        if self.document.text === document.text, tableQuery == query, tableAppearance == palette?.appearance { return }
+
+        // A closed rule above the stream's tail keeps its position.
+        if (firstRule ?? Int.max) >= unchangedPrefix {
+            firstRule = nil
+            let tail = NSRange(location: unchangedPrefix, length: document.text.length - unchangedPrefix)
+            document.text.enumerateAttribute(.replyRule, in: tail) { value, range, stop in
+                if value != nil {
+                    firstRule = range.location
+                    stop.pointee = true
+                }
+            }
+        }
+        let tablesChanged = self.document.tables != document.tables
+        self.document = document
+        guard tablesChanged || tableQuery != query || tableAppearance != palette?.appearance else { return }
+        tableQuery = query
+        tableAppearance = palette?.appearance
+        if tablesChanged {
+            let blockIndices = Set(document.tables.map(\.blockIndex))
+            for index in tableViews.keys where !blockIndices.contains(index) {
+                tableViews.removeValue(forKey: index)?.removeFromSuperview()
+            }
+        }
+        guard !document.tables.isEmpty else { return }
+        let resolvedPalette = palette ?? ReplyPalette.current(for: EnvironmentValues())
+        for table in document.tables {
+            let view: TableView
+            if let mounted = tableViews[table.blockIndex] {
+                view = mounted
+            } else {
+                view = TableView()
+                view.openLink = { [weak coordinator] in coordinator?.openLink($0) }
+                view.selectionChanged = { [weak coordinator] _ in coordinator?.changed() }
+                tableViews[table.blockIndex] = view
+                addSubview(view)
+            }
+            view.openInApp = openInApp
+            let cell = document.attachment(at: table.characterIndex)?.attachmentCell as? ReplyTableCell
+            view.update(cache: cell?.markdown ?? localTables, section: table.blockIndex, rows: table.rows,
+                        aligns: table.aligns, palette: resolvedPalette, query: query)
+        }
+        updateCoveredTables()
+    }
+
+    fileprivate func updateCoveredTables() {
+        guard !tableViews.isEmpty else { return }
+        let ranges = selectedRanges
+        for table in document.tables {
+            tableViews[table.blockIndex]?.coveredByTextSelection = ranges.contains {
+                NSLocationInRange(table.characterIndex, $0.rangeValue)
+            }
+        }
+    }
+
+    override func setSelectedRanges(_ ranges: [NSValue], affinity: NSSelectionAffinity, stillSelecting: Bool) {
+        super.setSelectedRanges(ranges, affinity: affinity, stillSelecting: stillSelecting)
+        updateCoveredTables()
+    }
+
+    override var writablePasteboardTypes: [NSPasteboard.PasteboardType] { [.string] }
+
+    override func writeSelection(to pasteboard: NSPasteboard, types: [NSPasteboard.PasteboardType]) -> Bool {
+        guard types.contains(.string) else { return false }
+        let ranges = selectedRanges.map(\.rangeValue).filter { $0.length > 0 }
+        guard !ranges.isEmpty else { return false }
+        pasteboard.clearContents()
+        return pasteboard.setString(ranges.map { document.copyText(in: $0) }.joined(separator: "\n"), forType: .string)
+    }
+
+    override func setFrameSize(_ newSize: NSSize) {
+        let widthChanged = newSize.width != frame.width
+        super.setFrameSize(newSize)
+        if widthChanged, !tableViews.isEmpty { needsLayout = true }
+    }
+
     private var menuURL: URL?
     override func menu(for event: NSEvent) -> NSMenu? {
         let menu = super.menu(for: event) ?? NSMenu()
@@ -680,6 +1001,13 @@ final class ReplyNativeTextView: NSTextView {
     override func layout() {
         super.layout()
         for (index, rect) in codeRects.enumerated() { copyButtons[index].frame = CGRect(x: max(0, bounds.width - 30), y: rect.minY, width: 26, height: 22) }
+        guard let layout = layoutManager, let container = textContainer else { return }
+        for table in document.tables {
+            let range = NSRange(location: table.characterIndex, length: 1)
+            let glyphs = layout.glyphRange(forCharacterRange: range, actualCharacterRange: nil)
+            let rect = layout.boundingRect(forGlyphRange: glyphs, in: container)
+            tableViews[table.blockIndex]?.frame = rect.offsetBy(dx: textContainerOrigin.x, dy: textContainerOrigin.y)
+        }
     }
     private var codeRects: [CGRect] {
         guard let layout = layoutManager, let container = textContainer else { return [] }
@@ -693,6 +1021,17 @@ final class ReplyNativeTextView: NSTextView {
         NSColor(Theme.surface2).setFill()
         for rect in codeRects { NSBezierPath(roundedRect: rect, xRadius: 8, yRadius: 8).fill() }
         super.draw(dirtyRect)
+        guard firstRule != nil, let layout = layoutManager, let container = textContainer else { return }
+        let origin = textContainerOrigin
+        let glyphs = layout.glyphRange(forBoundingRect: dirtyRect.offsetBy(dx: -origin.x, dy: -origin.y), in: container)
+        let characters = layout.characterRange(forGlyphRange: glyphs, actualGlyphRange: nil)
+        NSColor(Theme.border).setFill()
+        replyStorage.enumerateAttribute(.replyRule, in: characters) { value, range, _ in
+            guard value != nil else { return }
+            let glyph = layout.glyphIndexForCharacter(at: range.location)
+            let line = layout.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil)
+            NSBezierPath.fill(CGRect(x: origin.x, y: floor(line.midY + origin.y), width: container.containerSize.width, height: 1))
+        }
     }
 }
 #else

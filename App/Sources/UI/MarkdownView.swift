@@ -23,7 +23,7 @@ struct MarkdownView: View {
         VStack(alignment: .leading, spacing: 14) {
             if continuousSelection {
                 ForEach(ReplyTextSection.split(renderCache.blocks(text))) { section in
-                    if section.isText { ReplyTextView(blocks: section.blocks, section: section.id) }
+                    if section.isText { ReplyTextView(blocks: section.blocks, section: section.id, markdown: renderCache) }
                     else { view(for: section.blocks[0], section: section.id) }
                 }
             } else {

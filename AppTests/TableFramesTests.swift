@@ -111,6 +111,102 @@ func tableFrameFixture() -> String {
         #expect(metrics.count(of: "tableCellMeasure") == 0)
     }
 
+    @Test func selectionAcrossTableInSharedMarkdownViewCopiesTextAndTable() async throws {
+        // This is the rendering entry point shared by a reply and the rendered file preview.
+        let text = """
+        Before the table.
+
+        | Name | Count |
+        | --- | --- |
+        | **alpha** | 42 |
+
+        After the table.
+        """
+        let mount = TableTestMount(width: 500, height: 400)
+        defer { mount.close() }
+        mount.show(ScrollView { MarkdownView(text: text, continuousSelection: true) })
+        await mount.layout()
+        let table = try #require(tableViews(in: mount.view).first)
+        let reply = try #require(table.superview as? ReplyNativeTextView)
+        let storage = reply.replyStorage.string as NSString
+        let start = storage.range(of: "the table.").location
+        let after = storage.range(of: "After the table")
+        try #require(start != NSNotFound && after.location != NSNotFound)
+        let end = NSMaxRange(after)
+        reply.setSelectedRange(NSRange(location: start, length: end - start))
+        #expect(table.coveredByTextSelection)
+        #expect(reply.writablePasteboardTypes == [.string])
+        let pasteboard = NSPasteboard.withUniqueName()
+        defer { pasteboard.releaseGlobally() }
+        #expect(reply.writeSelection(to: pasteboard, types: reply.writablePasteboardTypes))
+        #expect(pasteboard.string(forType: .string) == """
+        the table.
+
+        | Name | Count |
+        | --- | --- |
+        | alpha | 42 |
+
+        After the table
+        """)
+        try #require(mount.window.makeFirstResponder(reply))
+        try #require(mount.window.makeFirstResponder(table))
+        #expect(!table.coveredByTextSelection)
+        #expect(reply.selectedRange().length == 0)
+    }
+
+    @Test func horizontalRuleDrawsAcrossTheReadingWidth() async throws {
+        let mount = TableTestMount(width: 500, height: 300)
+        defer { mount.close() }
+        let text = "Before.\n\n---\n\nAfter.\n\n| Head |\n| --- |"
+        mount.show(MarkdownView(text: text, continuousSelection: true))
+        await mount.layout()
+        let table = try #require(tableViews(in: mount.view).first)
+        let reply = try #require(table.superview as? ReplyNativeTextView)
+        let layout = try #require(reply.layoutManager)
+        let ruleIndex = "Before.\n\n".utf16.count
+        let glyph = layout.glyphIndexForCharacter(at: ruleIndex)
+        let line = layout.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil)
+        let rect = CGRect(x: 0, y: floor(line.midY + reply.textContainerOrigin.y), width: reply.bounds.width, height: 1)
+        let bitmap = try #require(reply.bitmapImageRepForCachingDisplay(in: reply.bounds))
+        reply.cacheDisplay(in: reply.bounds, to: bitmap)
+        let scale = CGFloat(bitmap.pixelsWide) / reply.bounds.width
+        let x = Int(rect.midX * scale)
+        let y = Int(rect.minY * scale)
+        let rule = try #require(bitmap.colorAt(x: x, y: y))
+        let nextLine = try #require(bitmap.colorAt(x: x, y: y + Int(ceil(scale))))
+        #expect(rule != nextLine)
+    }
+
+    @Test(arguments: [340.0, 500.0, 812.0]) func preparedHeightEqualsMountedHeight(width: CGFloat) async throws {
+        let text = "Before the table.\n\n" + studyTable(columns: 8, rows: 60) + "\n\nAfter the table."
+        let cache = TimelineRenderCache()
+        let key = TimelineRenderCache.Key(rowID: "reply", slot: 0)
+        let palette = ReplyPalette.current(for: EnvironmentValues())
+        let pending = [TimelineRenderCache.Pending(key: key, revision: 1, text: text, reply: true)]
+        let prepared = await Task.detached { TimelineRenderPreparation.prepare(pending, palette: palette, width: width) }.value
+        let section = try #require(prepared.first?.sections.first)
+        let size = try #require(section.size)
+        let geometry = try #require(prepared.first?.tables.geometries[1])
+        cache.install(prepared)
+
+        let row = TimelineRenderRow(cache: cache, key: key, revision: 1)
+        let mount = TableTestMount(width: width, height: size.height + 20)
+        defer { mount.close() }
+        mount.show(MarkdownView(text: text, continuousSelection: true).environment(\.timelineRenderRow, row))
+        await mount.layout()
+        let table = try #require(tableViews(in: mount.view).first)
+        let reply = try #require(table.superview as? ReplyNativeTextView)
+        let layout = try #require(reply.layoutManager)
+        let container = try #require(reply.textContainer)
+        #expect(reply.frame.size == size)
+        #expect(reply.frame.height == ceil(layout.usedRect(for: container).height))
+        #expect(table.frame.size == TableView.size(of: geometry))
+        let after = (reply.replyStorage.string as NSString).range(of: "After the table.")
+        try #require(after.location != NSNotFound)
+        let glyphs = layout.glyphRange(forCharacterRange: after, actualCharacterRange: nil)
+        #expect(layout.boundingRect(forGlyphRange: glyphs, in: container).minY >= table.frame.maxY)
+    }
+
     @Test func sessionTableIsOfferedTheReplyWidth() async throws {
         try await withFullTimelineDetail {
             let reply = "Before the table.\n\n" + tableFrameFixture()
