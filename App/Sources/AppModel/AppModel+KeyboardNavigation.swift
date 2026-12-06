@@ -27,8 +27,12 @@ extension AppModel {
         let keys = keyboard
         switch action {
         case .openInbox:
+            // Always the index: a conversation open in the reader closes, and the index highlights it. From the
+            // reader the Inbox is already in front, so nothing is opened or polled.
             guard inbox.isShown else { return }
-            openInbox()
+            if case .conversation(let id) = inbox.selection { keys.inboxRow = "c:" + id }
+            if inbox.selection != nil { inbox.showIndex() }
+            if destination != .inbox { openInbox() }
             keys.pane = .main
             if keys.inboxRow == nil { keys.inboxRow = defaultInboxRow() }
         case .openSeats:
@@ -49,8 +53,8 @@ extension AppModel {
                 let rows = navInboxRows
                 keys.inboxRow = last ? rows.last : rows.first
             case .inboxReader:
-                let messages = inbox.open?.messages ?? []
-                keys.messageRow = last ? messages.last?.id : messages.first?.id
+                // Past the end of the content, which the reader's scroll stops at.
+                keys.readerScrolls?.request(last ? .points(.greatestFiniteMagnitude) : .top)
             case .seats:
                 let rows = seatsPage.cards.map(\.id)
                 keys.seatRow = last ? rows.last : rows.first
@@ -96,9 +100,12 @@ extension AppModel {
             // The rows change with the next derivation; the first j or k starts at the top.
             keys.inboxRow = nil
         case .nextConversation(let direction):
-            guard case .conversation(let id) = inbox.selection,
-                  let next = InboxIndex.step(from: id, in: keys.readerOrder, by: direction) else { return }
-            openInboxConversation(next, order: keys.readerOrder)
+            // The order the index had when the reader opened; a conversation opened from elsewhere (the Seats page)
+            // walks the index as it is now.
+            guard case .conversation(let id) = inbox.selection else { return }
+            let order = keys.readerOrder.contains(id) ? keys.readerOrder : inboxGroups.index.conversationIds
+            guard let next = InboxIndex.step(from: id, in: order, by: direction) else { return }
+            openInboxConversation(next, order: order)
         case .backToIndex:
             keys.pane = .main
             if case .conversation(let id) = inbox.selection { keys.inboxRow = "c:" + id }
@@ -163,12 +170,8 @@ extension AppModel {
         }
         switch navMainPage {
         case .inbox: keys.inboxRow = NavKeys.moved(from: keys.inboxRow, in: navInboxRows, by: delta)
-        case .inboxReader:
-            // The reader opens at the newest message, so the first j or k starts there.
-            let ids = (inbox.open?.messages ?? []).map(\.id)
-            keys.messageRow = NavKeys.moved(from: keys.messageRow, in: ids, by: delta, start: ids.last)
         case .seats: keys.seatRow = NavKeys.moved(from: keys.seatRow, in: seatsPage.cards.map(\.id), by: delta)
-        case .timeline, .other: break
+        case .timeline, .inboxReader, .other: break
         }
     }
 

@@ -13872,22 +13872,6 @@
         }
       }
     },
-    "Open the Inbox": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Open the Inbox"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "打开收件箱"
-          }
-        }
-      }
-    },
     "Open the Seats page": {
       "localizations": {
         "en": {
@@ -14320,22 +14304,6 @@
         }
       }
     },
-    "Next / previous conversation; in a conversation, message": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Next / previous conversation; in a conversation, message"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "下一个 / 上一个对话；在对话中为消息"
-          }
-        }
-      }
-    },
     "Open the highlighted conversation": {
       "localizations": {
         "en": {
@@ -14400,22 +14368,6 @@
         }
       }
     },
-    "Next / previous conversation without leaving it": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Next / previous conversation without leaving it"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "不离开对话，切到下一个 / 上一个对话"
-          }
-        }
-      }
-    },
     "Back to the list": {
       "localizations": {
         "en": {
@@ -14476,6 +14428,54 @@
           "stringUnit": {
             "state": "translated",
             "value": "向下 / 向上翻页"
+          }
+        }
+      }
+    },
+    "Open the Inbox's list, from a conversation too": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open the Inbox's list, from a conversation too"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "打开收件箱列表，在对话中也可以"
+          }
+        }
+      }
+    },
+    "Next / previous conversation, in the list or in a conversation": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Next / previous conversation, in the list or in a conversation"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "下一个 / 上一个对话，在列表或对话中都可以"
+          }
+        }
+      }
+    },
+    "In a conversation, scroll a few lines": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "In a conversation, scroll a few lines"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在对话中滚动几行"
           }
         }
       }
