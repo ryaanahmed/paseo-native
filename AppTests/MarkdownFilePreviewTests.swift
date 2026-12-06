@@ -28,18 +28,22 @@ import Testing
             #expect(textViews(in: mount).count == 1)
             let rendered = reply.string as NSString
             let heading = rendered.range(of: "Preview heading")
+            let languageLabel = rendered.range(of: "swift\n")
             let code = rendered.range(of: "let value = 42")
-            try #require(heading.location != NSNotFound && code.location > heading.location && code.location != NSNotFound)
+            try #require(heading.location != NSNotFound && languageLabel.location != NSNotFound && code.location != NSNotFound)
+            try #require(languageLabel.location > heading.location && NSMaxRange(languageLabel) == code.location)
             let range = NSRange(location: heading.location, length: NSMaxRange(code) - heading.location)
             let copied = try copy(range, in: reply, window: mount.window)
-            #expect(copied == rendered.substring(with: range))
+            // The language label belongs to the code block's copy control.
+            let prose = rendered.substring(with: NSRange(location: heading.location, length: languageLabel.location - heading.location))
+            #expect(copied == prose + rendered.substring(with: code))
             #expect(copied.hasPrefix("Preview heading\n\nFirst paragraph.\n\nSecond paragraph."))
             #expect(copied.contains("First item") && copied.contains("Second item"))
             #expect(copied.hasSuffix("let value = 42"))
         }
     }
 
-    @Test func drawsTableAndKeepsTextSelectableOnEachSide() async throws {
+    @Test func drawsTableAndCopiesSelectionAcrossIt() async throws {
         let text = """
         Above the table.
 
@@ -51,22 +55,31 @@ import Testing
         """
         try await withPreview(text) { mount, host in
             showPreview(mount, host)
-            let replies = try await settle(mount) {
-                let views = textViews(in: mount)
-                return views.count == 2 ? views : nil
-            }
-            let table = try #require(tableViews(in: mount.view).first)
+            let table = try await settle(mount) { tableViews(in: mount.view).first { $0.geometry != nil } }
+            let reply = try #require(table.superview as? ReplyNativeTextView)
+            #expect(textViews(in: mount).count == 1)
             #expect(tableViews(in: mount.view).count == 1)
             let geometry = try #require(table.geometry)
             #expect(geometry.columns == 2 && geometry.rowEdges.count == 3)
             _ = try mount.png()
             #expect(table.lastDrawnRows == 0..<2)
 
-            for expected in ["Above the table.", "Below the table."] {
-                let reply = try #require(replies.first { $0.string == expected })
-                let copied = try copy(NSRange(location: 0, length: expected.utf16.count), in: reply, window: mount.window)
-                #expect(copied == expected)
-            }
+            let rendered = reply.string as NSString
+            let above = rendered.range(of: "the table.")
+            let below = rendered.range(of: "Below the table")
+            try #require(above.location != NSNotFound && below.location != NSNotFound && below.location > above.location)
+            let range = NSRange(location: above.location, length: NSMaxRange(below) - above.location)
+            let copied = try copy(range, in: reply, window: mount.window)
+            #expect(table.coveredByTextSelection)
+            #expect(copied == """
+            the table.
+
+            | Name | Result |
+            | --- | --- |
+            | Check | Passed |
+
+            Below the table
+            """)
         }
     }
 
