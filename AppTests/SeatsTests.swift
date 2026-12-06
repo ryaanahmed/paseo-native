@@ -164,6 +164,63 @@ import SwiftUI
         #expect(seats.stateError == nil)
     }
 
+    @Test func aClearedReadCannotPublishAndTheNextReadCan() async throws {
+        let seats = SeatsModel()
+        let old = try JSONValue.parse(WorkerNamingTests.readout)
+        let fresh = try JSONValue.parse(SeatStateRecordTests.readout)
+        let plugin = FakeInboxPlugin(["seat_state": old])
+        let client = InboxClient(transport: plugin)
+        let start = Date(timeIntervalSince1970: 1000)
+        await seats.refresh(client: client, now: start)
+        #expect(!seats.workerRuns.isEmpty)
+
+        let pending = PendingSeatRead()
+        let read = Task {
+            await seats.refresh(client: InboxClient(transport: pending), now: start.addingTimeInterval(1))
+        }
+        var started = pending.started.stream.makeAsyncIterator()
+        _ = await started.next()
+        #expect(seats.reading)
+
+        // A host loss clears the published value but the pending read still owns the in-flight slot.
+        await seats.refresh(client: nil)
+        #expect(seats.state == nil)
+        #expect(seats.planProgress.isEmpty)
+        #expect(seats.workerRuns.isEmpty)
+        #expect(seats.readAt == nil)
+        #expect(seats.reading)
+        await seats.refresh(client: client)
+        #expect(await plugin.calls.count == 1)
+
+        pending.reply.continuation.yield(old)
+        pending.reply.continuation.finish()
+        await read.value
+        #expect(!seats.reading)
+        #expect(seats.state == nil)
+        #expect(seats.workerRuns.isEmpty)
+        #expect(seats.readAt == nil)
+        #expect(seats.stateError == nil)
+
+        let now = start.addingTimeInterval(2)
+        await plugin.set("seat_state", fresh)
+        await seats.refresh(client: client, now: now)
+        #expect(await plugin.calls.count == 2)
+        #expect(seats.state == SeatState(fresh))
+        #expect(seats.readAt == now)
+    }
+
+    private struct PendingSeatRead: InboxTransport {
+        let started = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
+        let reply = AsyncStream<JSONValue>.makeStream(bufferingPolicy: .bufferingNewest(1))
+
+        func invoke(_ method: String, _ input: [String: JSONValue]) async throws -> JSONValue {
+            started.continuation.yield(())
+            started.continuation.finish()
+            var replies = reply.stream.makeAsyncIterator()
+            return await replies.next() ?? .null
+        }
+    }
+
     @Test func pollsEveryMinuteInFrontAndEveryTwoMinutesOtherwise() async throws {
         let seats = SeatsModel()
         let start = Date(timeIntervalSince1970: 1000)
@@ -676,11 +733,16 @@ import SwiftUI
         #expect(expected.count == 3)
         #expect(seats.planProgress == expected)
 
-        // The same readout again notifies no reader of the lines.
+        // The timestamp still advances, while the same readout leaves the lines and worker names alone.
         nonisolated(unsafe) var notified = false
-        withObservationTracking { _ = seats.planProgress } onChange: { notified = true }
-        await seats.refresh(client: InboxClient(transport: plugin))
+        withObservationTracking {
+            _ = seats.planProgress
+            _ = seats.workerRuns
+        } onChange: { notified = true }
+        let nextReadAt = SeatCardTests.now
+        await seats.refresh(client: InboxClient(transport: plugin), now: nextReadAt)
         #expect(!notified)
+        #expect(seats.readAt == nextReadAt)
 
         let page = SeatsPage.content(state: seats.state, progress: seats.planProgress, stateError: nil, readAt: nil,
                                      inboxSeats: [], conversations: [], checks: [:], confirming: nil,

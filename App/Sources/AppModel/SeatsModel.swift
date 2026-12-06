@@ -79,7 +79,7 @@ struct SeatPlanLine: Identifiable, Equatable {
 
 /// A bound plan's progress as the page draws it: the whole plan's bar and counts, the rows whose work landed while
 /// the plan does not say so, and for a plan of several files each file's line behind a disclosure.
-struct SeatPlanProgress: Equatable {
+struct SeatPlanProgress: Equatable, Sendable {
     let total: SeatProgressLine
     /// "3 rows landed, plan not updated"; nil when every row the records put on main is marked so.
     let unmarked: String?
@@ -92,7 +92,7 @@ struct SeatPlanProgress: Equatable {
 }
 
 /// One count line: the bar's widths and the counts in words.
-struct SeatProgressLine: Equatable {
+struct SeatProgressLine: Equatable, Sendable {
     let bar: SeatProgressBar
     /// "108 of 169 on main · 2 at the gate · 8 running"; a state with no rows is left out, and not started is
     /// what remains.
@@ -101,7 +101,7 @@ struct SeatProgressLine: Equatable {
 
 /// The bar's four segments in points, left to right. A state with rows is at least `SeatsPage.barMinimum` wide so
 /// two rows at the gate show; the four add up to `SeatsPage.barWidth`.
-struct SeatProgressBar: Equatable {
+struct SeatProgressBar: Equatable, Sendable {
     var onMain: CGFloat = 0
     var atGate: CGFloat = 0
     var running: CGFloat = 0
@@ -109,7 +109,7 @@ struct SeatProgressBar: Equatable {
 }
 
 /// One plan file under the disclosure, with its parents still being built.
-struct SeatFileProgressLine: Identifiable, Equatable {
+struct SeatFileProgressLine: Identifiable, Equatable, Sendable {
     var id: String { file }
     /// As the readout names it.
     let file: String
@@ -123,7 +123,7 @@ struct SeatFileProgressLine: Identifiable, Equatable {
     let parents: [SeatParentProgressLine]
 }
 
-struct SeatParentProgressLine: Identifiable, Equatable {
+struct SeatParentProgressLine: Identifiable, Equatable, Sendable {
     var id: String { row }
     let row: String
     let line: SeatProgressLine
@@ -445,21 +445,67 @@ func seatErrorText(_ error: Error) -> String {
 
 @MainActor @Observable
 final class SeatsModel {
+    private struct Readout: Sendable {
+        var state: SeatState?
+        var planProgress: [String: SeatPlanProgress] = [:]
+        var workerRuns: [String: SeatRun] = [:]
+        var readAt: Date?
+
+        func updated(with fresh: SeatState, at now: Date) -> ReadoutUpdate {
+            var next = self
+            next.readAt = now
+            guard fresh != state else { return ReadoutUpdate(readout: next) }
+
+            next.state = fresh
+            let progress = SeatsPage.progress(fresh)
+            let runs = WorkerNaming.runs(fresh)
+            let progressChanged = progress != planProgress
+            let workersChanged = runs != workerRuns
+            if progressChanged { next.planProgress = progress }
+            if workersChanged { next.workerRuns = runs }
+            return ReadoutUpdate(readout: next, stateChanged: true,
+                                 progressChanged: progressChanged, workersChanged: workersChanged)
+        }
+    }
+
+    private struct ReadoutUpdate: Sendable {
+        let readout: Readout
+        var stateChanged = false
+        var progressChanged = false
+        var workersChanged = false
+    }
+
+    @ObservationIgnored private var readout = Readout()
+    @ObservationIgnored private let readoutObservation = ObservationRegistrar()
+    @ObservationIgnored private var readoutGeneration = 0
+
     /// The last readout that decoded. A later failure keeps it on the page with the error above the blocks.
-    private(set) var state: SeatState?
+    var state: SeatState? {
+        readoutObservation.access(self, keyPath: \.state)
+        return readout.state
+    }
     /// Each bound plan's progress lines from `state`, by `SeatsPage.progressKey`, derived when `state` changes.
-    private(set) var planProgress: [String: SeatPlanProgress] = [:]
+    var planProgress: [String: SeatPlanProgress] {
+        readoutObservation.access(self, keyPath: \.planProgress)
+        return readout.planProgress
+    }
     /// The last call's error, or nil when it succeeded.
     private(set) var stateError: String?
     private(set) var reading = false
     /// When the shown readout arrived.
-    private(set) var readAt: Date?
+    var readAt: Date? {
+        readoutObservation.access(self, keyPath: \.readAt)
+        return readout.readAt
+    }
     /// Each seat's plan check, by seat name.
     private(set) var checks: [String: SeatCheck] = [:]
     /// The seat whose "Run plan check now" question is on screen.
     private(set) var confirmingCheck: String?
     /// Every seat's open and settled runs by agent id, which name worker sessions across the client.
-    private(set) var workerRuns: [String: SeatRun] = [:]
+    var workerRuns: [String: SeatRun] {
+        readoutObservation.access(self, keyPath: \.workerRuns)
+        return readout.workerRuns
+    }
 
     @ObservationIgnored private var lastPoll: Date?
     /// Worker sessions the lookup lacks that no read has been made for yet, noted as each session arrives.
@@ -521,37 +567,70 @@ final class SeatsModel {
     }
 
     /// Reads every seat's readout. No client (no host with the plugin) clears the page and the lookup and makes
-    /// no call. A call already in flight is not doubled.
-    func refresh(client: InboxClient?, now: Date = Date()) async {
+    /// no call. A read stays in flight until derivation and publication are done.
+    /// `measureMainWork` measures the synchronous work after the RPC, excluding the wait for derivation.
+    func refresh(client: InboxClient?, now: Date = Date(), measureMainWork: ((Duration) -> Void)? = nil) async {
         guard let client else {
-            // Assigned only when they change: this runs every second while no host has the plugin.
-            if state != nil { state = nil }
-            if !planProgress.isEmpty { planProgress = [:] }
-            if !workerRuns.isEmpty { workerRuns = [:] }
+            // Invalidate any pending response or derivation from the host that went away.
+            readoutGeneration += 1
+            apply(ReadoutUpdate(readout: Readout(), stateChanged: readout.state != nil,
+                                progressChanged: !readout.planProgress.isEmpty, workersChanged: !readout.workerRuns.isEmpty))
             if stateError != nil { stateError = nil }
-            if readAt != nil { readAt = nil }
             lastPoll = nil
             return
         }
         guard !reading else { return }
         reading = true
         lastPoll = now
+        let generation = readoutGeneration
         defer { reading = false }
         do {
             let fresh = try await client.seatState()
-            if fresh != state {
-                state = fresh
-                planProgress = SeatsPage.progress(fresh)
+            let started = measureMainWork.map { _ in ContinuousClock.now }
+            guard generation == readoutGeneration else { return }
+
+            // Compare and derive from the captured readout while the main actor is free.
+            let derivation = Task.detached(priority: .userInitiated) { [previous = readout] in
+                previous.updated(with: fresh, at: now)
             }
-            let runs = WorkerNaming.runs(fresh)
-            if runs != workerRuns { workerRuns = runs }
+            let preparationTime = started.map { ContinuousClock.now - $0 }
+            let update = await withTaskCancellationHandler {
+                await derivation.value
+            } onCancel: {
+                derivation.cancel()
+            }
+            let resumed = measureMainWork.map { _ in ContinuousClock.now }
+            defer {
+                if let preparationTime, let resumed {
+                    measureMainWork?(preparationTime + (ContinuousClock.now - resumed))
+                }
+            }
+            guard generation == readoutGeneration else { return }
+
+            apply(update)
             // A worker the readout now names needs no read of its own.
-            if !unknownWorkers.isEmpty { unknownWorkers = unknownWorkers.filter { runs[$0] == nil } }
+            if !unknownWorkers.isEmpty { unknownWorkers = unknownWorkers.filter { update.readout.workerRuns[$0] == nil } }
             stateError = nil
-            readAt = now
         } catch {
+            guard generation == readoutGeneration else { return }
             stateError = seatErrorText(error)
         }
+    }
+
+    /// Publish the whole readout at once and notify only the projections whose values changed.
+    private func apply(_ update: ReadoutUpdate) {
+        let timeChanged = update.readout.readAt != readout.readAt
+        guard update.stateChanged || update.progressChanged || update.workersChanged || timeChanged else { return }
+
+        if update.stateChanged { readoutObservation.willSet(self, keyPath: \.state) }
+        if update.progressChanged { readoutObservation.willSet(self, keyPath: \.planProgress) }
+        if update.workersChanged { readoutObservation.willSet(self, keyPath: \.workerRuns) }
+        if timeChanged { readoutObservation.willSet(self, keyPath: \.readAt) }
+        readout = update.readout
+        if timeChanged { readoutObservation.didSet(self, keyPath: \.readAt) }
+        if update.workersChanged { readoutObservation.didSet(self, keyPath: \.workerRuns) }
+        if update.progressChanged { readoutObservation.didSet(self, keyPath: \.planProgress) }
+        if update.stateChanged { readoutObservation.didSet(self, keyPath: \.state) }
     }
 
     // MARK: The plan check
