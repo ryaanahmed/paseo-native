@@ -25,21 +25,27 @@ import Testing
         #expect(viewport.anchorComputations <= 4)
     }
 
-    /// Where a row with no frame lies, by the display items' order and the rows on screen: two
-    /// rows span 200 points, so each item counts 100.
-    @Test func aRowsTopIsEstimatedFromTheRowsOnScreen() {
+    @Test func estimatesAMissingRowFromTheMountedWindowAtTheDocumentEdge() {
         let viewport = TimelineViewport()
-        viewport.height = 500
-        #expect(viewport.estimatedTop(of: "row-3") == nil)
+        let mounted = 100..<181
+        viewport.height = 532
+        viewport.contentHeight = 10_908
+        #expect(viewport.estimatedTop(of: "row-120", in: mounted) == nil)
         viewport.itemIndex = { id in Int(id.dropFirst(4)) }
-        #expect(viewport.estimatedTop(of: "row-3") == nil, "no row on screen")
-        viewport.record(CGRect(x: 0, y: -20, width: 600, height: 90), for: "row-40")
-        viewport.record(CGRect(x: 0, y: 80, width: 600, height: 100), for: "row-41")
-        // Off screen: not counted in the mean.
-        viewport.record(CGRect(x: 0, y: 900, width: 600, height: 900), for: "row-45")
-        #expect(abs((viewport.estimatedTop(of: "row-3") ?? 0) - (-20 - 37 * 100)) < 0.01)
-        #expect(abs((viewport.estimatedTop(of: "row-90") ?? 0) - (-20 + 50 * 100)) < 0.01)
-        #expect(viewport.estimatedTop(of: "row-40") == nil)
-        #expect(viewport.estimatedTop(of: "gone") == nil)
+        #expect(viewport.estimatedTop(of: "row-120", in: mounted) == nil, "no row on screen")
+        // The first row is tall. The estimate for its immediate successor stays below it.
+        viewport.record(CGRect(x: 0, y: 0, width: 600, height: 500), for: "row-100")
+        let below: CGFloat = 10_908 * 20 / 81
+        #expect(abs((viewport.estimatedTop(of: "row-120", in: mounted) ?? 0) - below) < 0.01)
+        #expect(viewport.estimatedTop(of: "row-101", in: mounted) == 500)
+        viewport.forget("row-100")
+
+        viewport.offset = viewport.contentHeight - viewport.height
+        viewport.record(CGRect(x: 0, y: 0, width: 600, height: 200), for: "row-178")
+        let above: CGFloat = -10_376 * 58 / 78
+        #expect(abs((viewport.estimatedTop(of: "row-120", in: mounted) ?? 0) - above) < 0.01)
+        #expect(viewport.estimatedTop(of: "row-178", in: mounted) == nil)
+        #expect(viewport.estimatedTop(of: "row-99", in: mounted) == nil)
+        #expect(viewport.estimatedTop(of: "gone", in: mounted) == nil)
     }
 }

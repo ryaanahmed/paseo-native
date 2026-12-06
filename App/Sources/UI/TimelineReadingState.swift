@@ -83,8 +83,8 @@ struct TimelineHold: Equatable {
     /// The edge check a scroll's rest schedules, or an edge button's extension; one at a time,
     /// cancelled by a scroll that starts and when the view goes.
     var restCheck: Task<Void, Never>?
-    /// A display item's index on the route on screen, set once by the session view. A landing asks
-    /// it where a target with no frame lies from the rows on screen.
+    /// A display item's index on the route on screen, set once by the session view. A landing uses
+    /// it to locate a missing target relative to the visible anchor and mounted window.
     var itemIndex: (@MainActor (String) -> Int?)?
     /// The anchor as the mounted rows last stood, for saving a position after the rows have gone:
     /// a closing session's rows may drop their frames before the session saves its position.
@@ -130,23 +130,33 @@ struct TimelineHold: Equatable {
         return best.map { TimelineReadingAnchor(id: $0.id, top: $0.top) }
     }
 
-    /// Where `id`'s top lies from the top of the viewport, estimated as its distance in display
-    /// items from the row nearest the top times the mean height of the rows on screen (negative
-    /// above). nil with no row on screen or an id the items do not have. Walks the recorded frames
-    /// once; asked only while a landing's target has no frame.
-    func estimatedTop(of id: String) -> CGFloat? {
+    /// Estimate a missing row's position from the visible rows. At a document edge, use the
+    /// available space in the mounted window after the lazy stack has laid out that end.
+    func estimatedTop(of id: String, in mounted: Range<Int>) -> CGFloat? {
         guard let itemIndex, let target = itemIndex(id), let shown = anchor, let index = itemIndex(shown.id),
-              target != index else { return nil }
-        var count = 0
-        var first = CGFloat.infinity, last = -CGFloat.infinity
-        for frame in frames.values where frame.maxY > 0 && frame.minY < height {
-            count += 1
-            first = min(first, frame.minY)
-            last = max(last, frame.maxY)
+              target != index, mounted.contains(target), mounted.contains(index) else { return nil }
+        let lastOffset = max(0, contentHeight - height)
+        if offset > 1, offset < lastOffset - 1 {
+            var count = 0
+            var first = CGFloat.infinity, last = -CGFloat.infinity
+            for frame in frames.values where frame.maxY > 0 && frame.minY < height {
+                count += 1
+                first = min(first, frame.minY)
+                last = max(last, frame.maxY)
+            }
+            guard count > 0 else { return nil }
+            return shown.top + CGFloat(target - index) * (last - first) / CGFloat(count)
         }
-        guard count > 0 else { return nil }
-        let mean = (last - first) / CGFloat(count)
-        return shown.top + CGFloat(target - index) * mean
+
+        let documentTop = offset + shown.top
+        guard documentTop >= 0, documentTop <= contentHeight else { return nil }
+        if target < index {
+            let fraction = CGFloat(index - target) / CGFloat(index - mounted.lowerBound)
+            return shown.top - fraction * documentTop
+        }
+        let fraction = CGFloat(target - index) / CGFloat(mounted.upperBound - index)
+        let estimate = shown.top + fraction * (contentHeight - documentTop)
+        return max(frames[shown.id]?.maxY ?? shown.top, estimate)
     }
 
     /// The position to save: the rows on screen, or as they last stood.

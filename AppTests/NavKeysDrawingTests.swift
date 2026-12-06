@@ -155,7 +155,8 @@ private struct KeyScrollFixtureView: View {
         let requests = TimelineScrollRequests(
             following: $fixture.following, followEnabled: true, bottomJumps: 0, revision: 1,
             pendingHold: $fixture.pendingHold, keyScrolls: fixture.keyScrolls)
-        TimelineScroller(initialPosition: ScrollPosition(edge: .top), requests: requests, viewport: fixture.viewport) {
+        TimelineScroller(initialPosition: ScrollPosition(edge: .top), requests: requests, viewport: fixture.viewport,
+                         mountedRange: 0..<0) {
             VStack(spacing: 0) {
                 Color.clear.frame(height: KeyScrollFixture.contentHeight - 2)
                 Color.clear.frame(height: 2).id(TimelineScroller<EmptyView>.bottomID)

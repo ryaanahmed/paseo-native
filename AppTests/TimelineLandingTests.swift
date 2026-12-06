@@ -97,6 +97,22 @@ import Testing
         #expect(landing.reissues == 1 && landing.ticks == 8)
     }
 
+    @Test func aLeapToTheEdgeUsesTheNewLayoutForTheReturnStep() {
+        var landing = TimelineLanding(top: 16)
+        // A wheel-then-jump left the target unmounted and the visible rows gave an estimate
+        // above the start. At zero the stack revised its height and the target lay below.
+        let before = Seen(offset: 2_974, contentHeight: 8_140, viewport: 532, minY: nil, targetAway: -4_000)
+        #expect(landing.step(before) == .init(action: .wait))
+        #expect(landing.step(before) == .init(action: .reissue))
+        #expect(landing.step(before) == .init(action: .wait))
+        #expect(landing.step(before) == .init(action: .scroll(0)))
+        let atEdge = Seen(offset: 0, contentHeight: 10_908, viewport: 532, minY: nil, targetAway: 2_690)
+        #expect(landing.step(atEdge) == .init(action: .scroll(2_690)))
+        #expect(landing.step(seen(2_690, 273)) == .init(action: .scroll(2_947)))
+        #expect(landing.step(seen(2_947, 16)) == .init(action: .wait))
+        #expect(landing.step(seen(2_947, 16)) == .init(action: .done))
+    }
+
     @Test func aWalkStopsAtTheDocumentsEnds() {
         var up = TimelineLanding(top: 16)
         let top = Seen(offset: 300, contentHeight: 7_100, viewport: 532, minY: nil, targetAway: -900)

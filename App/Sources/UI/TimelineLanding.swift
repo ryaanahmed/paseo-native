@@ -15,7 +15,8 @@ import CoreGraphics
 /// again lands in the same place. When the target still has no frame after the id scroll was asked
 /// for again, and the rows on screen give an estimate of where it lies, the landing walks toward it:
 /// a first step of all but one viewport of the estimate when that is more than two viewports, then
-/// one viewport per tick, so every point between passes through the viewport. It corrects from the
+/// one viewport per tick. A leap that reaches a document edge can use the revised layout for one
+/// step back toward the target. The landing corrects from the
 /// target's frame once it has one. The id scroll is asked for again first because a wheel scroll whose phase
 /// is still open can replace it outright, and then asking again lands it.
 struct TimelineLanding: Equatable {
@@ -124,6 +125,7 @@ struct TimelineLanding: Equatable {
             missing += 1
             if !walkTurned, reissues > 0, let away = seen.targetAway, walkingUp != nil || missing >= 2 {
                 let up = away < 0
+                let last = max(0, seen.contentHeight - seen.viewport)
                 var distance = seen.viewport
                 if walkingUp == nil {
                     leapt = abs(away) > 2 * seen.viewport
@@ -131,12 +133,16 @@ struct TimelineLanding: Equatable {
                 } else if walkingUp != up {
                     // Turned round. After the first step's estimate that is an overshoot; otherwise
                     // the walk passed the target without a frame.
-                    if leapt { leapt = false } else { walkTurned = true }
+                    if leapt {
+                        // Reaching a document edge can lay out a different set of rows and revise the
+                        // stack's estimate. Use that new distance to get back into range in one step.
+                        if seen.offset <= 1 || seen.offset >= last - 1 { distance = abs(away) }
+                        leapt = false
+                    } else { walkTurned = true }
                 }
                 if !walkTurned {
                     missing = 0
                     walkingUp = up
-                    let last = max(0, seen.contentHeight - seen.viewport)
                     let next = min(last, max(0, seen.offset + (up ? -distance : distance)))
                     guard abs(next - seen.offset) > 1 else { return Step(action: .done, rejected: rejected, forget: forget) }
                     return Step(action: .scroll(next), rejected: rejected, forget: forget)
