@@ -213,7 +213,8 @@ import Testing
         reading.restoreOnNextAppearance = true
         reading.firstRowID = timeline.rows.first?.id
         // The window mounted around this row leaves the 2,400 points the steps below scroll.
-        reading.anchor = TimelineReadingAnchor(id: "prompt-\(turns / 2)", top: TimelineLanding.inset)
+        let anchorID = "prompt-\(turns / 2)"
+        reading.anchor = TimelineReadingAnchor(id: anchorID, top: TimelineLanding.inset)
         let detailKey = "timelineDetail"
         let oldDetail = AppDefaults.store.object(forKey: detailKey)
         AppDefaults.store.set(TimelineDetail.full.rawValue, forKey: detailKey)
@@ -230,6 +231,7 @@ import Testing
         let clock = ContinuousClock()
         let initial = TimelineScrollMetrics()
         TimelineScrollMetrics.active = initial
+        TimelineFollowCounters.log = []
         defer { TimelineScrollMetrics.active = nil }
         let mount = clock.measure {
             window.contentView = view
@@ -242,17 +244,26 @@ import Testing
         print("SCROLL mixed initial revealed=\(items.count) mount=\(mount) \(initial.summary)")
         #expect(initial.rows > 0 && initial.rows < 150)
         guard turns == 440 else { return }
-        // A wheel event clears SwiftUI's initial programmatic position, as it does
-        // when a reader starts scrolling. The timed steps use the original clip-view harness.
+        // Let restore finish and release its scroll position before moving the clip directly.
+        // A wheel nudge here can schedule a window extension during the measured scrolls.
+        let landing = "landed \(anchorID) "
+        var restored = false
+        for _ in 0..<300 {
+            view.layoutSubtreeIfNeeded()
+            if TimelineFollowCounters.log.contains(where: { $0.hasPrefix(landing) }) {
+                restored = true
+                break
+            }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        try #require(restored, "Restore must finish before measuring scrolls. \(TimelineFollowCounters.log)")
+        let originalOffset = scroll.contentView.bounds.minY
+
         func wheel(_ points: Int32) throws -> NSEvent {
             let event = try #require(CGEvent(scrollWheelEvent2Source: nil, units: .pixel,
                                             wheelCount: 1, wheel1: -points, wheel2: 0, wheel3: 0))
             return try #require(NSEvent(cgEvent: event))
         }
-        scroll.scrollWheel(with: try wheel(1))
-        try await Task.sleep(for: .milliseconds(30))
-        view.layoutSubtreeIfNeeded()
-        let originalOffset = scroll.contentView.bounds.minY
         let scrollStep = try wheel(300)
         var streamingOffset: CGFloat?
         for step in 1...16 {
