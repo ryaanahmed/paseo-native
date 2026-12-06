@@ -309,7 +309,7 @@ private struct InboxConversationView: View {
     /// scrolls up, they leave his place alone. `InboxFollow` keeps `following`.
     @State private var position = ScrollPosition(idType: String.self, edge: .bottom)
     @State private var following = true
-    /// Space and the paging keys while this reader is on screen.
+    /// Space, the arrows and the paging keys while this reader is on screen.
     @State private var keyScrolls = TimelineKeyScrolls()
     /// The index of the first message laid out in full: the newest ones when the conversation opened, and every
     /// message that arrives while it is open. Fixed at the opening, so no row moves between the two stacks.
@@ -351,7 +351,6 @@ private struct InboxConversationView: View {
             // A lazy stack places a row it has not measured from estimated heights, so with every row lazy the
             // scroll to the marker could come to rest where no row was mounted (a blank pane), or part way up.
             // Laid out in full, the marker's place is exact and the opening's one scroll lands on it.
-            ScrollViewReader { proxy in
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
                     Color.clear.frame(height: 6)
@@ -369,11 +368,9 @@ private struct InboxConversationView: View {
             .defaultScrollAnchor(.bottom, for: .initialOffset)
             .defaultScrollAnchor(.bottom, for: .alignment)
             .modifier(InboxFollow(following: $following, position: $position, keyScrolls: keyScrolls))
-            .background { InboxMessageFollower(proxy: proxy, following: $following) }
             .onAppear {
                 // Opening a conversation shows its newest message: one scroll, from the opening.
                 scrollToNewest()
-            }
             }
 
             Rectangle().fill(Theme.borderAccent).frame(height: 1)
@@ -526,27 +523,8 @@ private struct InboxMessageRow: View {
         let inbox = model.inbox
         InboxMessageView(message: message, open: message.id == inbox.openQuestion?.id, text: inbox.openText[message.id],
                          answered: inbox.openAnswers[message.id])
-            .navRow(.inboxMessages, id: message.id, cornerRadius: 12, inset: -6)
             .modifier(InboxColumn())
             .modifier(InboxRowProbe.Mark(id: message.id))
-    }
-}
-
-/// Keeps the reader's highlighted message in view: one scroll per change of the highlight, which only j, k, g and
-/// G make. A message above the newest stops following, so a message arriving leaves his place alone.
-private struct InboxMessageFollower: View {
-    let proxy: ScrollViewProxy
-    @Binding var following: Bool
-    @Environment(AppModel.self) private var model
-
-    var body: some View {
-        Color.clear
-            .onChange(of: model.keyboard.highlighted(.inboxMessages, page: model.navMainPage)) { _, id in
-                guard let id else { return }
-                let newest = model.inbox.open?.messages.last?.id == id
-                if following != newest { following = newest }
-                proxy.scrollTo(KeyboardNavigation.scrollID(.inboxMessages, id), anchor: newest ? .bottom : .top)
-            }
     }
 }
 

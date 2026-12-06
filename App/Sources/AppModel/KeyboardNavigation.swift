@@ -5,7 +5,8 @@ import PaseoKit
 // Single-key navigation on the Mac. Outside a text field the window is in nav mode: single keys move through
 // the app (i Inbox, s Seats, j/k rows, J/K the next session with something new, Tab the next pane). In a text
 // field, a sheet, a popover or a control that takes the arrow keys it is in text mode, and every key goes where it
-// went before. The Inbox is one pane that shows its index or one conversation, the reader, each with its own keys.
+// went before. The Inbox is one pane that shows its index or one conversation, the reader, each with its own keys:
+// in the reader j and k open the next and previous conversation, and i from anywhere shows the index.
 // `NavKeys.action` decides what a key does from the mode, the focused pane and the page in front; the store
 // below holds the focused pane and each list's highlighted row; `AppModel.performNav` carries an action out.
 
@@ -26,9 +27,9 @@ enum NavMainPage: Equatable {
     case timeline, inbox, inboxReader, seats, other
 }
 
-/// The lists that draw a highlighted row. `inboxMessages` is the reader's messages.
+/// The lists that draw a highlighted row.
 enum NavList: String {
-    case sidebar, inbox, inboxMessages, seats
+    case sidebar, inbox, seats
 }
 
 /// One key press as the key table reads it.
@@ -52,14 +53,15 @@ struct NavKeyPress: Equatable {
 
 /// What a key does in nav mode.
 enum NavAction: Equatable {
+    /// i: the Inbox's index, from any page, the reader included.
     case openInbox
     case openSeats
-    /// Moves the focused list's highlight by this many rows; in the reader, by messages.
+    /// Moves the focused list's highlight by this many rows.
     case move(Int)
     /// Scrolls the session's timeline, or the reader.
     case scroll(TimelineKeyScrolls.Move)
-    /// The top and the bottom of the main pane: its first and last row or message, or the timeline's top and newest
-    /// message.
+    /// The top and the bottom of the main pane: a list's first and last row, or the top and the newest message of
+    /// a timeline or the reader.
     case first
     case last
     /// Opens the highlighted row, as a click on it does.
@@ -71,7 +73,7 @@ enum NavAction: Equatable {
     case filterIndex
     /// Switches the index between the open conversations and Done.
     case toggleDone
-    /// n and p in the reader: the next or previous conversation in the index's order.
+    /// j and k in the reader: the next or previous conversation in the index's order.
     case nextConversation(Int)
     /// u in the reader: back to the index, with the conversation highlighted.
     case backToIndex
@@ -91,7 +93,7 @@ enum NavAction: Equatable {
 }
 
 enum NavKeys {
-    /// How far j and k scroll a session's timeline: about three lines of text.
+    /// How far j and k scroll a session's timeline, and the arrows the reader: about three lines of text.
     static let lineStep: CGFloat = 60
     /// How many rows Ctrl+D and Ctrl+U move in a list; Ctrl+F and Ctrl+B move twice as many.
     static let halfPageRows = 5
@@ -133,7 +135,10 @@ enum NavKeys {
             return reader ? .scroll(.pages(key.shift ? -readerPage : readerPage)) : nil
         case NavKeyPress.downKeyCode, NavKeyPress.upKeyCode:
             if key.shift { return nil }
-            return row(key.keyCode == NavKeyPress.downKeyCode ? 1 : -1, pane: pane, main: main)
+            let delta = key.keyCode == NavKeyPress.downKeyCode ? 1 : -1
+            // The reader's arrows scroll it by lines, as j and k scroll a session's timeline.
+            if reader { return .scroll(.points(CGFloat(delta) * lineStep)) }
+            return row(delta, pane: pane, main: main)
         case NavKeyPress.returnKeyCode, NavKeyPress.enterKeyCode:
             if key.shift { return nil }
             return pane == .sidebar || lists ? .activate : nil
@@ -146,8 +151,8 @@ enum NavKeys {
         switch key.characters {
         case "i": return .openInbox
         case "s": return .openSeats
-        case "j": return row(1, pane: pane, main: main)
-        case "k": return row(-1, pane: pane, main: main)
+        case "j": return reader ? .nextConversation(1) : row(1, pane: pane, main: main)
+        case "k": return reader ? .nextConversation(-1) : row(-1, pane: pane, main: main)
         case "h": return .focus(.sidebar)
         case "l": return .focus(.main)
         case "J": return .nextAttention(1)
@@ -172,8 +177,6 @@ enum NavKeys {
         if main == .inboxReader {
             switch key.characters {
             case "u": return .backToIndex
-            case "n": return reader ? .nextConversation(1) : nil
-            case "p": return reader ? .nextConversation(-1) : nil
             case "e": return reader ? .archive : nil
             case "1", "2", "3", "4", "5", "6", "7", "8", "9": return reader ? .answer(Int(key.characters)!) : nil
             default: return nil
@@ -182,11 +185,12 @@ enum NavKeys {
         return nil
     }
 
-    /// j and k, Down and Up: a row in the sidebar or a list, a few lines in a timeline.
+    /// j and k, Down and Up, outside the reader: a row in the sidebar or a list, a few lines in a timeline.
     private static func row(_ delta: Int, pane: NavPane, main: NavMainPage) -> NavAction? {
         if pane == .sidebar { return .move(delta) }
         switch main {
-        case .inbox, .inboxReader, .seats: return .move(delta)
+        case .inbox, .seats: return .move(delta)
+        case .inboxReader: return nil
         case .timeline: return .scroll(.points(CGFloat(delta) * lineStep))
         case .other: return nil
         }
@@ -202,10 +206,10 @@ enum NavKeys {
     }
 
     /// The highlight moved by `delta` rows within `ids`, stopping at either end. With no highlight, or one no
-    /// longer listed, a move starts at `start`: the first row unless the list says otherwise.
-    static func moved(from current: String?, in ids: [String], by delta: Int, start: String? = nil) -> String? {
+    /// longer listed, a move starts at the first row.
+    static func moved(from current: String?, in ids: [String], by delta: Int) -> String? {
         guard !ids.isEmpty else { return nil }
-        guard let current, let index = ids.firstIndex(of: current) else { return start ?? ids[0] }
+        guard let current, let index = ids.firstIndex(of: current) else { return ids[0] }
         return ids[min(max(index + delta, 0), ids.count - 1)]
     }
 
@@ -244,11 +248,9 @@ struct TimelineKeyTarget {
     var pane = NavPane.main
     var sidebarRow: NavSidebarRow?
     var inboxRow: String?
-    /// The reader's highlighted message, by message id.
-    var messageRow: String?
     var seatRow: String?
 
-    /// The conversations n and p walk: the index's conversations as it listed them when the reader opened, so a
+    /// The conversations j and k walk in the reader: the index's conversations as it listed them when the reader opened, so a
     /// conversation he answers keeps its place while he works down the list.
     @ObservationIgnored var readerOrder: [String] = []
     /// The reader on screen takes Space and the paging keys.
@@ -285,7 +287,6 @@ struct TimelineKeyTarget {
         switch list {
         case .sidebar: pane == .sidebar ? sidebarRow?.id : nil
         case .inbox: pane == .main && page == .inbox ? inboxRow : nil
-        case .inboxMessages: pane == .main && page == .inboxReader ? messageRow : nil
         case .seats: pane == .main && page == .seats ? seatRow : nil
         }
     }

@@ -217,7 +217,7 @@ import Testing
         #expect(await InboxKeyboardTests.until { InboxKeyboardTests.find(NSTextView.self, in: view) == nil })
     }
 
-    @Test func spacePagesALongMessageAndKJumpsToTheMessageAbove() async throws {
+    @Test func spacePagesALongMessageAndTheArrowsScrollByLines() async throws {
         let long = String(repeating: "A line of a long report that wraps across the reading column. ", count: 120)
         var conversation = InboxNavigationTests.conversation("l", "waiting_on_you", "09:00")
         conversation.messages = [
@@ -245,12 +245,50 @@ import Testing
         await Self.press(monitor, window, " ", keyCode: NavKeyPress.spaceKeyCode)
         #expect(await InboxKeyboardTests.until { abs(offset() - bottom) < 4 }, "\(offset()) vs \(bottom)")
 
-        // k k: the newest message, then the one above it, whose top comes into view.
+        // Up scrolls a few lines up and Down back; neither leaves the conversation.
+        await Self.press(monitor, window, "\u{F700}", keyCode: NavKeyPress.upKeyCode)
+        #expect(await InboxKeyboardTests.until { abs(bottom - offset() - NavKeys.lineStep) < 4 }, "\(bottom) → \(offset())")
+        await Self.press(monitor, window, "\u{F701}", keyCode: NavKeyPress.downKeyCode)
+        #expect(await InboxKeyboardTests.until { abs(offset() - bottom) < 4 }, "\(offset()) vs \(bottom)")
+        #expect(model.inbox.selection == .conversation("l"))
+
+        // g: the top; G: the newest message again.
+        await Self.press(monitor, window, "g", keyCode: 5)
+        #expect(await InboxKeyboardTests.until { offset() < 4 }, "\(offset())")
+        await Self.press(monitor, window, "G", keyCode: 5, shift: true)
+        #expect(await InboxKeyboardTests.until { last() - offset() < 4 }, "\(offset()) vs \(last())")
+    }
+
+    @Test func jOpensTheNextConversationAndIShowsTheIndex() async throws {
+        let (model, monitor, window, view) = await Self.inbox(InboxNavigationTests.plugin())
+        defer { window.contentView = nil }
+        #expect(await InboxKeyboardTests.until { model.inboxGroups.index.ids == ["c:b", "c:a", "c:d", "c:c"] })
+
+        // A click on b's row opens it, and the keyboard stays in nav mode with the reader holding the keys.
+        let row = try #require(model.inboxGroups.index.rows.first { $0.id == "c:b" })
+        model.openInboxRow(row)
+        #expect(await InboxKeyboardTests.until { InboxRowProbe.frames["b-m-3"] != nil })
+        #expect(monitor.mode(of: window, controlHoldsKeys: model.keyboard.controlHoldsKeys) == .nav)
+        #expect(model.keyboard.pane == .main)
+
+        // j: a, the next in the index, in the reader.
+        await Self.press(monitor, window, "j", keyCode: 38)
+        #expect(await InboxKeyboardTests.until { model.inbox.open?.id == "a" })
+        #expect(await InboxKeyboardTests.until { InboxRowProbe.frames["a-m-3"] != nil })
+        #expect(model.navMainPage == .inboxReader)
+        #expect(monitor.mode(of: window, controlHoldsKeys: model.keyboard.controlHoldsKeys) == .nav)
+
+        // k: back to b.
         await Self.press(monitor, window, "k", keyCode: 40)
-        await Self.press(monitor, window, "k", keyCode: 40)
-        #expect(model.keyboard.messageRow == "l-m-1")
-        #expect(await InboxKeyboardTests.until { InboxRowProbe.frames["l-m-1"].map { abs($0.minY) < 30 } ?? false },
-                "\(String(describing: InboxRowProbe.frames["l-m-1"]))")
+        #expect(await InboxKeyboardTests.until { model.inbox.open?.id == "b" })
+
+        // i: the index, with b highlighted.
+        await Self.press(monitor, window, "i", keyCode: 34)
+        #expect(await InboxKeyboardTests.until { model.inbox.selection == nil })
+        #expect(model.navMainPage == .inbox)
+        #expect(model.keyboard.inboxRow == "c:b")
+        // The reader's reply box is gone with it.
+        #expect(await InboxKeyboardTests.until { InboxKeyboardTests.find(NSTextView.self, in: view) == nil })
     }
 
     // MARK: Renders for the owner to look at
@@ -276,7 +314,6 @@ import Testing
         await Self.press(monitor, window, "k", keyCode: 40)
         await Self.press(monitor, window, "o", keyCode: 31)
         #expect(await InboxKeyboardTests.until { model.inbox.open?.id == "b" })
-        await Self.press(monitor, window, "k", keyCode: 40)
         await InboxKeyboardTests.settle()
         try Self.savePNG(view, "paseo-inboxnav-reader.png")
     }

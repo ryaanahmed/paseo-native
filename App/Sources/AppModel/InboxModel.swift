@@ -163,7 +163,7 @@ struct InboxIndex: Equatable {
     var rows: [InboxIndexRow] { waiting + onSeats }
     /// Every row's id in the index's order: what j and k walk.
     var ids: [String] { rows.map(\.id) }
-    /// The conversation ids in the index's order: what n and p walk in the reader.
+    /// The conversation ids in the index's order: what j and k walk in the reader.
     var conversationIds: [String] { rows.compactMap(\.conversationId) }
 
     static func make(_ groups: InboxGroups, done: Bool, filter: String) -> InboxIndex {

@@ -86,12 +86,11 @@ extension AppModel {
         }
     }
 
-    /// Shows a conversation in the reader. `order` is what n and p walk from it; the highlight follows it so u
-    /// returns to it.
+    /// Shows a conversation in the reader. `order` is what j and k walk from it; the highlight follows it so u and
+    /// i return to it.
     func openInboxConversation(_ id: String, order: [String]) {
         keyboard.pane = .main
         keyboard.inboxRow = "c:" + id
-        keyboard.messageRow = nil
         keyboard.readerOrder = order
         let client = inboxClient()
         Task { await inbox.select(id, client: client) }

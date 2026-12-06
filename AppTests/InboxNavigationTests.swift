@@ -179,7 +179,7 @@ actor IndexInboxPlugin: InboxTransport {
         #expect(index.onSeats.map(\.id) == ["c:s", "d:h|t"])
         #expect(index.waiting[1].waitingOnYou)
         #expect(!index.onSeats[1].waitingOnYou)
-        // n and p walk only the conversations.
+        // j and k in the reader walk only the conversations.
         #expect(index.conversationIds == ["w", "s"])
     }
 
@@ -261,48 +261,86 @@ actor IndexInboxPlugin: InboxTransport {
 
     // MARK: Reader keys
 
-    @Test func jAndKWalkTheMessagesFromTheNewestAndGAndGJump() async {
-        let model = await Self.model(Self.plugin())
-        await Self.open(model, "a")
-        #expect(model.keyboard.messageRow == nil)
-        // The reader opens at the newest message: the first j or k starts there.
-        Self.press(model, "k")
-        #expect(model.keyboard.messageRow == "a-m-3")
-        Self.press(model, "k")
-        #expect(model.keyboard.messageRow == "a-m-2")
-        Self.press(model, "j")
-        #expect(model.keyboard.messageRow == "a-m-3")
-        Self.press(model, "g")
-        #expect(model.keyboard.messageRow == "a-m-1")
-        Self.press(model, "G")
-        #expect(model.keyboard.messageRow == "a-m-3")
-        // Only the reader's own list draws the highlight.
-        #expect(model.keyboard.highlighted(.inboxMessages, page: model.navMainPage) == "a-m-3")
-        #expect(model.keyboard.highlighted(.inbox, page: model.navMainPage) == nil)
+    /// The index's and the reader's keys, as the key table gives them with the main pane holding the keys.
+    @Test func theIndexAndReaderKeyTable() {
+        func action(_ key: NavKeyPress, _ main: NavMainPage, pane: NavPane = .main) -> NavAction? {
+            NavKeys.action(key, mode: .nav, pane: pane, main: main)
+        }
+        let down = Self.key("\u{F701}", code: NavKeyPress.downKeyCode)
+        let up = Self.key("\u{F700}", code: NavKeyPress.upKeyCode)
+
+        // The reader: j and k the next and previous conversation, the arrows a few lines, u and i the index.
+        #expect(action(Self.key("j"), .inboxReader) == .nextConversation(1))
+        #expect(action(Self.key("k"), .inboxReader) == .nextConversation(-1))
+        #expect(action(down, .inboxReader) == .scroll(.points(NavKeys.lineStep)))
+        #expect(action(up, .inboxReader) == .scroll(.points(-NavKeys.lineStep)))
+        #expect(action(Self.key("u"), .inboxReader) == .backToIndex)
+        #expect(action(Self.key("i"), .inboxReader) == .openInbox)
+        #expect(action(Self.key("n"), .inboxReader) == nil)
+        #expect(action(Self.key("p"), .inboxReader) == nil)
+        for n in 1...9 { #expect(action(Self.key("\(n)"), .inboxReader) == .answer(n)) }
+        #expect(action(Self.key("e"), .inboxReader) == .archive)
+        #expect(action(Self.key("r"), .inboxReader) == .reply)
+        #expect(action(Self.space, .inboxReader) == .scroll(.pages(NavKeys.readerPage)))
+        #expect(action(Self.key("d", control: true), .inboxReader) == .scroll(.pages(0.5)))
+        #expect(action(Self.key("g"), .inboxReader) == .first)
+        #expect(action(Self.key("G", shift: true), .inboxReader) == .last)
+
+        // The index: j, k and the arrows move the highlight; i stays on it; n, p, u, e, r and numbers are not keys.
+        #expect(action(Self.key("j"), .inbox) == .move(1))
+        #expect(action(Self.key("k"), .inbox) == .move(-1))
+        #expect(action(down, .inbox) == .move(1))
+        #expect(action(up, .inbox) == .move(-1))
+        #expect(action(Self.key("i"), .inbox) == .openInbox)
+        for key in ["n", "p", "u", "e", "r", "1", "9"] { #expect(action(Self.key(key), .inbox) == nil, "\(key)") }
+
+        // i from every other page.
+        for page in [NavMainPage.timeline, .seats, .other] { #expect(action(Self.key("i"), page) == .openInbox) }
     }
 
-    @Test func nAndPOpenTheNextAndPreviousConversationInTheIndexsOrderAndUReturns() async {
+    @Test func arrowsScrollTheReaderAndGAndGGoToItsEnds() async {
+        let model = await Self.model(Self.plugin())
+        let scrolls = TimelineKeyScrolls()
+        model.keyboard.showReader(scrolls)
+        defer { model.keyboard.hideReader(scrolls) }
+        await Self.open(model, "a")
+        Self.press(model, Self.key("\u{F701}", code: NavKeyPress.downKeyCode))
+        #expect(scrolls.serial == 1)
+        #expect(scrolls.move == .points(NavKeys.lineStep))
+        Self.press(model, Self.key("\u{F700}", code: NavKeyPress.upKeyCode))
+        #expect(scrolls.move == .points(-NavKeys.lineStep))
+        Self.press(model, "g")
+        #expect(scrolls.move == .top)
+        Self.press(model, "G")
+        #expect(scrolls.serial == 4)
+        #expect(scrolls.move == .points(.greatestFiniteMagnitude))
+        // None of these leaves the conversation.
+        #expect(model.inbox.selection == .conversation("a"))
+    }
+
+    @Test func jAndKOpenTheNextAndPreviousConversationInTheIndexsOrderAndUReturns() async {
         let plugin = Self.plugin()
         let model = await Self.model(plugin)
         await Self.open(model, "b")
-        Self.press(model, "n")
+        Self.press(model, "j")
         #expect(await InboxKeyboardTests.until { model.inbox.open?.id == "a" })
-        Self.press(model, "n")
+        #expect(model.navMainPage == .inboxReader)
+        Self.press(model, "j")
         #expect(await InboxKeyboardTests.until { model.inbox.open?.id == "d" })
-        Self.press(model, "p")
+        Self.press(model, "k")
         #expect(await InboxKeyboardTests.until { model.inbox.open?.id == "a" })
 
-        // Answering moves a conversation under the line; n keeps the order the index had when the reader opened.
+        // Answering moves a conversation under the line; j keeps the order the index had when the reader opened.
         await plugin.seatWrites("c", text: "Later", at: "2026-12-05T15:00:00Z")
         await model.inbox.refresh(target: "winbox", client: model.inboxClient())
         model.inboxGroups = model.makeInboxGroups()
         #expect(model.navInboxRows.first == "c:c")
-        Self.press(model, "n")
+        Self.press(model, "j")
         #expect(await InboxKeyboardTests.until { model.inbox.open?.id == "d" })
-        Self.press(model, "n")
+        Self.press(model, "j")
         #expect(await InboxKeyboardTests.until { model.inbox.open?.id == "c" })
-        // At the end n stays.
-        Self.press(model, "n")
+        // At the end j stays.
+        Self.press(model, "j")
         try? await Task.sleep(for: .milliseconds(100))
         #expect(model.inbox.open?.id == "c")
         #expect(model.inbox.selection == .conversation("c"))
@@ -313,6 +351,42 @@ actor IndexInboxPlugin: InboxTransport {
         #expect(model.navMainPage == .inbox)
         #expect(model.keyboard.inboxRow == "c:c")
         #expect(model.keyboard.highlighted(.inbox, page: model.navMainPage) == "c:c")
+    }
+
+    @Test func iShowsTheIndexFromTheReaderAndFromAnotherPage() async {
+        let model = await Self.model(Self.plugin())
+        await Self.open(model, "d")
+
+        // From the reader: the index, with the conversation highlighted.
+        Self.press(model, "i")
+        #expect(model.inbox.selection == nil)
+        #expect(model.navMainPage == .inbox)
+        #expect(model.keyboard.inboxRow == "c:d")
+
+        // In the index, i keeps the highlight where it is.
+        Self.press(model, "j")
+        Self.press(model, "i")
+        #expect(model.keyboard.inboxRow == "c:c")
+
+        // From another page while a conversation was open: the index again, not the conversation. (Opening the
+        // Inbox from another page polls it, which in this model with no hosts clears it afterwards, so this comes
+        // last.)
+        await Self.open(model, "a")
+        model.destination = .seats
+        Self.press(model, "i")
+        #expect(model.destination == .inbox)
+        #expect(model.inbox.selection == nil)
+        #expect(model.keyboard.inboxRow == "c:a")
+    }
+
+    @Test func jInAConversationOpenedFromElsewhereWalksTheIndexAsItIs() async {
+        let model = await Self.model(Self.plugin())
+        // The Seats page selects a conversation without giving the reader the index's order.
+        model.keyboard.readerOrder = []
+        await model.inbox.select("a", client: model.inboxClient())
+        #expect(model.navMainPage == .inboxReader)
+        Self.press(model, "j")
+        #expect(await InboxKeyboardTests.until { model.inbox.open?.id == "d" })
     }
 
     @Test func rPutsTheKeyboardInTheReplyBoxOnlyInTheReader() async {
@@ -445,13 +519,17 @@ actor IndexInboxPlugin: InboxTransport {
     }
 
     @Test func theReadersKeysWaitForTheMainPane() {
-        for key in ["n", "p", "e", "3"] {
+        for key in ["e", "3"] {
             #expect(NavKeys.action(Self.key(key), mode: .nav, pane: .sidebar, main: .inboxReader) == nil, "\(key)")
         }
         #expect(NavKeys.action(Self.space, mode: .nav, pane: .sidebar, main: .inboxReader) == nil)
-        // u and r reach the reader from either pane; j and k move the sidebar while it has the keys.
+        // u, i and r reach the reader from either pane; j, k and the arrows move the sidebar while it has the keys.
         #expect(NavKeys.action(Self.key("u"), mode: .nav, pane: .sidebar, main: .inboxReader) == .backToIndex)
+        #expect(NavKeys.action(Self.key("i"), mode: .nav, pane: .sidebar, main: .inboxReader) == .openInbox)
         #expect(NavKeys.action(Self.key("j"), mode: .nav, pane: .sidebar, main: .inboxReader) == .move(1))
+        #expect(NavKeys.action(Self.key("k"), mode: .nav, pane: .sidebar, main: .inboxReader) == .move(-1))
+        #expect(NavKeys.action(Self.key("\u{F701}", code: NavKeyPress.downKeyCode), mode: .nav, pane: .sidebar,
+                               main: .inboxReader) == .move(1))
         // The index's keys are not the reader's.
         #expect(NavKeys.action(Self.key("o"), mode: .nav, pane: .main, main: .inboxReader) == nil)
         #expect(NavKeys.action(Self.key("n"), mode: .nav, pane: .main, main: .inbox) == nil)
