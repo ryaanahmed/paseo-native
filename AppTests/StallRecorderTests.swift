@@ -1,6 +1,9 @@
 import Foundation
 import Testing
 @testable import PaseoUI
+#if arch(arm64)
+import StallSampling
+#endif
 
 /// The stall recorder: a main thread held past five seconds leaves a line with the state counted
 /// inside the stall and a recovery line with its length; healthy running writes nothing; the file
@@ -86,6 +89,7 @@ import Testing
 
         let recovery = try #require(written.last)
         #expect(recovery.kind == .recovered)
+        #expect(recovery.mainThreadStack == nil)
         #expect(recovery.seconds >= 6 && recovery.seconds < 8)
         #expect(recovery.counts == expected)
 
@@ -126,4 +130,80 @@ import Testing
         for _ in 0..<3 { reports.append(recorder.nextReport(after: reports.last!)) }
         #expect(reports == [.seconds(5), .seconds(30), .seconds(90), .seconds(150)])
     }
+
+    @Test func aLineFromBeforeStackSamplingStillDecodes() throws {
+        let data = Data("""
+        {"kind":"stall","seconds":5.2,"wallTime":"2026-01-01T00:00:00Z","textSelected":false,
+         "viewportHeights":[],"counts":{"viewportHeightWrites":0,"timelineRevisions":0,"programmaticScrolls":0,
+         "scrollPositionChanges":0,"selectionPreferenceChanges":0,"rowsAppeared":0,"rowsDisappeared":0,
+         "rowFrameReports":0,"olderPagesLoaded":0,"linkHoverTaskReplacements":0}}
+        """.utf8)
+        let line = try JSONDecoder().decode(StallLine.self, from: data)
+        #expect(line.kind == .stall)
+        #expect(line.seconds == 5.2)
+        #expect(line.mainThreadStack == nil)
+    }
+
+    #if arch(arm64)
+    @inline(never)
+    private static func holdMainThreadUntilStallIsWritten(_ file: URL) throws -> String {
+        let deadline = SuspendingClock.now + .seconds(5)
+        while SuspendingClock.now < deadline {
+            if let text = try? String(contentsOf: file, encoding: .utf8),
+               let line = text.split(separator: "\n").first {
+                return String(line)
+            }
+            Thread.sleep(forTimeInterval: 0.01)
+        }
+        throw CocoaError(.fileReadUnknown)
+    }
+
+    @Test func aStallSamplesTheMainThreadBeforeItReturns() throws {
+        let directory = Self.temporaryDirectory()
+        let recorder = StallRecorder(directory: directory, tick: .milliseconds(10),
+                                     heartbeatInterval: .milliseconds(20), firstReport: .milliseconds(100))
+        defer {
+            recorder.stop()
+            try? FileManager.default.removeItem(at: directory)
+        }
+        recorder.start()
+
+        let raw = try Self.holdMainThreadUntilStallIsWritten(recorder.file)
+        let data = Data(raw.utf8)
+        let line = try JSONDecoder().decode(StallLine.self, from: data)
+        #expect(line.kind == .stall)
+        #expect(recorder.heartbeats == 0)
+        let stack = try #require(line.mainThreadStack)
+        #expect((1...64).contains(stack.frames.count))
+        #expect(stack.images.allSatisfy { !$0.name.isEmpty && !$0.name.contains("/") && UUID(uuidString: $0.uuid) != nil })
+        #expect(stack.frames.allSatisfy { ($0.imageIndex == -1 || stack.images.indices.contains($0.imageIndex)) && $0.offset > 0 })
+        let testImage = try #require(Bundle(for: TestImage.self).executableURL?.lastPathComponent)
+        #expect(stack.frames.contains { $0.imageIndex >= 0 && stack.images[$0.imageIndex].name == testImage })
+        print("STALLSTACK \(raw)")
+    }
+
+    private final class TestImage: NSObject {}
+
+    @Test func theFrameWalkerRejectsAnInvalidChain() {
+        let chain = UnsafeMutableRawPointer.allocate(byteCount: 32, alignment: 16)
+        defer { chain.deallocate() }
+        let bottom = UInt(bitPattern: chain)
+        let top = bottom + 32
+        let swiftAsyncFrame = UInt(1) << 60
+        var addresses = Array(repeating: UInt(0), count: Int(stall_max_frames))
+
+        // Two records, each with a previous frame pointer and a return address.
+        chain.storeBytes(of: (bottom + 16) | swiftAsyncFrame, as: UInt.self)
+        chain.storeBytes(of: UInt(0x1000), toByteOffset: 8, as: UInt.self)
+        chain.storeBytes(of: UInt(0), toByteOffset: 16, as: UInt.self)
+        chain.storeBytes(of: UInt(0x2000), toByteOffset: 24, as: UInt.self)
+        #expect(stall_walk_frames(bottom, top, bottom, &addresses, 0) == 2)
+        #expect(Array(addresses.prefix(2)) == [0x1000, 0x2000])
+
+        for invalid in [bottom - 16, bottom + 4, bottom | swiftAsyncFrame, top] {
+            chain.storeBytes(of: invalid, as: UInt.self)
+            #expect(stall_walk_frames(bottom, top, bottom, &addresses, 0) == 0)
+        }
+    }
+    #endif
 }

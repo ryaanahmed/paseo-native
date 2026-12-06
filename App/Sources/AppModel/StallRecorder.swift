@@ -6,7 +6,7 @@ import AppKit
 #endif
 
 /// Notices when the main thread stops answering and writes what the client's state was doing to
-/// `~/Library/Logs/Paseo Native/stalls.jsonl`, so a hang names its own cause.
+/// `~/Library/Logs/Paseo Native/stalls.jsonl` along with a sample of the main thread's stack.
 ///
 /// A background thread asks the main queue for a heartbeat every second and checks four times a second
 /// how long ago the last one came. When no heartbeat has come
@@ -195,7 +195,8 @@ final class StallRecorder: Sendable {
             $0.running = true
             $0.lastHeartbeat = now
         }
-        let thread = Thread { [self] in watch() }
+        let sampler = MainThreadSampler()
+        let thread = Thread { [self] in watch(sampler: sampler) }
         thread.name = "Paseo stall recorder"
         thread.qualityOfService = .utility
         thread.start()
@@ -229,7 +230,7 @@ final class StallRecorder: Sendable {
     /// The background thread: once per tick, writes a line when the gap since the last heartbeat reached
     /// the next report, and asks the main queue for a heartbeat a second after the last one, when none
     /// is waiting.
-    private func watch() {
+    private func watch(sampler: MainThreadSampler) {
         while true {
             Thread.sleep(forTimeInterval: tick / .seconds(1))
             let now = clock.now
@@ -239,8 +240,11 @@ final class StallRecorder: Sendable {
                 due.recovery = $0.recovery
                 $0.recovery = nil
                 let gap = $0.lastHeartbeat.duration(to: now)
-                if gap >= $0.nextReport {
-                    due.stall = Stall(length: gap, crumb: $0.crumb, open: capturesSessionOpen ? SessionOpenPhases.snapshot() : nil)
+                if $0.heartbeatPending, gap >= $0.nextReport {
+                    // The queued heartbeat cannot update the recorder until the sample is taken.
+                    let frameCount = sampler.capture()
+                    due.stall = Stall(length: gap, crumb: $0.crumb,
+                                      open: capturesSessionOpen ? SessionOpenPhases.snapshot() : nil, frameCount: frameCount)
                     $0.nextReport = nextReport(after: $0.nextReport)
                 }
                 if !$0.heartbeatPending, gap >= heartbeatInterval {
@@ -260,7 +264,8 @@ final class StallRecorder: Sendable {
                 lines.append(line(.recovered, length: recovery.length, crumb: recovery.crumb, open: recovery.open, at: recovery.at, wallTime: recovery.wallTime))
             }
             if let stall = due.stall {
-                lines.append(line(.stall, length: stall.length, crumb: stall.crumb, open: stall.open, at: now, wallTime: Date()))
+                lines.append(line(.stall, length: stall.length, crumb: stall.crumb, open: stall.open, at: now,
+                                  wallTime: Date(), mainThreadStack: sampler.resolve(stall.frameCount)))
             }
             if !lines.isEmpty { write(lines) }
         }
@@ -275,7 +280,7 @@ final class StallRecorder: Sendable {
     // MARK: Lines
 
     private func line(_ kind: StallLine.Kind, length: Duration, crumb: Breadcrumb, open: SessionOpenPhases.Snapshot?, at now: SuspendingClock.Instant,
-                      wallTime: Date) -> StallLine {
+                      wallTime: Date, mainThreadStack: StallMainThreadStack? = nil) -> StallLine {
         StallLine(
             kind: kind, seconds: Self.seconds(length), wallTime: wallTime.formatted(.iso8601),
             app: AppBuild.applicationIdentifier, version: AppBuild.version, build: AppBuild.buildNumber,
@@ -286,7 +291,7 @@ final class StallRecorder: Sendable {
             lastActionAgeSeconds: crumb.lastActionAt.map { Self.seconds($0.duration(to: now)) },
             footprintMB: SessionOpenPhases.footprintMB(),
             counts: crumb.counts, viewportHeights: crumb.viewportHeights,
-            launch: crumb.launch?.line(at: now), open: open?.line(at: now))
+            launch: crumb.launch?.line(at: now), open: open?.line(at: now), mainThreadStack: mainThreadStack)
     }
 
     private static let logger = Logger(subsystem: Bundle.main.bundleIdentifier ?? "Paseo", category: "stalls")
@@ -370,6 +375,7 @@ struct StallLine: Codable, Equatable, Sendable {
     var launch: String?
     /// Phase, request kind, wire bytes/entries/pages, milestone milliseconds and footprints.
     var open: String?
+    var mainThreadStack: StallMainThreadStack?
 }
 
 private struct Breadcrumb: Sendable {
@@ -417,6 +423,7 @@ private struct Stall: Sendable {
     var length: Duration
     var crumb: Breadcrumb
     var open: SessionOpenPhases.Snapshot?
+    var frameCount: Int
 }
 
 private struct Recovery: Sendable {

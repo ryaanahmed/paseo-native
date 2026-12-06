@@ -1,0 +1,4 @@
+module StallSampling {
+    header "StallSampling.h"
+    export *
+}
