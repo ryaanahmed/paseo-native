@@ -184,7 +184,7 @@ struct MobileInboxConversationView: View {
                     .lineLimit(2...5)
                     .textFieldStyle(.roundedBorder)
                     .focused($replying)
-                // A send closes the conversation and returns to the list.
+                // A send moves the conversation to Archive and returns to the list.
                 Button("Send") {
                     Task {
                         if await Self.sendReply(model, id: id) { replying = false }

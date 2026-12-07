@@ -96,9 +96,9 @@ extension AppModel {
         sendFromInbox { await $0.answer(option, client: $1) }
     }
 
-    /// A send from the Mac's reader or new message form: a reply, a new message or a card answer. The store closes
-    /// the conversation and shows the index (`InboxModel.afterSend`); the index then has the keys, with the
-    /// conversation after the one sent from highlighted, else the one before it, as e leaves it.
+    /// A send from the Mac's reader or new message form: a reply, a new message or a card answer. The store shows
+    /// the index (`InboxModel.afterSend`); the index then has the keys, with the conversation after the one sent
+    /// from highlighted, else the one before it, as e leaves it.
     func sendFromInbox(_ send: @escaping @MainActor (InboxModel, InboxClient) async -> Bool) {
         guard let client = inboxClient() else { return }
         let from: String? = if case .conversation(let id) = inbox.selection { id } else { nil }

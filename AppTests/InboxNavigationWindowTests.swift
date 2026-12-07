@@ -246,17 +246,13 @@ import Testing
         #expect(model.inbox.drafts.reply("b") == "ok")
         model.inbox.drafts.setReply("", for: "b")
 
-        // 2 answers the card at once.
+        // 2 answers the card at once; the plugin closes it and the index comes back with a, the conversation
+        // after b, highlighted.
         await Self.press(monitor, window, "2", keyCode: 19)
-        #expect(await InboxKeyboardTests.until { model.inbox.openQuestion == nil })
         #expect(await plugin.calls.contains { $0.method == "answer" && $0.input["option"] == .number(2) })
-
-        // e closes it and the index comes back. The answer moved b under the line (a, then d, b, c by time), so the
-        // conversation after it there is c.
-        #expect(await InboxKeyboardTests.until { model.inboxGroups.index.conversationIds == ["a", "d", "b", "c"] })
-        await Self.press(monitor, window, "e", keyCode: 14)
         #expect(await InboxKeyboardTests.until { model.inbox.selection == nil })
-        #expect(model.keyboard.inboxRow == "c:c")
+        #expect(model.keyboard.inboxRow == "c:a")
+        #expect(await InboxKeyboardTests.until { model.inboxGroups.index.conversationIds == ["a", "d", "c"] })
         #expect(await InboxKeyboardTests.until { InboxKeyboardTests.find(NSTextView.self, in: view) == nil })
     }
 
@@ -381,7 +377,7 @@ import Testing
         #expect(model.inbox.openQuestion?.options.map(\.n) == [1, 2])
     }
 
-    // MARK: Sending closes the conversation and returns the keys to the index
+    // MARK: Sending moves the conversation to Archive and returns the keys to the index
 
     /// ⌘↵: the monitor returns it in text mode, and the window offers it as a key equivalent, as the application
     /// does, before the first responder sees it.
@@ -432,13 +428,13 @@ import Testing
         #expect(await plugin.calls.allSatisfy { $0.method != "send" })
         await Self.type(monitor, window, "go")
 
-        // Return sends, the conversation closes into Archive, and the index has the keys with d, the next row after
-        // a, highlighted.
+        // Return sends, the conversation moves to Archive, and the index has the keys with d, the next row after a,
+        // highlighted.
         await Self.press(monitor, window, "\r", keyCode: NavKeyPress.returnKeyCode)
         #expect(await InboxKeyboardTests.until { model.inbox.sends == 1 })
         #expect(await plugin.calls.contains { $0.method == "send" && $0.input["id"] == "a" && $0.input["text"] == "ok\ngo" })
         #expect(await InboxKeyboardTests.until { Self.indexHoldsTheKeys(model, monitor, window, view, highlighting: "c:d") })
-        #expect(await plugin.calls.last == .init(method: "close", input: ["id": "a"]))
+        #expect(await plugin.calls.allSatisfy { $0.method != "close" })
         #expect(await InboxKeyboardTests.until { model.inboxGroups.index.ids == ["c:b", "c:d", "c:c"] })
         #expect(model.inbox.drafts.reply("a") == "")
         #expect(model.inbox.filter == "")
@@ -455,12 +451,9 @@ import Testing
 
     @Test func writeBodySendsOnReturnAndKeepsShiftReturnAsANewline() async throws {
         let conversation = InboxNavigationTests.conversation("new", "waiting_on_seat", "12:00")
-        var closed = conversation
-        closed.state = "closed"
         let plugin = FakeInboxPlugin([
             "list": InboxModelTests.listJSON([]),
             "send": IndexInboxPlugin.json(conversation, messages: true),
-            "close": IndexInboxPlugin.json(closed, messages: true),
         ])
         let (model, monitor, window, view) = await Self.inbox(plugin)
         defer {
@@ -488,9 +481,9 @@ import Testing
         await Self.type(monitor, window, "ok")
         await Self.press(monitor, window, "\r", keyCode: NavKeyPress.returnKeyCode)
         #expect(await plugin.calls.contains { $0.method == "send" && $0.input["subject"] == "Subject" && $0.input["text"] == "ok" })
-        // The new conversation closes into Archive and the index has the keys.
+        // The new conversation is in Archive and the index has the keys.
         #expect(await InboxKeyboardTests.until { Self.indexHoldsTheKeys(model, monitor, window, view, highlighting: nil) })
-        #expect(await plugin.calls.last == .init(method: "close", input: ["id": "new"]))
+        #expect(await plugin.calls.allSatisfy { $0.method != "close" })
     }
 
     @Test func aReplySentWithTheSendButtonLeavesTheIndexHoldingTheKeys() async throws {

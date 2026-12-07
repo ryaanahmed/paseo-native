@@ -30,8 +30,8 @@ struct InboxGroups: Equatable {
     var waitingOnYou: [InboxConversation] = []
     var prompts: [InboxPrompt] = []
     var withCoFounder: [InboxConversation] = []
-    /// Archive: the closed conversations, and those waiting on a seat. Every send closes its conversation, so one
-    /// waiting on a seat is an older one, or one sent from another client.
+    /// Archive: the closed conversations, and mail waiting on a seat, which is where his send leaves it until the
+    /// seat replies.
     var archive: [InboxConversation] = []
     /// The seat's live state for the open conversation, by conversation id.
     var seatStatuses: [String: InboxSeatStatus] = [:]
@@ -162,9 +162,8 @@ struct InboxIndex: Equatable {
         return index
     }
 
-    /// Mail he wrote last, as far as the list tells: the list carries no messages and no last writer, and a closed
-    /// conversation does not say who wrote last, so the plugin's state rule is what decides. A mail conversation
-    /// waiting on a seat has his message last. A card is never one: it is a seat's question, settled by his answer.
+    /// Mail he sent that no seat has answered: the plugin's state rule makes mail with his message last wait on its
+    /// seat. Archiving it closes it, which takes it off this list. A card is never one: his answer closes it.
     static func hasNoResponse(_ c: InboxConversation) -> Bool {
         c.kind == .mail && c.state == .waitingOnSeat
     }
@@ -450,7 +449,7 @@ final class InboxModel {
     func reply(client: InboxClient) async -> Bool {
         guard let id = open?.id else { return false }
         let text = drafts.reply(id)
-        guard await send(client: client, { try await client.send(id, text: text, delivery: Self.defaultDelivery) })
+        guard await send({ try await client.send(id, text: text, delivery: Self.defaultDelivery) })
         else { return false }
         drafts.setReply("", for: id)
         return true
@@ -460,7 +459,7 @@ final class InboxModel {
     func write(client: InboxClient) async -> Bool {
         let draft = drafts.newMessage
         let subject = draft.subject.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard await send(client: client, {
+        guard await send({
             try await client.write(seat: draft.seat, subject: subject, text: draft.text, delivery: Self.defaultDelivery)
         }) else { return false }
         drafts.setNewMessage(InboxNewMessageDraft())
@@ -471,7 +470,7 @@ final class InboxModel {
     func answer(_ option: Int, client: InboxClient) async -> Bool {
         guard let open, cardOption(option, in: open) != nil else { return false }
         let note = drafts.reply(open.id).trimmingCharacters(in: .whitespacesAndNewlines)
-        guard await send(client: client, {
+        guard await send({
             try await client.answer(open.id, option: option, note: note.isEmpty ? nil : note, delivery: Self.defaultDelivery)
         }) else { return false }
         drafts.setReply("", for: open.id)
@@ -486,18 +485,17 @@ final class InboxModel {
 
     /// Every send (a reply, a new message, a card answer) goes through here: the call, always with the default
     /// delivery, then what a send does to its conversation afterwards. Returns true when the plugin took the
-    /// message, whatever the step after it does, so the caller clears the draft and nothing is sent twice.
-    private func send(client: InboxClient, _ call: () async throws -> InboxConversation) async -> Bool {
-        guard let sent = await perform(sending: true, call) else { return false }
-        await afterSend(sent.id, client: client)
+    /// message, so the caller clears the draft and nothing is sent twice.
+    private func send(_ call: () async throws -> InboxConversation) async -> Bool {
+        guard await perform(sending: true, call) != nil else { return false }
+        afterSend()
         return true
     }
 
-    /// What a send does to its conversation afterwards: closes it into Archive, then leaves the reader for the
-    /// index. A seat's reply reopens it in the plugin, and it comes back to the inbox. A failed close keeps the
-    /// reader on the conversation with the error shown; the message went, and is not sent again.
-    private func afterSend(_ id: String, client: InboxClient) async {
-        guard await perform(sending: false, { try await client.close(id) }) != nil else { return }
+    /// What a send does to its conversation afterwards: the reader leaves it for the index. The plugin has already
+    /// moved it out of the inbox: mail he wrote waits on its seat, which Archive shows and its No response list
+    /// keeps until he archives it, and an answered card is closed. A seat's reply brings it back to the inbox.
+    private func afterSend() {
         showIndex()
     }
 

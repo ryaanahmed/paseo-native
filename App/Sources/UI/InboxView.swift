@@ -325,9 +325,8 @@ private struct InboxConversationView: View {
             composer(question: question)
         }
         // A send of his, by key or button, shows his message: one scroll per send. It also ends text mode as Esc
-        // does. The send then closes the conversation and the index replaces the reader; if that close fails, the
-        // reader stays with the error and holds the keys, so j, k, i, u and e work at once. The draft is empty
-        // after a send, so nothing is lost. A failed send counts nothing and keeps the box focused.
+        // does. The index then replaces the reader (`InboxModel.afterSend`). The draft is empty after a send, so
+        // nothing is lost. A failed send counts nothing and keeps the box focused.
         // An answer removes the option buttons, so a focused one goes without a focus change to report: the
         // control's hold on the keys is let go here, as Esc lets go of it.
         .onChange(of: model.inbox.sends) {
@@ -735,7 +734,7 @@ private struct InboxMessageView: View {
     }
 }
 
-/// The Send button. Every send joins the seat's running turn and closes the conversation.
+/// The Send button. Every send joins the seat's running turn and moves the conversation to Archive.
 private struct InboxSendButton: View {
     let enabled: Bool
     let busy: Bool

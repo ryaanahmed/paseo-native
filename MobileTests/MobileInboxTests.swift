@@ -26,7 +26,7 @@ import UIKit
         #expect(model.inbox.waitingCount == 2)
     }
 
-    @Test func openingACardShowsItsReaderAndAnAnswerSendsTheDetailAndClosesIt() async throws {
+    @Test func openingACardShowsItsReaderAndAnAnswerSendsTheDetailAndShowsTheList() async throws {
         let (model, plugin) = try await fixture()
         try await withWindow(NavigationStack { MobileInboxView() }.environment(model)) { view in
             await MobileInboxView.openConversation(model, id: "mobile-card")
@@ -40,15 +40,16 @@ import UIKit
             #expect(await plugin.lastInput("answer") == [
                 "id": "mobile-card", "option": 2, "text": "Ship when green", "delivery": "steer",
             ])
-            // The answer closes the card and the list shows again.
-            #expect(await plugin.lastInput("close") == ["id": "mobile-card"])
+            // The plugin closes the card with the answer; the client asks nothing more and the list shows again.
+            #expect(await plugin.lastInput("close") == nil)
+            #expect(await plugin.state("mobile-card") == "closed")
             #expect(model.inbox.selection == nil)
             #expect(model.inbox.open == nil)
             #expect(model.inbox.drafts.reply("mobile-card").isEmpty)
         }
     }
 
-    @Test func sendingAMultilineReplyClosesTheConversationAndShowsTheList() async throws {
+    @Test func sendingAMultilineReplyLeavesItWaitingOnTheSeatAndShowsTheList() async throws {
         let (model, plugin) = try await fixture()
         await MobileInboxView.openConversation(model, id: "mobile-archived")
         #expect(model.inbox.open?.state == .closed)
@@ -58,8 +59,8 @@ import UIKit
         let sent = await MobileInboxConversationView.sendReply(model, id: "mobile-archived")
         #expect(sent)
         #expect(await plugin.lastInput("send") == ["id": "mobile-archived", "text": .string(reply), "delivery": "steer"])
-        #expect(await plugin.lastInput("close") == ["id": "mobile-archived"])
-        #expect(await plugin.state("mobile-archived") == "closed")
+        #expect(await plugin.lastInput("close") == nil)
+        #expect(await plugin.state("mobile-archived") == "waiting_on_seat")
         #expect(model.inbox.selection == nil)
         #expect(model.inbox.open == nil)
         #expect(model.inbox.drafts.reply("mobile-archived").isEmpty)
@@ -189,10 +190,6 @@ private actor MobileInboxPlugin: InboxTransport {
             message["answer"] = input["option"]
             record["state"] = method == "answer" ? "closed" : "waiting_on_seat"
             record["messages"] = .array((record["messages"]?.arrayValue ?? []) + [.object(message)])
-            conversations[id] = record
-            return .object(record)
-        case "close":
-            record["state"] = "closed"
             conversations[id] = record
             return .object(record)
         default:

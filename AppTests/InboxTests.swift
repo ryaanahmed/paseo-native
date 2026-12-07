@@ -370,11 +370,9 @@ actor FakeInboxPlugin: InboxTransport {
         #expect(inbox.nextPoll(frontmost: false) == nil)
     }
 
-    static let closedCard = #"{"id":"w-7","kind":"card","subject":"s","seat":"App","state":"closed"}"#
-
     @Test func everySendJoinsTheTurn() async throws {
         let conversation = try JSONValue.parse(InboxRecordTests.card)
-        let plugin = FakeInboxPlugin(["get": conversation, "send": conversation, "close": try JSONValue.parse(Self.closedCard)])
+        let plugin = FakeInboxPlugin(["get": conversation, "send": conversation])
         let client = InboxClient(transport: plugin)
         let inbox = Self.makeInbox()
         await inbox.select("w-7", client: client)
@@ -398,22 +396,22 @@ actor FakeInboxPlugin: InboxTransport {
         #expect(sent.map { $0.input["delivery"] } == ["steer", "steer", "steer"])
         #expect(sent[0].input == ["id": "w-7", "text": "where are we?", "delivery": "steer"])
         #expect(sent[1].input == ["seat": "Engine", "subject": "Latency", "text": "where?", "delivery": "steer"])
+        #expect(await plugin.calls.allSatisfy { $0.method != "close" })
     }
 
-    @Test func aSendClosesTheConversationIntoArchiveAndShowsTheIndex() async throws {
+    @Test func aSendLeavesTheConversationInArchiveUnderNoResponseUntilHeArchivesIt() async throws {
         let waiting = try JSONValue.parse(#"{"id":"w-7","kind":"mail","subject":"s","seat":"App","state":"waiting_on_seat"}"#)
         let closed = try JSONValue.parse(#"{"id":"w-7","kind":"mail","subject":"s","seat":"App","state":"closed"}"#)
-        let plugin = FakeInboxPlugin(["get": try JSONValue.parse(InboxRecordTests.card), "send": waiting, "close": closed])
+        let plugin = FakeInboxPlugin(["get": waiting, "send": waiting, "close": closed])
         let client = InboxClient(transport: plugin)
         let inbox = Self.makeInbox()
         await inbox.select("w-7", client: client)
         inbox.drafts.setReply("Thanks, done.\n\n", for: "w-7")
         #expect(await inbox.reply(client: client))
 
-        // His text as typed, then the close.
+        // His text as typed and nothing else: the plugin's waiting_on_seat is what moves it to Archive.
         #expect(await plugin.calls.filter { $0.method != "get" } == [
             .init(method: "send", input: ["id": "w-7", "text": "Thanks, done.\n\n", "delivery": "steer"]),
-            .init(method: "close", input: ["id": "w-7"]),
         ])
         #expect(inbox.sends == 1)
         #expect(inbox.selection == nil)
@@ -423,12 +421,19 @@ actor FakeInboxPlugin: InboxTransport {
         let groups = InboxGroups.make(conversations: inbox.list.conversations, prompts: [])
         #expect(groups.archive.map(\.id) == ["w-7"])
         #expect(groups.waitingOnYou.isEmpty)
+        #expect(InboxIndex.make(groups, done: true, archiveFilter: .noResponse, filter: "").ids == ["c:w-7"])
+
+        // Archiving it closes it, which takes it off No response; All still lists it.
+        await inbox.select("w-7", client: client)
+        #expect(await inbox.close(client: client))
+        let archived = InboxGroups.make(conversations: inbox.list.conversations, prompts: [])
+        #expect(InboxIndex.make(archived, done: true, archiveFilter: .noResponse, filter: "").ids.isEmpty)
+        #expect(InboxIndex.make(archived, done: true, archiveFilter: .all, filter: "").ids == ["c:w-7"])
     }
 
-    @Test func aNewMessageIsSentAndClosed() async throws {
+    @Test func aNewMessageIsSentToArchive() async throws {
         let started = try JSONValue.parse(#"{"id":"w-9","kind":"mail","subject":"Latency","seat":"Engine","state":"waiting_on_seat"}"#)
-        let closed = try JSONValue.parse(#"{"id":"w-9","kind":"mail","subject":"Latency","seat":"Engine","state":"closed"}"#)
-        let plugin = FakeInboxPlugin(["send": started, "close": closed])
+        let plugin = FakeInboxPlugin(["send": started])
         let client = InboxClient(transport: plugin)
         let inbox = Self.makeInbox()
         inbox.selection = .write
@@ -436,46 +441,16 @@ actor FakeInboxPlugin: InboxTransport {
         #expect(await inbox.write(client: client))
         #expect(await plugin.calls == [
             .init(method: "send", input: ["seat": "Engine", "subject": "Latency", "text": "FYI: fixed.", "delivery": "steer"]),
-            .init(method: "close", input: ["id": "w-9"]),
         ])
         #expect(inbox.selection == nil)
         #expect(inbox.drafts.newMessage.isEmpty)
-        #expect(inbox.list.conversations.first?.state == .closed)
-    }
-
-    /// A transport whose `close` fails while everything else answers.
-    actor CloseFailsPlugin: InboxTransport {
-        private(set) var calls: [String] = []
-        let conversation: JSONValue
-        init(_ conversation: JSONValue) { self.conversation = conversation }
-        func invoke(_ method: String, _ input: [String: JSONValue]) async throws -> JSONValue {
-            calls.append(method)
-            if method == "close" { throw HostStore.ActionError.rejected("close failed") }
-            return conversation
-        }
-    }
-
-    @Test func aFailedCloseKeepsTheReaderAndDoesNotResend() async throws {
-        let plugin = CloseFailsPlugin(try JSONValue.parse(InboxRecordTests.card))
-        let client = InboxClient(transport: plugin)
-        let inbox = Self.makeInbox()
-        await inbox.select("w-7", client: client)
-        inbox.drafts.setReply("Thanks, done.", for: "w-7")
-        // The send went through, so the reply box empties and nothing is sent again.
-        #expect(await inbox.reply(client: client))
-        #expect(await plugin.calls == ["get", "send", "close"])
-        #expect(inbox.drafts.reply("w-7").isEmpty)
-        #expect(inbox.sends == 1)
-        // The reader stays on the conversation with the error shown.
-        #expect(inbox.selection == .conversation("w-7"))
-        #expect(inbox.open?.id == "w-7")
-        #expect(inbox.lastError?.contains("close failed") == true)
+        #expect(inbox.list.conversations.first?.state == .waitingOnSeat)
     }
 
     @Test func answersACardByNumberWithTheReplyBoxAsItsNote() async throws {
         let card = try JSONValue.parse(InboxRecordTests.card)
         let answered = try JSONValue.parse(Self.cardWithAnswer)
-        let plugin = FakeInboxPlugin(["get": card, "answer": answered, "close": try JSONValue.parse(Self.closedCard)])
+        let plugin = FakeInboxPlugin(["get": card, "answer": answered])
         let client = InboxClient(transport: plugin)
         let inbox = Self.makeInbox()
         await inbox.select("w-7", client: client)
@@ -495,9 +470,8 @@ actor FakeInboxPlugin: InboxTransport {
         let calls = await plugin.calls.filter { $0.method != "get" }
         #expect(calls == [
             .init(method: "answer", input: ["id": "w-7", "option": 2, "text": "and tell Engine", "delivery": "steer"]),
-            .init(method: "close", input: ["id": "w-7"]),
         ])
-        // The answer closed the card and the index shows.
+        // The plugin settles the card with the answer; the client asks nothing more and the index shows.
         #expect(inbox.selection == nil)
         #expect(inbox.list.conversations.first?.id == "w-7")
 

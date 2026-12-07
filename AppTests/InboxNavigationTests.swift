@@ -59,7 +59,8 @@ actor IndexInboxPlugin: InboxTransport {
         case "answer":
             guard var c = conversations[id], let option = input["option"] else { throw HostStore.ActionError.rejected("no conversation") }
             c.messages.append(.object(["id": .string(id + "-answer"), "from": "ryaan", "text": "", "answer": option]))
-            c.state = "waiting_on_seat"
+            // The plugin closes a card with its answer.
+            c.state = c.kind == "card" ? "closed" : "waiting_on_seat"
             conversations[id] = c
             return Self.json(c, messages: true)
         case "send":
@@ -448,12 +449,12 @@ actor IndexInboxPlugin: InboxTransport {
         #expect(model.inbox.openQuestion?.id == "b-m-3")
         let before = await plugin.calls.count
 
-        // 2: the answer goes to the plugin with nothing asked first, the card closes, and the index shows with the
-        // next conversation, a, highlighted.
+        // 2: the answer goes to the plugin with nothing asked first, which closes the card, and the index shows
+        // with the next conversation, a, highlighted.
         Self.press(model, "2")
         #expect(await InboxKeyboardTests.until { model.inbox.selection == nil })
         let calls = await plugin.calls.dropFirst(before)
-        #expect(calls.map(\.method) == ["answer", "close"])
+        #expect(calls.map(\.method) == ["answer"])
         #expect(calls.first?.input["id"] == "b")
         #expect(calls.first?.input["option"] == .number(2))
         #expect(model.inbox.sends == 1)
