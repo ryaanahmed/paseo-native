@@ -163,6 +163,12 @@ import Testing
         try #require(await InboxKeyboardTests.until { model.inboxGroups.index.ids == ["c:x"] })
         try #require(await InboxKeyboardTests.until { selectedButtonShowsDone(true) })
 
+        // No response: x is closed, so it has no place there; All shows it again.
+        model.inbox.archiveFilter = .noResponse
+        try #require(await InboxKeyboardTests.until { model.inboxGroups.index.ids.isEmpty })
+        model.inbox.archiveFilter = .all
+        try #require(await InboxKeyboardTests.until { model.inboxGroups.index.ids == ["c:x"] })
+
         // Pressing the selected button leaves the list and the row highlight alone.
         model.keyboard.inboxRow = "c:x"
         try pressListButton(showsDone: true)
@@ -180,8 +186,8 @@ import Testing
         let (model, monitor, window, _) = await Self.inbox(IndexInboxPlugin([
             InboxNavigationTests.conversation("a", "waiting_on_you", "10:00", subject: "Deload week"),
             InboxNavigationTests.conversation("b", "waiting_on_you", "12:00", subject: "Bench numbers"),
-            InboxNavigationTests.conversation("c", "waiting_on_seat", "11:00", subject: "Squat plan"),
-            InboxNavigationTests.conversation("d", "waiting_on_seat", "13:00", subject: "Release notes"),
+            InboxNavigationTests.conversation("c", "waiting_on_you", "11:00", subject: "Squat plan", to: InboxRecordTests.coFounderRecipient),
+            InboxNavigationTests.conversation("d", "waiting_on_you", "13:00", subject: "Release notes", to: InboxRecordTests.coFounderRecipient),
         ]))
         defer { window.contentView = nil; model.inbox.filter = "" }
         #expect(await InboxKeyboardTests.until { model.inboxGroups.index.ids.count == 4 })
@@ -328,7 +334,7 @@ import Testing
         #expect(await InboxKeyboardTests.until { InboxKeyboardTests.find(NSTextView.self, in: view) == nil })
     }
 
-    @Test func theExclusiveSectionAndReaderNoteMountAndTheKeysCrossIntoTheSection() async throws {
+    @Test func theJohnSectionAndReaderNoteMountAndTheKeysCrossIntoTheSection() async throws {
         let plugin = IndexInboxPlugin([
             InboxNavigationTests.conversation("shared-card", "waiting_on_you", "12:00", card: true, to: "both"),
             InboxNavigationTests.conversation("seat-mail", "waiting_on_seat", "11:00"),
@@ -343,21 +349,25 @@ import Testing
             InboxColumnProbe.frames.removeAll()
         }
 
-        let seat: InboxColumnProbe.Target = .indexRow("c:seat-mail")
+        // His card, then With John's heading and John's card; the mail waiting on a seat is in Archive, not here.
+        let shared: InboxColumnProbe.Target = .indexRow("c:shared-card")
         let card: InboxColumnProbe.Target = .indexRow("c:exclusive-card")
         try #require(await InboxKeyboardTests.until {
             view.layoutSubtreeIfNeeded()
-            return [seat, .coFounderSectionTitle, card].allSatisfy { InboxColumnProbe.frames[$0] != nil }
+            return [shared, .coFounderSectionTitle, card].allSatisfy { InboxColumnProbe.frames[$0] != nil }
         })
         let title = try #require(InboxColumnProbe.frames[.coFounderSectionTitle])
-        let seatFrame = try #require(InboxColumnProbe.frames[seat])
+        let sharedFrame = try #require(InboxColumnProbe.frames[shared])
         let cardFrame = try #require(InboxColumnProbe.frames[card])
-        #expect(seatFrame.minY < title.minY)
+        #expect(sharedFrame.minY < title.minY)
         #expect(title.minY < cardFrame.minY)
+        #expect(InboxColumnProbe.frames[.indexRow("c:seat-mail")] == nil)
+        #expect(model.inboxGroups.index.ids == ["c:shared-card", "c:exclusive-card"])
 
-        let seatRow = try #require(model.inboxGroups.index.onSeats.first)
-        model.openInboxRow(seatRow)
-        try #require(await InboxKeyboardTests.until { InboxColumnProbe.frames[.message("seat-mail-m-3")] != nil })
+        let sharedRow = try #require(model.inboxGroups.index.waiting.first)
+        model.openInboxRow(sharedRow)
+        try #require(await InboxKeyboardTests.until { InboxColumnProbe.frames[.message("shared-card-m-3")] != nil })
+        #expect(InboxColumnProbe.frames[.coFounderReaderNote] == nil)
         await Self.press(monitor, window, "j", keyCode: 38)
         try #require(await InboxKeyboardTests.until { InboxColumnProbe.frames[.coFounderReaderNote] != nil })
         #expect(model.inbox.open?.id == "exclusive-card")
@@ -365,14 +375,13 @@ import Testing
 
         InboxColumnProbe.frames.removeValue(forKey: .coFounderReaderNote)
         await Self.press(monitor, window, "k", keyCode: 40)
-        try #require(await InboxKeyboardTests.until { model.inbox.open?.id == "seat-mail" })
-        await Self.press(monitor, window, "k", keyCode: 40)
+        try #require(await InboxKeyboardTests.until { model.inbox.open?.id == "shared-card" })
         try #require(await InboxKeyboardTests.until { InboxColumnProbe.frames[.message("shared-card-m-3")] != nil })
         #expect(InboxColumnProbe.frames[.coFounderReaderNote] == nil)
         #expect(model.inbox.openQuestion?.options.map(\.n) == [1, 2])
     }
 
-    // MARK: Sending returns the keys to the reader
+    // MARK: Sending closes the conversation and returns the keys to the index
 
     /// ⌘↵: the monitor returns it in text mode, and the window offers it as a key equivalent, as the application
     /// does, before the first responder sees it.
@@ -399,13 +408,20 @@ import Testing
         return editor
     }
 
-    /// The reader holds the keys: nav mode, nothing in Tab's order focused, the main pane.
-    static func readerHoldsTheKeys(_ model: AppModel, _ monitor: NavKeyMonitor, _ window: NSWindow) -> Bool {
+    /// The main pane holds the keys: nav mode, nothing in Tab's order focused.
+    static func mainPaneHoldsTheKeys(_ model: AppModel, _ monitor: NavKeyMonitor, _ window: NSWindow) -> Bool {
         monitor.mode(of: window, controlHoldsKeys: model.keyboard.controlHoldsKeys) == .nav
             && !model.keyboard.controlHoldsKeys && model.keyboard.pane == .main
     }
 
-    @Test func aReplySentByKeyLeavesTheReaderHoldingTheKeys() async throws {
+    /// After a send: the index, holding the keys in nav mode, with `row` highlighted and no reply box left.
+    static func indexHoldsTheKeys(_ model: AppModel, _ monitor: NavKeyMonitor, _ window: NSWindow, _ view: NSView,
+                                  highlighting row: String?) -> Bool {
+        model.inbox.selection == nil && model.navMainPage == .inbox && model.keyboard.inboxRow == row
+            && Self.mainPaneHoldsTheKeys(model, monitor, window) && InboxKeyboardTests.find(NSTextView.self, in: view) == nil
+    }
+
+    @Test func aReplySentByKeyClosesItAndLeavesTheIndexHoldingTheKeys() async throws {
         let plugin = InboxNavigationTests.plugin()
         let (model, monitor, window, view) = await Self.inbox(plugin)
         defer { window.contentView = nil }
@@ -416,34 +432,35 @@ import Testing
         #expect(await plugin.calls.allSatisfy { $0.method != "send" })
         await Self.type(monitor, window, "go")
 
-        // Return sends and gives the keyboard back to the reader.
+        // Return sends, the conversation closes into Archive, and the index has the keys with d, the next row after
+        // a, highlighted.
         await Self.press(monitor, window, "\r", keyCode: NavKeyPress.returnKeyCode)
         #expect(await InboxKeyboardTests.until { model.inbox.sends == 1 })
         #expect(await plugin.calls.contains { $0.method == "send" && $0.input["id"] == "a" && $0.input["text"] == "ok\ngo" })
-        #expect(await InboxKeyboardTests.until { Self.readerHoldsTheKeys(model, monitor, window) })
-        #expect(window.firstResponder !== editor)
+        #expect(await InboxKeyboardTests.until { Self.indexHoldsTheKeys(model, monitor, window, view, highlighting: "c:d") })
+        #expect(await plugin.calls.last == .init(method: "close", input: ["id": "a"]))
+        #expect(await InboxKeyboardTests.until { model.inboxGroups.index.ids == ["c:b", "c:d", "c:c"] })
         #expect(model.inbox.drafts.reply("a") == "")
-
-        // j at once: d, the next in the order the reader opened with, and no letter typed anywhere.
-        await Self.press(monitor, window, "j", keyCode: 38)
-        #expect(await InboxKeyboardTests.until { model.inbox.open?.id == "d" })
-        #expect(model.inbox.drafts.reply("a") == "")
-        #expect(model.inbox.drafts.reply("d") == "")
         #expect(model.inbox.filter == "")
+
+        // Enter at once opens d, with no letter typed anywhere; r starts its reply.
+        await Self.press(monitor, window, "\r", keyCode: NavKeyPress.returnKeyCode)
+        #expect(await InboxKeyboardTests.until { model.inbox.open?.id == "d" })
         #expect(await InboxKeyboardTests.until { InboxRowProbe.frames["d-m-3"] != nil })
         #expect(InboxKeyboardTests.find(NSTextView.self, in: view)?.string == "")
-        #expect(Self.readerHoldsTheKeys(model, monitor, window))
-
-        // r starts the next reply.
+        #expect(model.inbox.drafts.reply("d") == "")
         await Self.press(monitor, window, "r", keyCode: 15)
         #expect(await InboxKeyboardTests.until { window.firstResponder is NSTextView })
     }
 
     @Test func writeBodySendsOnReturnAndKeepsShiftReturnAsANewline() async throws {
         let conversation = InboxNavigationTests.conversation("new", "waiting_on_seat", "12:00")
+        var closed = conversation
+        closed.state = "closed"
         let plugin = FakeInboxPlugin([
             "list": InboxModelTests.listJSON([]),
             "send": IndexInboxPlugin.json(conversation, messages: true),
+            "close": IndexInboxPlugin.json(closed, messages: true),
         ])
         let (model, monitor, window, view) = await Self.inbox(plugin)
         defer {
@@ -470,11 +487,13 @@ import Testing
         editor.setSelectedRange(NSRange(location: 0, length: 1))
         await Self.type(monitor, window, "ok")
         await Self.press(monitor, window, "\r", keyCode: NavKeyPress.returnKeyCode)
-        #expect(await InboxKeyboardTests.until { model.inbox.open?.id == "new" && Self.readerHoldsTheKeys(model, monitor, window) })
         #expect(await plugin.calls.contains { $0.method == "send" && $0.input["subject"] == "Subject" && $0.input["text"] == "ok" })
+        // The new conversation closes into Archive and the index has the keys.
+        #expect(await InboxKeyboardTests.until { Self.indexHoldsTheKeys(model, monitor, window, view, highlighting: nil) })
+        #expect(await plugin.calls.last == .init(method: "close", input: ["id": "new"]))
     }
 
-    @Test func aReplySentWithTheSendButtonLeavesTheReaderHoldingTheKeys() async throws {
+    @Test func aReplySentWithTheSendButtonLeavesTheIndexHoldingTheKeys() async throws {
         let plugin = InboxNavigationTests.plugin()
         let (model, monitor, window, view) = await Self.inbox(plugin)
         defer { window.contentView = nil }
@@ -485,16 +504,15 @@ import Testing
         #expect(await InboxKeyboardTests.until { model.keyboard.controlHoldsKeys })
         await Self.press(monitor, window, " ", keyCode: NavKeyPress.spaceKeyCode)
         #expect(await InboxKeyboardTests.until { model.inbox.sends == 1 })
-        #expect(await InboxKeyboardTests.until { Self.readerHoldsTheKeys(model, monitor, window) })
-
-        // u at once: the index, with a highlighted.
-        await Self.press(monitor, window, "u", keyCode: 32)
-        #expect(await InboxKeyboardTests.until { model.inbox.selection == nil })
-        #expect(model.keyboard.inboxRow == "c:a")
+        #expect(await InboxKeyboardTests.until { Self.indexHoldsTheKeys(model, monitor, window, view, highlighting: "c:d") })
         #expect(model.inbox.drafts.reply("a") == "")
+
+        // j at once moves the highlight.
+        await Self.press(monitor, window, "j", keyCode: 38)
+        #expect(await InboxKeyboardTests.until { model.keyboard.inboxRow == "c:c" })
     }
 
-    @Test func anAnswerByItsButtonLeavesTheReaderHoldingTheKeys() async throws {
+    @Test func anAnswerByItsButtonLeavesTheIndexHoldingTheKeys() async throws {
         let plugin = InboxNavigationTests.plugin()
         let (model, monitor, window, view) = await Self.inbox(plugin)
         defer { window.contentView = nil }
@@ -506,11 +524,11 @@ import Testing
         await Self.press(monitor, window, " ", keyCode: NavKeyPress.spaceKeyCode)
         #expect(await InboxKeyboardTests.until { model.inbox.sends == 1 })
         #expect(await plugin.calls.contains { $0.method == "answer" && $0.input["option"] == .number(2) && $0.input["text"] == "note" })
-        #expect(await InboxKeyboardTests.until { Self.readerHoldsTheKeys(model, monitor, window) },
+        #expect(await InboxKeyboardTests.until { Self.indexHoldsTheKeys(model, monitor, window, view, highlighting: "c:a") },
                 "holds \(model.keyboard.controlHoldsKeys) pane \(model.keyboard.pane) responder \(String(describing: window.firstResponder))")
 
-        // j at once: a, the next conversation.
-        await Self.press(monitor, window, "j", keyCode: 38)
+        // o at once: a, the highlighted conversation.
+        await Self.press(monitor, window, "o", keyCode: 31)
         #expect(await InboxKeyboardTests.until { model.inbox.open?.id == "a" })
         #expect(model.inbox.drafts.reply("b") == "")
     }
@@ -616,13 +634,13 @@ import Testing
     @Test func bothIndexGroupsShareTheCentredColumn() async throws {
         let plugin = IndexInboxPlugin([
             InboxNavigationTests.conversation("wide-waiting", "waiting_on_you", "12:00"),
-            InboxNavigationTests.conversation("wide-on-seat", "waiting_on_seat", "13:00"),
+            InboxNavigationTests.conversation("wide-john", "waiting_on_you", "13:00", to: InboxRecordTests.coFounderRecipient),
         ])
         let model = await InboxNavigationTests.model(plugin)
         let (window, view) = Self.showWideInbox(model)
         defer { Self.closeWideInbox(window) }
 
-        let rows: [InboxColumnProbe.Target] = [.indexRow("c:wide-waiting"), .indexRow("c:wide-on-seat")]
+        let rows: [InboxColumnProbe.Target] = [.indexRow("c:wide-waiting"), .indexRow("c:wide-john")]
         try #require(await InboxKeyboardTests.until {
             view.layoutSubtreeIfNeeded()
             return rows.allSatisfy { InboxColumnProbe.frames[$0] != nil }
@@ -670,8 +688,10 @@ import Testing
                                               subject: "Skip week: what happens to the missed sessions?", snippet: "An athlete skips a whole week"),
             InboxNavigationTests.conversation("a", "waiting_on_you", "10:00", subject: "Release 1.8 is ready to land",
                                               snippet: "The suite passed twice"),
-            InboxNavigationTests.conversation("d", "waiting_on_seat", "13:00", subject: "Lift preview fix", snippet: "Working on it"),
-            InboxNavigationTests.conversation("c", "waiting_on_seat", "11:00", card: true, subject: "Plan check for the sidebar"),
+            InboxNavigationTests.conversation("d", "waiting_on_you", "13:00", subject: "Lift preview fix", snippet: "Working on it",
+                                              to: InboxRecordTests.coFounderRecipient),
+            InboxNavigationTests.conversation("c", "waiting_on_you", "11:00", card: true, subject: "Plan check for the sidebar",
+                                              to: InboxRecordTests.coFounderRecipient),
         ])
         let (model, monitor, window, view) = await Self.inbox(plugin)
         defer { window.contentView = nil }

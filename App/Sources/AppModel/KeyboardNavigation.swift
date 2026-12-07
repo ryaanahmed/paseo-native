@@ -201,7 +201,7 @@ enum NavKeys {
     static func controlHoldsKeys(_ focus: InboxFocus?) -> Bool {
         switch focus {
         case nil, .text, .subject: false
-        case .to, .send, .discuss, .done, .option: true
+        case .to, .send, .done, .option: true
         }
     }
 

@@ -191,7 +191,7 @@ struct SidebarContent: Equatable {
 
 /// What the sidebar leaves out of the Strength Architect project: the seats' own sessions, which open from the Seats
 /// page, and every session there with a parent session (workers and what seats start). What remains are the sessions
-/// the owner started, discussions from the inbox among them. Other projects and hosts are untouched.
+/// the owner started. Other projects and hosts are untouched.
 struct SeatSidebarFilter: Equatable {
     /// The inbox's host, where the seats run.
     let serverId: String

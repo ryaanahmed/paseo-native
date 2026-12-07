@@ -261,10 +261,10 @@ import Testing
         }
         var groups = InboxGroups()
         groups.waitingOnYou = [try conversation("w1", "waiting_on_you")]
-        groups.waitingOnSeats = [try conversation("s1", "waiting_on_seat")]
-        groups.closed = [try conversation("x1", "closed")]
-        #expect(InboxIndex.make(groups, done: false, filter: "").ids == ["c:w1", "c:s1"])
-        #expect(InboxIndex.make(groups, done: true, filter: "").ids == ["c:x1"])
+        groups.withCoFounder = [try conversation("h1", "waiting_on_you")]
+        groups.archive = [try conversation("x1", "closed"), try conversation("s1", "waiting_on_seat")]
+        #expect(InboxIndex.make(groups, done: false, filter: "").ids == ["c:w1", "c:h1"])
+        #expect(InboxIndex.make(groups, done: true, filter: "").ids == ["c:x1", "c:s1"])
     }
 }
 

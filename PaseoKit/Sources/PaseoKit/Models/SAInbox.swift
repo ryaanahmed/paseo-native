@@ -15,7 +15,6 @@ public enum SAInbox {
         static let send = "send"
         static let answer = "answer"
         static let close = "close"
-        static let discussPrompt = "discuss_prompt"
         static let seatState = "seat_state"
         static let seatHealth = "seat_health"
     }
@@ -24,12 +23,6 @@ public enum SAInbox {
     /// inbox's calls.
     static let seatStateTimeout: Duration = .seconds(30)
 
-    /// The label a discussion session carries; its value is the conversation id, or empty for a subject-only one.
-    public static let conversationLabel = "sa.inbox.conversation"
-    /// Discussions are titled "Discuss: <subject>"; a session titled so counts as a discussion even without the label.
-    public static let discussTitlePrefix = "Discuss: "
-    /// The permission mode the standing seats run in; discussions start in it when the provider offers it.
-    public static let seatPermissionMode = "bypassPermissions"
     /// The `from` value of Ryaan's own messages; any other value is a seat's name.
     public static let ownerSender = "ryaan"
 }
@@ -167,23 +160,6 @@ public struct InboxList: Sendable, Equatable {
     }
 }
 
-/// What `discussPrompt` returns: everything the client needs to create the discussion session.
-public struct InboxDiscussPrompt: Sendable, Equatable {
-    public let title: String
-    public let prompt: String
-    public let cwd: String
-    public let labels: [String: String]
-
-    public init?(_ v: JSONValue) {
-        guard let title = v["title"]?.stringValue, let prompt = v["prompt"]?.stringValue,
-              let cwd = v["cwd"]?.stringValue else { return nil }
-        self.title = title
-        self.prompt = prompt
-        self.cwd = cwd
-        labels = (v["labels"]?.objectValue ?? [:]).compactMapValues(\.stringValue)
-    }
-}
-
 /// Calls the plugin with a method name and an input object, returning its output.
 public protocol InboxTransport: Sendable {
     func invoke(_ method: String, _ input: [String: JSONValue]) async throws -> JSONValue
@@ -241,18 +217,6 @@ public struct InboxClient: Sendable {
         try await conversation(SAInbox.Method.close, ["id": .string(id)])
     }
 
-    /// The opening of a discussion about a conversation.
-    public func discussPrompt(conversation id: String) async throws -> InboxDiscussPrompt {
-        try await discussPrompt(["id": .string(id)])
-    }
-
-    /// The opening of a discussion about a subject with no conversation yet.
-    public func discussPrompt(subject: String, seat: String?) async throws -> InboxDiscussPrompt {
-        var input: [String: JSONValue] = ["subject": .string(subject)]
-        if let seat, !seat.isEmpty { input["seat"] = .string(seat) }
-        return try await discussPrompt(input)
-    }
-
     /// Every seat's readout, or one seat's. The plugin's `{ "error": "…" }` throws `InboxError.plugin`.
     public func seatState(seat: String? = nil) async throws -> SeatState {
         var input: [String: JSONValue] = [:]
@@ -269,12 +233,6 @@ public struct InboxClient: Sendable {
         if let message = output["error"]?.stringValue { throw InboxError.plugin(message) }
         guard let started = SeatHealthStart(output) else { throw InboxError.invalidResponse(SAInbox.Method.seatHealth) }
         return started
-    }
-
-    private func discussPrompt(_ input: [String: JSONValue]) async throws -> InboxDiscussPrompt {
-        let output = try await transport.invoke(SAInbox.Method.discussPrompt, input)
-        guard let prompt = InboxDiscussPrompt(output) else { throw InboxError.invalidResponse(SAInbox.Method.discussPrompt) }
-        return prompt
     }
 
     private func conversation(_ method: String, _ input: [String: JSONValue]) async throws -> InboxConversation {

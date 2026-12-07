@@ -1,5 +1,4 @@
 // The inbox (Mac only): one pane for the index, reader and new message form, with a shared reading column.
-// The discussion sheet starts a session on a picked model.
 
 #if os(macOS)
 import PaseoKit
@@ -15,12 +14,10 @@ struct InboxView: View {
     }
 
     var body: some View {
-        @Bindable var inbox = model.inbox
         page
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(Theme.surface0)
             .environment(\.openURL, links.action)
-            .sheet(item: $inbox.discussing) { source in DiscussSheet(source: source) }
             .task { await model.followInboxGroups() }
     }
 
@@ -70,22 +67,29 @@ private struct InboxBackBar: View {
 
 // MARK: Index
 
-/// The inbox shows what waits on the owner, then the dimmed seats and co-founder sections. The archive shows
-/// closed conversations.
+/// The inbox shows what waits on the owner, then the dimmed co-founder section. Archive shows the closed
+/// conversations and those waiting on a seat, all of them or only mail without a response.
 private struct InboxIndexView: View {
     @Environment(AppModel.self) private var model
     @FocusState private var filterFocused: Bool
 
     var body: some View {
         @Bindable var inbox = model.inbox
-        let groups = model.inboxGroups
-        let index = groups.index
+        let index = model.inboxGroups.index
         let done = model.inbox.showDone
         let drafts = model.inbox.drafts.conversationsWithDrafts
         VStack(spacing: 0) {
             HStack(spacing: 12) {
                 listButton(showsDone: false, selected: !done)
                 listButton(showsDone: true, selected: done)
+                if done {
+                    Picker("Archive", selection: $inbox.archiveFilter) {
+                        Text("All").tag(InboxArchiveFilter.all)
+                        Text("No response").tag(InboxArchiveFilter.noResponse)
+                    }
+                    .pickerStyle(.segmented).labelsHidden().fixedSize()
+                    .help("No response: mail you wrote last that no seat has answered")
+                }
                 TextField("Filter (/)", text: $inbox.filter)
                     .textFieldStyle(.roundedBorder).font(.ui(size: 13))
                     .frame(maxWidth: 260)
@@ -108,19 +112,11 @@ private struct InboxIndexView: View {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 0) {
                         ForEach(index.waiting) { row in
-                            InboxIndexRowView(row: row, dimmed: false, status: nil,
-                                              draft: row.conversationId.map { drafts.contains($0) } ?? false)
-                        }
-                        if !index.waiting.isEmpty && !index.onSeats.isEmpty {
-                            Rectangle().fill(Theme.borderAccent.opacity(0.5)).frame(height: 1)
-                                .padding(.vertical, 6)
-                        }
-                        ForEach(index.onSeats) { row in
-                            InboxIndexRowView(row: row, dimmed: true, status: row.conversationId.flatMap { groups.seatStatuses[$0] },
+                            InboxIndexRowView(row: row, dimmed: false,
                                               draft: row.conversationId.map { drafts.contains($0) } ?? false)
                         }
                         if !index.withCoFounder.isEmpty {
-                            if !index.waiting.isEmpty || !index.onSeats.isEmpty {
+                            if !index.waiting.isEmpty {
                                 Rectangle().fill(Theme.borderAccent.opacity(0.5)).frame(height: 1)
                                     .padding(.vertical, 6)
                             }
@@ -128,7 +124,7 @@ private struct InboxIndexView: View {
                                 .padding(.vertical, 6)
                                 .modifier(InboxColumn(probe: .coFounderSectionTitle))
                             ForEach(index.withCoFounder) { row in
-                                InboxIndexRowView(row: row, dimmed: true, status: nil,
+                                InboxIndexRowView(row: row, dimmed: true,
                                                   draft: row.conversationId.map { drafts.contains($0) } ?? false)
                             }
                         }
@@ -173,9 +169,7 @@ private struct InboxIndexView: View {
     }
 
     private func emptyText(done: Bool) -> String {
-        if !model.inbox.filter.isEmpty { return String(localized: "Nothing matches the filter", bundle: AppBuild.resources) }
-        return done ? String(localized: "No conversations in Archive", bundle: AppBuild.resources)
-            : String(localized: "Nothing waiting", bundle: AppBuild.resources)
+        inboxEmptyText(filtered: !model.inbox.filter.isEmpty, done: done, archiveFilter: model.inbox.archiveFilter)
     }
 
     /// Leaves the filter for nav mode, with the highlight on the first row it kept.
@@ -213,12 +207,11 @@ struct InboxListButtonProbe: PrimitiveButtonStyle {
 }
 #endif
 
-/// One row of the index. A conversation shows its subject, seat and last words (or the seat's state while it waits on
-/// the seat); a session waiting on him shows its question; a discussion has its close button.
+/// One row of the index. A conversation shows its subject, seat and last words; a session waiting on him shows its
+/// question.
 private struct InboxIndexRowView: View {
     let row: InboxIndexRow
     let dimmed: Bool
-    let status: InboxSeatStatus?
     let draft: Bool
     @Environment(AppModel.self) private var model
 
@@ -227,18 +220,12 @@ private struct InboxIndexRowView: View {
             Button { model.openInboxRow(row) } label: {
                 HStack(alignment: .top, spacing: 4) {
                     InboxMarks(waitingOnYou: row.waitingOnYou, card: row.card).padding(.top, 2)
-                    InboxIndexRowContent(row: row, status: status, draft: draft)
+                    InboxIndexRowContent(row: row, draft: draft)
                 }
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .help(help)
-            if case .discussion(let d) = row.item {
-                Button { model.closeDiscussion(d) } label: { Image(systemName: "xmark").font(.ui(size: 10, weight: .semibold)) }
-                    .buttonStyle(.plain).foregroundStyle(Theme.muted).padding(.top, 3)
-                    .help("Close the discussion: archives it and its running workers")
-                    .accessibilityLabel("Close discussion")
-            }
         }
         .padding(.leading, 8).padding(.trailing, 14).padding(.vertical, 7)
         .opacity(dimmed ? 0.55 : 1)
@@ -250,7 +237,6 @@ private struct InboxIndexRowView: View {
         switch row.item {
         case .conversation: String(localized: "Open the conversation", bundle: AppBuild.resources)
         case .prompt(let p): p.tooltip ?? String(localized: "Open the session at its question", bundle: AppBuild.resources)
-        case .discussion: String(localized: "Open the discussion", bundle: AppBuild.resources)
         }
     }
 
@@ -339,8 +325,9 @@ private struct InboxConversationView: View {
             composer(question: question)
         }
         // A send of his, by key or button, shows his message: one scroll per send. It also ends text mode as Esc
-        // does, so the reader holds the keys and j, k, i, u and e work at once; r starts the next reply. The
-        // draft is empty after a send, so nothing is lost. A failed send counts nothing and keeps the box focused.
+        // does. The send then closes the conversation and the index replaces the reader; if that close fails, the
+        // reader stays with the error and holds the keys, so j, k, i, u and e work at once. The draft is empty
+        // after a send, so nothing is lost. A failed send counts nothing and keeps the box focused.
         // An answer removes the option buttons, so a focused one goes without a focus change to report: the
         // control's hold on the keys is let go here, as Esc lets go of it.
         .onChange(of: model.inbox.sends) {
@@ -376,7 +363,6 @@ private struct InboxConversationView: View {
         switch target {
         case .option(let n): answer(n)
         case .send: if canSend { reply() } else { return false }
-        case .discuss: discuss()
         case .done: close()
         case .to, .subject, .text: return false
         }
@@ -407,10 +393,6 @@ private struct InboxConversationView: View {
                 .modifier(InboxColumnProbe(target: .replyBox))
             HStack(spacing: 10) {
                 InboxSendButton(enabled: canSend, busy: model.inbox.busy, focus: $focus) { reply() }
-                Button("Discuss…") { discuss() }
-                    .help("Start a separate session about this; the seat is not interrupted")
-                    .focusable()
-                    .focused($focus, equals: .discuss)
                 Spacer()
                 if conversation.state != .closed {
                     Button("Archive") { close() }
@@ -425,8 +407,6 @@ private struct InboxConversationView: View {
         .modifier(InboxColumn())
     }
 
-    private var client: InboxClient? { model.inboxClient() }
-
     /// The conversation's one programmatic scroll, to the bottom marker. It is issued from an event (the opening,
     /// a send), never from a layout or geometry callback.
     private func scrollToNewest() {
@@ -437,15 +417,10 @@ private struct InboxConversationView: View {
         position.scrollTo(id: Self.bottomID, anchor: .bottom)
     }
 
-    /// Opens the discussion sheet with the reply box's unsent text, which the discussion's first message carries.
-    private func discuss() {
-        model.inbox.discussing = .conversation(id: conversation.id, subject: conversation.subject,
-                                               unsentReply: model.inbox.drafts.reply(conversation.id))
-    }
-
+    /// Sends the reply box; the conversation then closes into Archive and the index shows.
     private func reply() {
-        guard canSend, !inputMethodComposing(), let client else { return }
-        Task { _ = await model.inbox.reply(client: client) }
+        guard canSend, !inputMethodComposing() else { return }
+        model.sendFromInbox { await $0.reply(client: $1) }
     }
 
     private func answer(_ n: Int) {
@@ -760,7 +735,7 @@ private struct InboxMessageView: View {
     }
 }
 
-/// The Send button. Every send joins the seat's running turn.
+/// The Send button. Every send joins the seat's running turn and closes the conversation.
 private struct InboxSendButton: View {
     let enabled: Bool
     let busy: Bool
@@ -886,11 +861,6 @@ struct InboxWriteView: View {
                          focus: $focus, minHeight: 160, send: send)
             HStack(spacing: 10) {
                 InboxSendButton(enabled: hasMessage, busy: model.inbox.busy, focus: $focus) { send() }
-                Button("Discuss…") { startDiscussion() }
-                    .disabled(trimmedSubject.isEmpty)
-                    .help("Start a discussion about this subject without writing to a seat")
-                    .focusable()
-                    .focused($focus, equals: .discuss)
                 Spacer()
             }
             Spacer()
@@ -898,7 +868,7 @@ struct InboxWriteView: View {
         .padding(.vertical, 20)
         .modifier(InboxColumn())
         .inboxKeyboard($focus, focused: focused,
-                       order: InboxTabOrder.write(canSend: hasMessage && !model.inbox.busy, canDiscuss: !trimmedSubject.isEmpty),
+                       order: InboxTabOrder.write(canSend: hasMessage && !model.inbox.busy),
                        press: press, step: step)
         .inboxNavKeys($focus, focused: focused)
         // The form opens with the keyboard in To, and ⌘N puts it back there while the form is shown.
@@ -926,16 +896,11 @@ struct InboxWriteView: View {
 
     private var seatChoices: [String] { [""] + model.inbox.list.seats.map(\.name) }
 
-    private func startDiscussion() {
-        model.inbox.discussing = .subject(trimmedSubject, seat: draft.seat.isEmpty ? nil : draft.seat, text: draft.text)
-    }
-
     /// Space on a focused control: presses a button, or moves the To pop-up to its next choice.
     private func press(_ target: InboxFocus) -> Bool {
         switch target {
         case .to: field(\.seat).wrappedValue = cycledChoice(seatChoices, from: draft.seat, by: 1)
         case .send: if hasMessage && !model.inbox.busy { send() } else { return false }
-        case .discuss: if trimmedSubject.isEmpty { return false } else { startDiscussion() }
         case .subject, .text, .done, .option: return false
         }
         return true
@@ -948,89 +913,11 @@ struct InboxWriteView: View {
         return true
     }
 
+    /// Sends the new message; the conversation it starts closes into Archive and the index shows.
     private func send() {
-        guard hasMessage, !model.inbox.busy, !inputMethodComposing(), let client = model.inboxClient() else { return }
-        Task { _ = await model.inbox.write(client: client) }
+        guard hasMessage, !model.inbox.busy, !inputMethodComposing() else { return }
+        model.sendFromInbox { await $0.write(client: $1) }
     }
 }
 
-// MARK: Discuss
-
-/// Picks the discussion's provider, model and thinking level (Fable 5.2 at high by default), then starts it.
-private struct DiscussSheet: View {
-    let source: DiscussSource
-    @Environment(AppModel.self) private var model
-    @Environment(\.dismiss) private var dismiss
-    @State private var choice: DiscussChoice?
-    @State private var starting = false
-    @State private var error: String?
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Text("Discuss: \(source.subject)").font(.ui(size: 15, weight: .medium)).lineLimit(2)
-            Text("Starts a new session on the model you pick. The seat is not interrupted.")
-                .font(.ui(size: 12)).foregroundStyle(Theme.muted)
-            if let host = model.inboxHost, let choice {
-                HStack(spacing: 8) {
-                    providerMenu(host, selected: choice.provider)
-                    ModelMenu(host: host, provider: choice.provider, cwd: "", selection: choice.model) {
-                        self.choice?.model = $0
-                        self.choice?.thinking = nil
-                    }
-                    ThinkingMenu(host: host, provider: choice.provider, model: choice.model, selection: choice.thinking) {
-                        self.choice?.thinking = $0
-                    }
-                }
-            } else {
-                ProgressView().controlSize(.small)
-            }
-            if let error { Text(error).font(.ui(size: 12)).foregroundStyle(Theme.destructive) }
-            HStack {
-                Spacer()
-                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
-                Button("Start discussion") { start() }
-                    .keyboardShortcut(.defaultAction)
-                    .disabled(starting || choice == nil)
-            }
-        }
-        .padding(20)
-        .frame(width: 480)
-        .task {
-            guard let host = model.inboxHost else { return }
-            if host.providers.isEmpty { await host.loadProviders(cwd: nil) }
-            if choice == nil { choice = DiscussChoice.defaultChoice(providers: host.providers) }
-        }
-    }
-
-    private func providerMenu(_ host: HostStore, selected: String) -> some View {
-        let providers = host.providers.filter { $0["enabled"]?.boolValue != false }
-        let label = providers.first { $0["provider"]?.stringValue == selected }?["label"]?.stringValue ?? selected
-        return Menu {
-            ForEach(providers, id: \.self) { p in
-                let id = p["provider"]?.stringValue ?? ""
-                Button { choice = DiscussChoice(provider: id, model: nil, thinking: nil) } label: {
-                    if id == selected { Label(p["label"]?.stringValue ?? id, systemImage: "checkmark") } else { Text(p["label"]?.stringValue ?? id) }
-                }
-            }
-        } label: {
-            ControlLabel(systemImage: "cpu", title: label)
-        }
-        .controlMenuStyle()
-    }
-
-    private func start() {
-        guard let choice else { return }
-        starting = true
-        error = nil
-        Task {
-            do {
-                try await model.startDiscussion(source, choice: choice)
-                dismiss()
-            } catch {
-                self.error = "\(error)"
-            }
-            starting = false
-        }
-    }
-}
 #endif

@@ -113,13 +113,13 @@ actor IndexInboxPlugin: InboxTransport {
                                       to: to)
     }
 
-    /// Waiting on him: b (a card, newest) then a. Waiting on a seat: d then c. Closed: x.
+    /// Waiting on him: b (a card, newest) then a. With John: d then c. Archive: x.
     static func plugin() -> IndexInboxPlugin {
         IndexInboxPlugin([
             conversation("a", "waiting_on_you", "10:00"),
             conversation("b", "waiting_on_you", "12:00", card: true),
-            conversation("c", "waiting_on_seat", "11:00"),
-            conversation("d", "waiting_on_seat", "13:00"),
+            conversation("c", "waiting_on_you", "11:00", to: InboxRecordTests.coFounderRecipient),
+            conversation("d", "waiting_on_you", "13:00", to: InboxRecordTests.coFounderRecipient),
             conversation("x", "closed", "14:00"),
         ])
     }
@@ -164,37 +164,34 @@ actor IndexInboxPlugin: InboxTransport {
 
     // MARK: The index's order and marks
 
-    @Test func theIndexListsWhatWaitsOnHimNewestFirstThenWhatWaitsOnSeats() async {
+    @Test func theIndexListsWhatWaitsOnHimNewestFirstThenWithJohn() async {
         let model = await Self.model(Self.plugin())
         let index = model.inboxGroups.index
         #expect(index.waiting.map(\.id) == ["c:b", "c:a"])
-        #expect(index.onSeats.map(\.id) == ["c:d", "c:c"])
+        #expect(index.withCoFounder.map(\.id) == ["c:d", "c:c"])
         #expect(index.ids == ["c:b", "c:a", "c:d", "c:c"])
-        // Marks: waiting on him on b and a, a card on b alone; none on what waits on a seat.
+        // Marks: waiting on him on b and a, a card on b alone; none on what is John's.
         #expect(index.rows.map(\.waitingOnYou) == [true, true, false, false])
         #expect(index.rows.map(\.card) == [true, false, false, false])
 
-        // Done: the closed conversations alone.
+        // Archive: the closed conversations alone.
         model.inbox.showDone = true
         #expect(model.makeInboxGroups().index.ids == ["c:x"])
-        #expect(model.makeInboxGroups().index.onSeats.isEmpty)
+        #expect(model.makeInboxGroups().index.withCoFounder.isEmpty)
     }
 
-    @Test func sessionsWaitingOnHimAndDiscussionsTakeTheirSidesOfTheLine() throws {
+    @Test func sessionsWaitingOnHimFollowHisConversations() throws {
         var groups = InboxGroups()
         groups.waitingOnYou = [InboxModelTests.conversation("w", "waiting_on_you")]
-        groups.waitingOnSeats = [InboxModelTests.conversation("s", "waiting_on_seat")]
+        groups.withCoFounder = [InboxModelTests.conversation("h", "waiting_on_you")]
         let ref = AgentRef(serverId: "h", agentId: "q")
         groups.prompts = [InboxPrompt(ref: ref, sessionTitle: "Worker", hostLabel: "winbox", request: "Bash", count: 1)]
-        groups.discussions = [InboxDiscussion(ref: AgentRef(serverId: "h", agentId: "t"), title: "Discuss: x", conversationId: "w",
-                                              running: false, model: nil)]
         let index = InboxIndex.make(groups, done: false, filter: "")
         #expect(index.waiting.map(\.id) == ["c:w", "p:h|q"])
-        #expect(index.onSeats.map(\.id) == ["c:s", "d:h|t"])
+        #expect(index.withCoFounder.map(\.id) == ["c:h"])
         #expect(index.waiting[1].waitingOnYou)
-        #expect(!index.onSeats[1].waitingOnYou)
         // j and k in the reader walk only the conversations.
-        #expect(index.conversationIds == ["w", "s"])
+        #expect(index.conversationIds == ["w", "h"])
     }
 
     @Test func newestActivityFirstWithThePluginsOrderForTiesAndNoTimeLast() {
@@ -208,7 +205,7 @@ actor IndexInboxPlugin: InboxTransport {
     @Test func theFilterKeepsRowsHoldingEveryWordInAnyCase() async {
         let plugin = IndexInboxPlugin([
             Self.conversation("a", "waiting_on_you", "10:00", subject: "Skip week", snippet: "missed sessions"),
-            Self.conversation("b", "waiting_on_seat", "11:00", subject: "Release notes"),
+            Self.conversation("b", "waiting_on_you", "11:00", subject: "Release notes"),
         ])
         let model = await Self.model(plugin)
         model.inbox.filter = "skip"
@@ -216,7 +213,7 @@ actor IndexInboxPlugin: InboxTransport {
         model.inbox.filter = "ENGINE missed"
         #expect(model.makeInboxGroups().index.ids == ["c:a"])
         model.inbox.filter = "engine"
-        #expect(model.makeInboxGroups().index.ids == ["c:a", "c:b"])
+        #expect(model.makeInboxGroups().index.ids == ["c:b", "c:a"])
         model.inbox.filter = "nothing like it"
         #expect(model.makeInboxGroups().index.ids.isEmpty)
     }
@@ -234,12 +231,12 @@ actor IndexInboxPlugin: InboxTransport {
         ])
         let model = await Self.model(plugin)
         let index = model.inboxGroups.index
+        // What waits on a seat, John's card among it, is in Archive.
         #expect(index.waiting.map(\.id) == ["c:shared"])
-        #expect(index.onSeats.map(\.id) == ["c:seat"])
-        #expect(index.withCoFounder.map(\.id) == ["c:exclusive-new", "c:exclusive-old"])
+        #expect(index.withCoFounder.map(\.id) == ["c:exclusive-new"])
         #expect(index.withCoFounder.allSatisfy { $0.card && !$0.waitingOnYou })
-        #expect(index.ids == ["c:shared", "c:seat", "c:exclusive-new", "c:exclusive-old"])
-        #expect(index.conversationIds == ["shared", "seat", "exclusive-new", "exclusive-old"])
+        #expect(index.ids == ["c:shared", "c:exclusive-new"])
+        #expect(index.conversationIds == ["shared", "exclusive-new"])
 
         model.inbox.filter = "delivery"
         let filtered = model.makeInboxGroups().index
@@ -249,7 +246,7 @@ actor IndexInboxPlugin: InboxTransport {
         model.inbox.filter = ""
         model.inbox.showDone = true
         let archive = model.makeInboxGroups().index
-        #expect(archive.ids == ["c:archived"])
+        #expect(archive.ids == ["c:archived", "c:exclusive-old", "c:seat"])
         #expect(archive.withCoFounder.isEmpty)
     }
 
@@ -374,11 +371,11 @@ actor IndexInboxPlugin: InboxTransport {
         Self.press(model, "k")
         #expect(await InboxKeyboardTests.until { model.inbox.open?.id == "a" })
 
-        // Answering moves a conversation under the line; j keeps the order the index had when the reader opened.
-        await plugin.seatWrites("c", text: "Later", at: "2026-12-05T15:00:00Z")
+        // A seat's reply brings x back from Archive to the top; j keeps the order the index had when the reader opened.
+        await plugin.seatWrites("x", text: "Later", at: "2026-12-05T15:00:00Z")
         await model.inbox.refresh(target: "winbox", client: model.inboxClient())
         model.inboxGroups = model.makeInboxGroups()
-        #expect(model.navInboxRows.first == "c:c")
+        #expect(model.navInboxRows.first == "c:x")
         Self.press(model, "j")
         #expect(await InboxKeyboardTests.until { model.inbox.open?.id == "d" })
         Self.press(model, "j")
@@ -451,19 +448,24 @@ actor IndexInboxPlugin: InboxTransport {
         #expect(model.inbox.openQuestion?.id == "b-m-3")
         let before = await plugin.calls.count
 
-        // 2: the answer goes to the plugin with nothing asked first.
+        // 2: the answer goes to the plugin with nothing asked first, the card closes, and the index shows with the
+        // next conversation, a, highlighted.
         Self.press(model, "2")
-        #expect(await InboxKeyboardTests.until { model.inbox.openQuestion == nil })
+        #expect(await InboxKeyboardTests.until { model.inbox.selection == nil })
         let calls = await plugin.calls.dropFirst(before)
-        #expect(calls.map(\.method) == ["answer"])
+        #expect(calls.map(\.method) == ["answer", "close"])
         #expect(calls.first?.input["id"] == "b")
         #expect(calls.first?.input["option"] == .number(2))
         #expect(model.inbox.sends == 1)
+        #expect(model.navMainPage == .inbox)
+        #expect(await InboxKeyboardTests.until { model.keyboard.inboxRow == "c:a" })
 
         // With no question open, a number sends nothing.
+        await Self.open(model, "a")
+        let opened = await plugin.calls.count
         Self.press(model, "1")
         try? await Task.sleep(for: .milliseconds(100))
-        #expect(await plugin.calls.count == before + 1)
+        #expect(await plugin.calls.count == opened)
         // In the index a number is not a key.
         #expect(NavKeys.action(Self.key("1"), mode: .nav, pane: .main, main: .inbox) == nil)
     }

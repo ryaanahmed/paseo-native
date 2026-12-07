@@ -76,7 +76,7 @@ import Testing
     }
 
     func newMessage() async throws {
-        // The new message form: To, subject, text box, Discuss, round again; ⌘N returns to To.
+        // The new message form: To, subject, text box, round again; ⌘N returns to To.
         let model = AppModel(testHosts: [])
         // Drafts outlive a run: start from an empty form.
         model.inbox.drafts.setNewMessage(InboxNewMessageDraft())
@@ -96,16 +96,16 @@ import Testing
         await Self.press(window, "m", keyCode: 46)
         #expect(await Self.until { editor.string == "m" })
 
-        // Tab leaves the text box without typing a tab: Discuss (Send is disabled without a seat), To, and round to
-        // the subject again.
+        // Tab leaves the text box without typing a tab: To (Send is disabled without a seat), and round to the
+        // subject again.
         await Self.tab(window)
         #expect(await Self.until { window.firstResponder === view })
         #expect(editor.string == "m")
-        for _ in 0..<2 { await Self.tab(window) }
+        await Self.tab(window)
         #expect(await Self.until(inSubject))
 
-        // Shift+Tab walks back: To, Discuss, the text box.
-        for _ in 0..<3 { await Self.tab(window, backward: true) }
+        // Shift+Tab walks back: To, the text box.
+        for _ in 0..<2 { await Self.tab(window, backward: true) }
         #expect(await Self.until { window.firstResponder === editor })
         #expect(editor.string == "m")
 
@@ -114,7 +114,7 @@ import Testing
         #expect(await Self.until { window.firstResponder === view })
     }
 
-    /// A card: its answers, the text box, Discuss and Archive.
+    /// A card: its answers, the text box and Archive.
     func card() async throws {
         let model = AppModel(testHosts: [])
         model.inbox.drafts.setReply("", for: "w-7")
@@ -134,15 +134,12 @@ import Testing
         for _ in 0..<3 { await Self.tab(window) }
         #expect(await Self.until { window.firstResponder === editor })
 
-        // Tab past the text box (Send is disabled with no text) to Discuss and Archive; walking them opens nothing.
+        // Tab past the text box (Send is disabled with no text) to Archive; reaching it closes nothing.
         await Self.tab(window)
         #expect(await Self.until { window.firstResponder === view })
-        await Self.tab(window)
-        #expect(model.inbox.discussing == nil)
         #expect(model.inbox.selection == .conversation("w-7"))
 
-        // Shift+Tab back past Discuss returns to the text box, with no tab typed into it.
-        await Self.tab(window, backward: true)
+        // Shift+Tab back returns to the text box, with no tab typed into it.
         await Self.tab(window, backward: true)
         #expect(await Self.until { window.firstResponder === editor })
         #expect(editor.string.isEmpty)
