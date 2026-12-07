@@ -303,15 +303,7 @@ private struct SeatProgressLineView: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            HStack(spacing: 0) {
-                Rectangle().fill(Theme.dotSuccess).frame(width: line.bar.onMain)
-                Rectangle().fill(Theme.dotWarning).frame(width: line.bar.atGate)
-                Rectangle().fill(Theme.dotRunning).frame(width: line.bar.running)
-                Rectangle().fill(Theme.borderAccent.opacity(0.5)).frame(width: line.bar.notStarted)
-            }
-            .frame(width: SeatsPage.barWidth, height: 4)
-            .clipShape(Capsule())
-            .accessibilityHidden(true)
+            SeatProgressBarView(bar: line.bar)
             Text(line.text).font(.ui(size: 12)).foregroundStyle(Theme.muted).monospacedDigit().lineLimit(1)
         }
     }
