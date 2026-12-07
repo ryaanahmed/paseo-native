@@ -175,8 +175,16 @@ struct TimelineHold: Equatable {
     func isItemVisible(_ id: String, in documentY: Range<CGFloat>?) -> Bool {
         guard let frame = frames[id], !frame.isEmpty else { return false }
         if let documentY {
-            guard !documentY.isEmpty, let top = documentTops[id] else { return false }
-            return top < documentY.upperBound && top + frame.height > documentY.lowerBound
+            guard !documentY.isEmpty else { return false }
+            if let top = documentTops[id] {
+                return top < documentY.upperBound && top + frame.height > documentY.lowerBound
+            }
+
+            // The viewport frame can return before the document-top report, which only
+            // fires when the row's document position changes. Use the frame if SwiftUI
+            // and AppKit agree on the visible range.
+            guard abs(documentY.lowerBound - offset) <= 1,
+                  abs(documentY.upperBound - (offset + height)) <= 1 else { return false }
         }
         return height > 0 && frame.minY < height && frame.maxY > 0
     }

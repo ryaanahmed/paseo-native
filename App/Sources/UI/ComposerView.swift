@@ -1098,17 +1098,32 @@ struct ThinkingMenu: View {
     }
 }
 
-/// Presses of the composer's 「⌄」 chip, for the session view that owns the timeline. Made once per
-/// session view, so the environment value carrying it keeps its identity: the composer's chips row
-/// changes when the chip appears or disappears, not on every pass of the session's body.
+/// Return-to-bottom requests from the chip and keyboard, owned by the session view.
 @Observable @MainActor final class ScrollToBottomRequests {
     private(set) var count = 0
     func request() { count += 1 }
 }
 
+#if os(iOS)
 extension EnvironmentValues {
     /// Set while the timeline is scrolled up: the composer shows a 「⌄」 chip at the right of its chips row.
     @Entry var scrollToBottom: ScrollToBottomRequests? = nil
+}
+#endif
+
+struct ReturnToBottomChip: View {
+    let requests: ScrollToBottomRequests
+
+    var body: some View {
+        Button { requests.request() } label: {
+            Chip { Image(systemName: "chevron.down") }
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .help("滚动到底部")
+        .accessibilityLabel("滚动到底部")
+        .transition(.opacity)
+    }
 }
 
 /// True inside the iPhone「会话设置」sheet: the composer controls render as settings rows instead of capsules.
@@ -1272,7 +1287,9 @@ struct ComposerShell<Chips: View, Controls: View, Trailing: View>: View {
         }
         return true
     }
+    #if os(iOS)
     @Environment(\.scrollToBottom) private var scrollToBottom
+    #endif
 
     private var menuSections: [[ComposerMenuItem]] {
         #if os(iOS)
@@ -1322,13 +1339,11 @@ struct ComposerShell<Chips: View, Controls: View, Trailing: View>: View {
                 }
                 HStack(spacing: 8) {
                     ScrollView(.horizontal, showsIndicators: false) { HStack(spacing: 8) { chips }.padding(.vertical, 2) }
+                    #if os(iOS)
                     if let scrollToBottom {
-                        Button { scrollToBottom.request() } label: { Chip { Image(systemName: "chevron.down") } }
-                            .buttonStyle(.plain)
-                            .help("滚动到底部")
-                            .accessibilityLabel("滚动到底部")
-                            .transition(.opacity)
+                        ReturnToBottomChip(requests: scrollToBottom)
                     }
+                    #endif
                 }
                 VStack(alignment: .leading, spacing: 4) {
                     if !images.isEmpty { AttachmentTray(images: $images) }

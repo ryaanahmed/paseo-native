@@ -172,6 +172,16 @@ final class MainThreadWatchdog: @unchecked Sendable {
         /// Points above the bottom, 0 at the bottom.
         var gap: CGFloat { fixture.distanceFromBottom - bottom }
 
+        func reachedTail(of marker: String) -> Bool {
+            guard let scroll = fixture.scroll, let reply = fixture.visibleReply(marker) else { return false }
+            let clip = scroll.contentView
+            let visibleTop = clip.bounds.minY + scroll.contentInsets.top
+            let visibleBottom = clip.bounds.maxY - scroll.contentInsets.bottom
+            let replyBottom = reply.convert(reply.bounds, to: clip).maxY
+            let endGap = fixture.distanceFromBottom + scroll.contentInsets.bottom
+            return abs(endGap) <= 2 && replyBottom > visibleTop && replyBottom <= visibleBottom + 1
+        }
+
         func step(_ name: String) {
             watchdog.expectNoStall()
             watchdog.enter(name)
@@ -258,11 +268,12 @@ final class MainThreadWatchdog: @unchecked Sendable {
                 await session.fixture.pump(.milliseconds(40))
             }
             await session.fixture.pump()
+            #expect(session.reachedTail(of: "While reading 3."))
             for i in 0..<4 {
                 session.text(String(repeating: "\n\nAfter returning \(i).", count: 4))
                 await session.fixture.pump()
             }
-            #expect(await session.fixture.settle { session.gap < 40 })
+            #expect(await session.fixture.settle { session.reachedTail(of: "After returning 3.") })
             session.report("wheel down")
             #expect(TimelineFollowCounters.scrolls <= 13)
 
@@ -302,7 +313,7 @@ final class MainThreadWatchdog: @unchecked Sendable {
                 session.text(String(repeating: "\n\nAfter the jump \(i).", count: 4))
                 await session.fixture.pump()
             }
-            #expect(await session.fixture.settle { session.gap < 40 })
+            #expect(await session.fixture.settle { session.reachedTail(of: "After the jump 5.") })
             session.report("follow")
             #expect(TimelineFollowCounters.scrolls <= 13)
         }

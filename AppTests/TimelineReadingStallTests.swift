@@ -40,8 +40,7 @@ import Testing
             if turns == 24 { #expect(fixture.display.list().count == 200) }
             await fixture.pump(.milliseconds(400))
 
-            // Measure the first wheel rest separately. Leaving follow can add the composer chip
-            // and change the viewport even when no stream revision arrives.
+            // Measure the first wheel rest separately so it isolates leaving follow from stream revisions.
             watchdog.enter("wheel away from the bottom")
             TimelineFollowCounters.log.removeAll()
             let restMetrics = TimelineScrollMetrics()
