@@ -11,6 +11,21 @@ import Testing
         Seen(offset: offset, contentHeight: content, viewport: 600, minY: minY)
     }
 
+    @Test func clipMovementGivesWayToAScrollOutsideTheLanding() {
+        typealias Clip = TimelineLanding.ClipPosition
+        let before = Clip(offset: 600, end: 9_925)
+        // The restore asked for 1,041. The reader reached 1,200 before its next tick.
+        let reader = Clip(offset: 1_200, end: 10_201)
+        #expect(reader.movedOutsideLanding(from: before, toward: 1_041, following: false))
+        #expect(!before.movedOutsideLanding(from: before, toward: 1_041, following: false))
+        let landed = Clip(offset: 1_041.5, end: 10_201)
+        #expect(!landed.movedOutsideLanding(from: before, toward: 1_041, following: false))
+        let clamped = Clip(offset: 950, end: 950)
+        #expect(!clamped.movedOutsideLanding(from: before, toward: 1_041, following: false))
+        let followed = Clip(offset: 1_100, end: 10_425)
+        #expect(!followed.movedOutsideLanding(from: before, toward: 1_041, following: true))
+    }
+
     @Test func aConsistentFrameCorrectsOnceAndFinishes() {
         var landing = TimelineLanding(top: TimelineLanding.inset)
         #expect(landing.step(seen(1_000, 300)) == .init(action: .scroll(1_284)))

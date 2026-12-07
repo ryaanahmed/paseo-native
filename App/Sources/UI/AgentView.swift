@@ -689,8 +689,8 @@ struct AgentView: View {
             }
             .onScrollPhaseChange { old, phase in
                 if phase == .interacting {
-                    // A jump or a restore gives way to the person's scroll. A window change runs to its
-                    // end (a few ticks): stopping it would leave the read row where the new rows put it.
+                    // A jump or restore gives way at the start of a drag. A window-change hold
+                    // allows an open phase so it can keep the row in place after mounting new rows.
                     if let hold = pendingHold, hold.reason != .windowChange { pendingHold = nil }
                 }
                 switch TimelineUserScroll(from: old, to: phase) {

@@ -88,6 +88,11 @@ struct TimelineFollowGeometry: Equatable {
         #endif
     }
 
+    var landingPosition: TimelineLanding.ClipPosition? {
+        guard let visible = visibleDocumentY, !visible.isEmpty, let gap = distanceFromBottom else { return nil }
+        return TimelineLanding.ClipPosition(offset: visible.lowerBound, end: max(0, visible.lowerBound + gap))
+    }
+
     /// Moves the clip view to the end of the document. Used only when SwiftUI's geometry already
     /// reads the bottom: a SwiftUI scroll to where SwiftUI believes the list is changes nothing, and
     /// this puts AppKit where SwiftUI believes it is, so the two agree again.
