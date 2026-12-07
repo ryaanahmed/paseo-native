@@ -1,0 +1,140 @@
+import PaseoKit
+import SwiftUI
+
+/// A link in a message: a file path opens as a file tab on the inbox's host; anything else goes to the system.
+@MainActor final class InboxLinks {
+    let action: OpenURLAction
+
+    init(model: AppModel) {
+        action = OpenURLAction { [weak model] url in
+            model?.openInboxLink(url) == true ? .handled : .systemAction
+        }
+    }
+}
+
+struct InboxIndexRowContent: View {
+    let row: InboxIndexRow
+    let status: InboxSeatStatus?
+    let draft: Bool
+
+    @ViewBuilder var body: some View {
+        switch row.item {
+        case .conversation(let c):
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 8) {
+                    Text(c.subject).font(.ui(size: 13)).lineLimit(1)
+                    Spacer(minLength: 8)
+                    if draft { Text("draft").font(.ui(size: 11)).foregroundStyle(Theme.accent) }
+                    if let at = c.updatedAt { InboxTime(date: at).font(.ui(size: 11)).foregroundStyle(Theme.muted) }
+                }
+                HStack(spacing: 6) {
+                    Text(c.seat)
+                    if let status {
+                        Text(verbatim: "·")
+                        Text(seatStatusText(status))
+                    } else if !c.snippet.isEmpty {
+                        Text(verbatim: "·")
+                        Text(c.snippet)
+                    }
+                }
+                .font(.ui(size: 11)).foregroundStyle(Theme.muted).lineLimit(1)
+            }
+        case .prompt(let p):
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 8) {
+                    Image(systemName: "questionmark.bubble").font(.ui(size: 11)).foregroundStyle(Theme.dotWarning)
+                    Text(p.sessionTitle).font(.ui(size: 13)).lineLimit(1)
+                    Spacer(minLength: 8)
+                    Text(p.hostLabel).font(.ui(size: 11)).foregroundStyle(Theme.muted).lineLimit(1)
+                }
+                Text(p.count > 1 ? String(localized: "\(p.request) and \(p.count - 1) more", bundle: AppBuild.resources) : p.request)
+                    .font(.ui(size: 11)).foregroundStyle(Theme.muted).lineLimit(1)
+            }
+        case .discussion(let d):
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 8) {
+                    Image(systemName: "bubble.left.and.bubble.right").font(.ui(size: 11))
+                        .foregroundStyle(d.running ? Theme.dotRunning : Theme.muted)
+                    Text(d.title.hasPrefix(SAInbox.discussTitlePrefix) ? String(d.title.dropFirst(SAInbox.discussTitlePrefix.count)) : d.title)
+                        .font(.ui(size: 13)).lineLimit(1)
+                    Spacer(minLength: 8)
+                }
+                if let m = d.model { Text(m).font(.ui(size: 11)).foregroundStyle(Theme.muted).lineLimit(1) }
+            }
+        }
+    }
+}
+
+/// The index's mark column: a dot while the row waits on him, and a card's mark. Each mark keeps its slot, so the
+/// rows' text lines up whichever marks they carry.
+struct InboxMarks: View {
+    let waitingOnYou: Bool
+    let card: Bool
+
+    var body: some View {
+        HStack(spacing: 2) {
+            slot(waitingOnYou) {
+                Image(systemName: "circle.fill").font(.ui(size: 7)).foregroundStyle(Theme.accent)
+                    .help("Waiting on you").accessibilityLabel("Waiting on you")
+            }
+            .frame(width: 12)
+            slot(card) {
+                Image(systemName: "list.bullet.rectangle").font(.ui(size: 10)).foregroundStyle(Theme.muted)
+                    .help("A decision card").accessibilityLabel("Card")
+            }
+            .frame(width: 14)
+        }
+        .frame(width: 30, height: 16, alignment: .leading)
+    }
+
+    @ViewBuilder private func slot(_ shown: Bool, @ViewBuilder _ mark: () -> some View) -> some View {
+        if shown { mark() } else { Color.clear }
+    }
+}
+
+func seatStatusText(_ status: InboxSeatStatus) -> String {
+    switch status {
+    case .midTurn: String(localized: "mid-turn, delivers when it ends", bundle: AppBuild.resources)
+    case .idle: String(localized: "idle", bundle: AppBuild.resources)
+    }
+}
+
+/// Today's messages show the time; older ones the date.
+struct InboxTime: View {
+    let date: Date
+
+    var body: some View {
+        if Calendar.current.isDateInToday(date) {
+            Text(date, format: .dateTime.hour().minute())
+        } else {
+            Text(date, format: .dateTime.day().month(.abbreviated))
+        }
+    }
+}
+
+/// Under a message of his: "waiting" while the daemon holds it for the seat's turn to end, "seen" and the time
+/// once it entered the seat's session. A message without the field has no mark.
+struct InboxReceiptMark: View {
+    let receipt: InboxReceipt
+
+    var body: some View {
+        HStack(spacing: 4) {
+            switch receipt {
+            case .waiting:
+                Text("waiting")
+            case .seen(let at):
+                Text("seen")
+                InboxTime(date: at)
+            }
+        }
+        .font(.ui(size: 11)).foregroundStyle(Theme.muted)
+        .padding(.horizontal, 4)
+    }
+}
+
+@ViewBuilder func inboxSeatChoices(_ seats: [InboxSeat]) -> some View {
+    Text("Choose a seat").tag("")
+    ForEach(seats) { seat in
+        Text(seat.name).tag(seat.name)
+    }
+}

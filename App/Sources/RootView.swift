@@ -81,9 +81,9 @@ struct RootView: View {
         .sheet(isPresented: $showShortcuts) { ShortcutsHelpView() }
         .task { await runStartupHooks() }
         .task { await model.runRunningAgentRefresh() }
-        #if os(macOS)
         .task { await model.runInboxPolling() }
         .task { await model.runSeatsPolling() }
+        #if os(macOS)
         .task { await model.runWaitingCount() }
         #endif
         .onReceive(NotificationCenter.default.publisher(for: .openSettings)) { _ in showSettings = true }
@@ -264,25 +264,25 @@ struct RootView: View {
         case .overview:
             SessionOverview()
         case .inbox:
-            #if os(macOS)
             if model.inbox.isShown {
+                #if os(macOS)
                 InboxView(model: model).navigationTitle("Inbox")
+                #else
+                MobileInboxView()
+                #endif
             } else {
                 missing
             }
-            #else
-            missing
-            #endif
         case .seats:
-            #if os(macOS)
             if model.inbox.isShown {
+                #if os(macOS)
                 SeatsView().navigationTitle("Seats")
+                #else
+                MobileSeatsView().navigationTitle("Seats")
+                #endif
             } else {
                 missing
             }
-            #else
-            missing
-            #endif
         case nil:
             missing
         }

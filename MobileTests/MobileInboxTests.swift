@@ -1,0 +1,190 @@
+import SwiftUI
+import Testing
+import UIKit
+@testable import PaseoKit
+@testable import PaseoUI
+
+@Suite(.serialized) @MainActor struct MobileInboxTests {
+    @Test func indexSectionsAndCountExcludeArchiveAndCardsForJohn() async throws {
+        let (model, _) = try await fixture()
+        let index = model.makeInboxGroups().index
+        #expect(model.inbox.isShown)
+        #expect(model.inbox.waitingCount == 2)
+        #expect(index.waiting.map(\.conversationId) == ["mobile-card", "older"])
+        #expect(index.onSeats.map(\.conversationId) == ["with-seat"])
+        #expect(index.withCoFounder.map(\.conversationId) == ["with-john"])
+        try await withWindow(NavigationStack { MobileInboxView() }.environment(model)) { view in
+            try await waitForLayout(view) { self.containsScrollView(view) }
+        }
+
+        model.inbox.showDone = true
+        let archive = model.makeInboxGroups().index
+        #expect(archive.waiting.map(\.conversationId) == ["mobile-archived"])
+        #expect(archive.onSeats.isEmpty && archive.withCoFounder.isEmpty)
+        #expect(model.inbox.waitingCount == 2)
+    }
+
+    @Test func openingACardPushesItsReaderAndAnswerSendsTheDetail() async throws {
+        let (model, plugin) = try await fixture()
+        try await withWindow(NavigationStack { MobileInboxView() }.environment(model)) { view in
+            await MobileInboxView.openConversation(model, id: "mobile-card")
+            try await waitForLayout(view) { self.navigationTitle(in: view) == "Choose a release" }
+            let question = try #require(model.inbox.openQuestion)
+            let recommendation = try #require(question.options.last)
+            #expect(MobileInboxMessageView.isRecommended(recommendation, in: question))
+            model.inbox.drafts.setReply("Ship when green", for: "mobile-card")
+            defer { model.inbox.drafts.setReply("", for: "mobile-card") }
+            await MobileInboxMessageView.answer(model, message: question, option: recommendation.n)
+            #expect(await plugin.lastInput("answer") == [
+                "id": "mobile-card", "option": 2, "text": "Ship when green", "delivery": "steer",
+            ])
+            #expect(model.inbox.open?.messages.last?.answer == 2)
+            #expect(model.inbox.openQuestion == nil)
+            #expect(model.inbox.drafts.reply("mobile-card").isEmpty)
+        }
+    }
+
+    @Test func sendingAMultilineReplyReopensAnArchivedConversation() async throws {
+        let (model, plugin) = try await fixture()
+        await MobileInboxView.openConversation(model, id: "mobile-archived")
+        #expect(model.inbox.open?.state == .closed)
+        let reply = "First line\nSecond line"
+        model.inbox.drafts.setReply(reply, for: "mobile-archived")
+        defer { model.inbox.drafts.setReply("", for: "mobile-archived") }
+        let sent = await MobileInboxConversationView.sendReply(model, id: "mobile-archived")
+        #expect(sent)
+        #expect(await plugin.lastInput("send") == ["id": "mobile-archived", "text": .string(reply), "delivery": "steer"])
+        #expect(model.inbox.open?.state == .waitingOnSeat)
+        #expect(model.inbox.open?.messages.last?.text == reply)
+        #expect(model.inbox.drafts.reply("mobile-archived").isEmpty)
+    }
+
+    @Test func seatsListUsesReadoutOrderAndPlanProgress() async throws {
+        let (model, _) = try await fixture()
+        let host = try #require(model.hosts.first)
+        host.agents["build"] = try #require(Agent(["id": "build", "status": "running", "title": "Build"]))
+        host.childSummaries["worker"] = ChildSessionSummary(id: "worker", parentAgentId: "build", status: .running, bucket: .running)
+        await model.seats.refresh(client: model.inboxClient())
+        let page = model.makeSeatsPage()
+        #expect(page.cards.map(\.name) == ["Design", "Build"])
+        let build = try #require(page.cards.last)
+        #expect(build.conversations.map(\.id) == ["older", "mobile-card", "with-seat"])
+        #expect(build.runningWorkers == 1)
+        let plan = try #require(build.plans.first)
+        #expect(plan.name == "release.md")
+        #expect((plan.progress?.total.bar.onMain ?? 0) > 0)
+        #expect((plan.progress?.total.bar.running ?? 0) > 0)
+        try await withWindow(NavigationStack { MobileSeatsView() }.environment(model)) { view in
+            try await waitForLayout(view) { model.seatsPage == page && self.containsScrollView(view) }
+        }
+    }
+
+    private func fixture() async throws -> (AppModel, MobileInboxPlugin) {
+        let model = try SidebarTestFixture.model(projects: 0)
+        // Keep the fixture transport for checking the payload at the same boundary as the real daemon.
+        let plugin = try MobileInboxPlugin()
+        let fixtureClient = InboxClient(transport: plugin)
+        model.inboxClientForTests = fixtureClient
+        await model.inbox.refresh(target: "fixture", client: fixtureClient)
+        return (model, plugin)
+    }
+
+    private func withWindow<V: View>(_ content: V, run: (UIView) async throws -> Void) async throws {
+        let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.frame = scene.screen.bounds
+        let controller = UIHostingController(rootView: content)
+        window.rootViewController = controller
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true; window.rootViewController = nil }
+        controller.view.layoutIfNeeded()
+        await Task.yield()
+        try await run(controller.view)
+    }
+
+    private func waitForLayout(_ view: UIView, _ ready: () -> Bool) async throws {
+        let deadline = ContinuousClock.now + .seconds(3)
+        while !ready() && ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(20))
+            view.layoutIfNeeded()
+        }
+        try #require(ready())
+    }
+
+    private func navigationTitle(in view: UIView) -> String? {
+        if let bar = view as? UINavigationBar { return bar.topItem?.title }
+        return view.subviews.lazy.compactMap { self.navigationTitle(in: $0) }.first
+    }
+
+    private func containsScrollView(_ view: UIView) -> Bool {
+        view is UIScrollView || view.subviews.contains(where: containsScrollView)
+    }
+}
+
+private actor MobileInboxPlugin: InboxTransport {
+    private let list: JSONValue
+    private let seatState: JSONValue
+    private var conversations: [String: [String: JSONValue]]
+    private var inputs: [String: [String: JSONValue]] = [:]
+
+    init() throws {
+        list = try JSONValue.parse("""
+        { "conversations": [
+            { "id": "older", "subject": "Earlier question", "seat": "Build", "state": "waiting_on_you",
+              "updatedAt": "2026-01-01T08:00:00Z" },
+            { "id": "mobile-card", "kind": "card", "subject": "Choose a release", "seat": "Build",
+              "state": "waiting_on_you", "updatedAt": "2026-01-01T09:00:00Z", "snippet": "Which release?" },
+            { "id": "with-seat", "subject": "Next round", "seat": "Build", "state": "waiting_on_seat" },
+            { "id": "with-john", "subject": "Review the release", "seat": "Design", "state": "waiting_on_you",
+              "to": "hanley" },
+            { "id": "mobile-archived", "subject": "Past release", "seat": "Build", "state": "closed" }
+          ], "seats": [{ "name": "Design" }, { "name": "Build" }] }
+        """)
+        seatState = try JSONValue.parse("""
+        { "schema": "seat.state.v1", "seats": [
+            { "seat": "Design", "plans": [] },
+            { "seat": "Build", "agentId": "build", "plans": [{
+                "root": "docs/release.md", "kind": "file", "progress": [
+                  { "file": "docs/release.md", "onMain": 1, "atGate": 0, "running": 2, "notStarted": 3 }
+                ]
+            }] }
+        ] }
+        """)
+        let card = try JSONValue.parse("""
+        { "id": "mobile-card", "kind": "card", "subject": "Choose a release", "seat": "Build", "state": "waiting_on_you",
+          "messages": [{ "id": "question", "from": "Build", "text": "**Which release?**",
+                         "options": [{ "n": 1, "text": "Today" }, { "n": 2, "text": "Tomorrow" }],
+                         "recommendation": "2: wait for results." }] }
+        """)
+        let archived = try JSONValue.parse("""
+        { "id": "mobile-archived", "subject": "Past release", "seat": "Build", "state": "closed",
+          "messages": [{ "id": "initial", "from": "Build", "text": "The previous release passed." }] }
+        """)
+        conversations = ["mobile-card": card.objectValue ?? [:], "mobile-archived": archived.objectValue ?? [:]]
+    }
+
+    func lastInput(_ method: String) -> [String: JSONValue]? { inputs[method] }
+
+    func invoke(_ method: String, _ input: [String: JSONValue]) async throws -> JSONValue {
+        inputs[method] = input
+        if method == "list" { return list }
+        if method == "seat_state" { return seatState }
+        guard let id = input["id"]?.stringValue, var record = conversations[id] else {
+            throw InboxError.invalidResponse(method)
+        }
+        switch method {
+        case "get":
+            return .object(record)
+        case "answer", "send":
+            var message: [String: JSONValue] = ["id": "sent", "from": .string(SAInbox.ownerSender)]
+            message["text"] = input["text"]
+            message["answer"] = input["option"]
+            record["state"] = method == "answer" ? "closed" : "waiting_on_seat"
+            record["messages"] = .array((record["messages"]?.arrayValue ?? []) + [.object(message)])
+            conversations[id] = record
+            return .object(record)
+        default:
+            throw InboxError.invalidResponse(method)
+        }
+    }
+}

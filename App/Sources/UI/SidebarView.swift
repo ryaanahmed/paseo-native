@@ -92,13 +92,11 @@ struct SidebarView: View {
                 SidebarFilterLine(hidden: content.hidden)
                 #endif
 
-                #if os(macOS)
                 // The Inbox and Seats lead the Strength Architect project; above the projects while no group holds the seats.
                 if model.inbox.isShown && !groups.contains(where: \.holdsSeats) {
                     inboxRow
                     seatsRow
                 }
-                #endif
 
                 if model.hosts.isEmpty {
                     emptyState
@@ -114,13 +112,11 @@ struct SidebarView: View {
                     // Let the outer stack lay out individual workspace rows even when a project is large.
                     let isCollapsed = collapsed.contains(group.id) && model.search.isEmpty
                     Section {
-                        #if os(macOS)
                         // Shown even while the project is collapsed: they are how he reaches the seats.
                         if group.holdsSeats && model.inbox.isShown {
                             inboxRow
                             seatsRow
                         }
-                        #endif
                         groupRows(group, auto: auto, kids: kids, activities: activities, shortcuts: shortcuts,
                                   newSessionTargets: sessionTargets(group, in: content), isCollapsed: isCollapsed)
                     } header: {
@@ -288,10 +284,13 @@ struct SidebarView: View {
         .padding(.trailing, 10)
     }
 
-    #if os(macOS)
     /// The inbox, at the head of the Strength Architect project, with the count of conversations waiting on him.
     private var inboxRow: some View {
+        #if os(iOS)
+        let selected = UIDevice.current.userInterfaceIdiom != .phone && model.destination == .inbox
+        #else
         let selected = model.destination == .inbox
+        #endif
         let count = model.inbox.waitingCount
         return Button { model.openInbox() } label: {
             HStack(spacing: 8) {
@@ -305,7 +304,7 @@ struct SidebarView: View {
                 }
             }
             .foregroundStyle(Theme.foreground)
-            .padding(.horizontal, 10).frame(height: 30)
+            .padding(.horizontal, 10).frame(height: inboxNavigationRowHeight)
             .background(selected ? Theme.selection : .clear, in: RoundedRectangle(cornerRadius: 7))
             .contentShape(Rectangle())
         }
@@ -316,7 +315,11 @@ struct SidebarView: View {
 
     /// The seats' page, under the inbox and shown with it.
     private var seatsRow: some View {
+        #if os(iOS)
+        let selected = UIDevice.current.userInterfaceIdiom != .phone && model.destination == .seats
+        #else
         let selected = model.destination == .seats
+        #endif
         return Button { model.openSeats() } label: {
             HStack(spacing: 8) {
                 Image(systemName: "person.3").font(.ui(size: 12)).frame(width: 18)
@@ -324,7 +327,7 @@ struct SidebarView: View {
                 Spacer()
             }
             .foregroundStyle(Theme.foreground)
-            .padding(.horizontal, 10).frame(height: 30)
+            .padding(.horizontal, 10).frame(height: inboxNavigationRowHeight)
             .background(selected ? Theme.selection : .clear, in: RoundedRectangle(cornerRadius: 7))
             .contentShape(Rectangle())
         }
@@ -332,7 +335,14 @@ struct SidebarView: View {
         .padding(.horizontal, 8).padding(.bottom, 2)
         .help("Seats: what each seat is doing, its open conversations and its plans")
     }
-    #endif
+
+    private var inboxNavigationRowHeight: CGFloat {
+        #if os(iOS)
+        44
+        #else
+        30
+        #endif
+    }
 
     /// History, schedules and the overview as icons beside the filter.
     private func navIcon(_ icon: String, _ title: String, _ destination: Destination) -> some View {
