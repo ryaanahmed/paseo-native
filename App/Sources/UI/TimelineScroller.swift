@@ -17,6 +17,9 @@ struct TimelineScrollRequests {
     @Binding var pendingHold: TimelineHold?
     /// Moves asked for from the keyboard: by a distance, or to the top.
     var keyScrolls: TimelineKeyScrolls? = nil
+    /// Called once per key scroll, after the scroll is issued. A key scroll opens no scroll phase, so
+    /// the session view schedules here the rest check a wheel scroll's end schedules.
+    var keyScrolled: (@MainActor () -> Void)? = nil
 }
 
 /// Scrolls the keyboard asks of one session's timeline. Made once per session view and observed by its scroller,
@@ -241,5 +244,6 @@ extension TimelineScroller {
         #endif
         StallRecorder.shared.programmaticScroll()
         if keys.move == .top { position.scrollTo(edge: .top) } else { position.scrollTo(y: target) }
+        requests.keyScrolled?()
     }
 }

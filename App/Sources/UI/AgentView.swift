@@ -190,7 +190,8 @@ struct AgentView: View {
         }
     }
 
-    /// Runs the edge check 64 ms after a scroll the person made comes to rest; a new scroll cancels it.
+    /// Runs the edge check 64 ms after a scroll the person made comes to rest, by the wheel or a key;
+    /// a new scroll cancels it.
     private func scheduleEdgeCheck() {
         viewport.restCheck?.cancel()
         viewport.restCheck = Task {
@@ -562,7 +563,8 @@ struct AgentView: View {
                                           detail: detail, separateReasoning: autoExpandReasoning, scope: reader?.cacheScope)
         let scrollRequests = TimelineScrollRequests(
             following: $atBottom, followEnabled: followEnabled, bottomJumps: bottomJumps,
-            revision: displayedTimeline?.revision, latestID: items.last?.id, pendingHold: $pendingHold, keyScrolls: keyScrolls)
+            revision: displayedTimeline?.revision, latestID: items.last?.id, pendingHold: $pendingHold, keyScrolls: keyScrolls,
+            keyScrolled: scheduleEdgeCheck)
         return VStack(spacing: 0) {
             TimelineScroller(initialPosition: initialScrollPosition, requests: scrollRequests, viewport: viewport,
                              mountedRange: mountedRange) {

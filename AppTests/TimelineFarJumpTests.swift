@@ -139,7 +139,7 @@ import Testing
                         displayRows: metrics.count(of: "displayRows"))
         }
 
-        /// One wheel step and the 400 ms after it, in which the rest check may extend the window.
+        /// One wheel step or key scroll and the 400 ms after it, in which the rest check may extend the window.
         struct Rest {
             var before: Range<Int>
             var after: Range<Int>
@@ -157,16 +157,24 @@ import Testing
         }
 
         func wheelToRest(_ points: Int32) async -> Rest {
+            await toRest("wheel \(points)") { fixture.wheel(points) }
+        }
+
+        func keyToRest(_ move: TimelineKeyScrolls.Move) async -> Rest {
+            await toRest("key \(move)") { fixture.keyScroll(move) }
+        }
+
+        private func toRest(_ name: String, _ scroll: () -> Void) async -> Rest {
             watchdog.expectNoStall()
-            watchdog.enter("wheel \(points)")
+            watchdog.enter(name)
             let before = fixture.display.mountedRange
             let first = window
             TimelineFollowCounters.scrolls = 0
             fixture.resetHold()
-            fixture.wheel(points)
+            scroll()
             var read = readReply()
-            // One pass per iteration; the read is taken only while the window is the one the wheel
-            // step started in, so it is the position before any extension.
+            // One pass per iteration; the read is taken only while the window is the one the scroll
+            // started in, so it is the position before any extension.
             for _ in 0..<40 {
                 await fixture.pump(.milliseconds(10))
                 if window == first { read = readReply() }
@@ -438,6 +446,43 @@ import Testing
             }
             #expect(extensions == 6, "\(extensions) extensions in \(steps) wheel steps")
             #expect(!s.window.attached)
+        }
+    }
+
+    /// After a far jump, `g` scrolls to the top of the mounted window. It moves by the keyboard, with no
+    /// scroll phase, and its rest extends the window by `page` items above as a wheel rest does, with
+    /// the reply being read within 2 points of where it was. A key scroll to the window's bottom
+    /// extends it below the same way.
+    @Test func keyScrollsAtTheWindowsEdgesExtendIt() async throws {
+        try await withTimelineDetail(.full) {
+            let s = try await Session(turns: 6_000)
+            defer { s.close() }
+            let target = s.target(back: 2_500)
+            #expect(await s.measure("jump", { s.fixture.jump(to: target.id) }, until: { s.landed(target.marker) }).done)
+
+            for press in 1...3 {
+                let rest = await s.keyToRest(.top)
+                let moved = rest.moved
+                print("FARJUMP key top press=\(press) \(rest.before)->\(rest.after) scrolls=\(rest.scrolls) hold=\(rest.hold) read=\(rest.read.map { Int($0.top) } ?? -1) moved=\(moved.map { String(format: "%.1f", $0) } ?? "gone")")
+                #expect(rest.after.lowerBound == max(0, rest.before.lowerBound - TimelineWindow.page),
+                        "press \(press): \(rest.before) -> \(rest.after), log \(TimelineFollowCounters.log.suffix(12))")
+                #expect(rest.after.upperBound <= rest.before.upperBound, "press \(press)")
+                #expect(rest.after.count <= TimelineWindow.cap, "press \(press)")
+                #expect(moved.map { $0 < 2 } ?? false, "press \(press): the read reply moved")
+            }
+
+            var extended: Session.Rest?
+            var presses = 0
+            while extended == nil && presses < 20 {
+                presses += 1
+                let rest = await s.keyToRest(.points(100_000))
+                if rest.extended { extended = rest }
+            }
+            let rest = try #require(extended, "a key scroll to the window's bottom extends it within \(presses) presses")
+            print("FARJUMP key down presses=\(presses) \(rest.before)->\(rest.after) moved=\(rest.moved.map { String(format: "%.1f", $0) } ?? "gone")")
+            #expect(rest.after.upperBound == rest.before.upperBound + TimelineWindow.page || s.window.attached)
+            #expect(rest.after.count <= TimelineWindow.cap)
+            #expect(rest.moved.map { $0 < 2 } ?? false, "the read reply moved")
         }
     }
 
