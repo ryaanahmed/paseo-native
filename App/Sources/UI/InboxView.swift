@@ -744,17 +744,17 @@ private struct InboxColumn: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .frame(maxWidth: Theme.inboxColumnWidth, alignment: .leading)
+            .frame(maxWidth: Theme.chatMaxWidth, alignment: .leading)
             .modifier(InboxColumnProbe(target: probe))
-            .padding(.horizontal, 20)
+            .padding(.horizontal, 16)
             .frame(maxWidth: .infinity)
     }
 }
 
-/// Records column content and reply box frames in the same coordinates during offscreen layout tests.
+/// Records column, message text and reply box frames during offscreen layout tests.
 struct InboxColumnProbe: ViewModifier {
     enum Target: Hashable {
-        case indexRow(String), message(String), replyBox
+        case indexRow(String), message(String), messageText(String), replyBox
     }
 
     let target: Target?
@@ -791,13 +791,18 @@ private struct InboxMessageView: View {
 
     var body: some View {
         if !message.options.isEmpty {
-            content.frame(maxWidth: .infinity, alignment: .leading)
+            content
+                .padding(.horizontal, 4)
+                .frame(maxWidth: .infinity, alignment: .leading)
         } else {
             // The bubble fits its text and leaves at least 80 points open on the far side.
             let mine = message.isFromOwner
             VStack(alignment: mine ? .trailing : .leading, spacing: 3) {
                 content
-                    .padding(.horizontal, 12).padding(.vertical, 9)
+                    // A seat's text starts at the session timeline's 4-point row inset.
+                    .padding(.leading, mine ? 12 : 4)
+                    .padding(.trailing, 12)
+                    .padding(.vertical, 9)
                     .background(mine ? Theme.surface2 : Theme.surface1, in: RoundedRectangle(cornerRadius: 12))
                 if mine, let receipt = message.receipt { InboxReceiptMark(receipt: receipt) }
             }
@@ -819,6 +824,7 @@ private struct InboxMessageView: View {
             if !message.text.isEmpty {
                 Text(text ?? AttributedString(message.text)).font(.ui(size: Theme.content)).textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
+                    .modifier(InboxColumnProbe(target: .messageText(message.id)))
             }
             if !message.options.isEmpty {
                 VStack(alignment: .leading, spacing: 5) {
