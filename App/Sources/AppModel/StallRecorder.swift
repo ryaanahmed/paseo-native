@@ -89,6 +89,13 @@ final class StallRecorder: Sendable {
         state.withLock { $0.crumb.count(counter, value: value) }
     }
 
+    #if DEBUG
+    /// Read the viewport samples from tests without starting the app's shared heartbeat.
+    func viewportHeightSample() -> (writes: Int, heights: [Double]) {
+        state.withLock { ($0.crumb.counts.viewportHeightWrites, $0.crumb.viewportHeights) }
+    }
+    #endif
+
     /// The timeline issued a scroll: counted, and the last action.
     func programmaticScroll() {
         let now = clock.now

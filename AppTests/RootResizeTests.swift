@@ -1,0 +1,332 @@
+import AppKit
+import Darwin
+import SwiftUI
+import Testing
+@testable import PaseoKit
+@testable import PaseoUI
+
+@Suite(.serialized) @MainActor struct RootResizeTests {
+    enum Page: String, CaseIterable {
+        case session, workspaceSession, inboxIndex, inboxReader
+    }
+
+    @Test(arguments: Page.allCases) func resizeRoot(page: Page) async throws {
+        let model = try SidebarTestFixture.model(projects: 22)
+        let host = try #require(model.hosts.first)
+        let session = try #require(host.agent("p0-w0-s0"))
+        let ref = AgentRef(serverId: host.id, agentId: session.id)
+        let table = studyTable(columns: 6, rows: 24)
+        let prose = String(repeating: "The reader checks each module and records its result in the report. ", count: 32)
+        let reply = "## Inspection\n\n" + prose + "\n\n" + table + "\n\n" + prose
+        let readerID = "resize-reader"
+
+        switch page {
+        case .session, .workspaceSession:
+            if page == .workspaceSession {
+                let id = try #require(session.workspaceId)
+                host.workspaces[id] = try #require(Workspace(
+                    ["id": .string(id), "projectId": "resize-project", "projectDisplayName": "Resize fixture",
+                     "projectKind": "git", "projectRootPath": .string(session.cwd),
+                     "workspaceDirectory": .string(session.cwd)]))
+            }
+            seedTimeline(for: session.id, in: host, reply: reply, prose: prose)
+            model.open(ref)
+            try #require((model.currentWorkspace != nil) == (page == .workspaceSession))
+        case .inboxIndex, .inboxReader:
+            var reader = InboxNavigationTests.conversation(readerID, "waiting_on_you", "12:00")
+            reader.messages = (0..<19).map { i in
+                ["id": .string("resize-message-\(i)"), "from": "Engine", "text": .string(reply)]
+            }
+            let plugin = IndexInboxPlugin([reader] + (0..<18).map {
+                InboxNavigationTests.conversation("resize-\($0)", "waiting_on_you", "11:00", snippet: prose)
+            })
+            model.inboxClientForTests = InboxClient(transport: plugin)
+            // Keep the fixture's snapshot while the root's regular inbox poll task is mounted.
+            await model.inbox.refresh(target: host.id, client: model.inboxClient(), now: Date().addingTimeInterval(3600))
+            model.inboxGroups = model.makeInboxGroups()
+            model.destination = .inbox
+            if page == .inboxReader { await model.inbox.select(readerID, client: model.inboxClient()) }
+        }
+
+        TimelineFollowCounters.geometry = TimelineFollowGeometry(offset: 0, height: 0, viewport: 0)
+        let mount = ResizeWindow(model: model, page: page)
+        defer { mount.close() }
+        try #require(await mount.until { mount.sidebarShown && mount.window.toolbar != nil })
+        switch page {
+        case .session, .workspaceSession:
+            try #require(await mount.until { !tableViews(in: mount.host).isEmpty })
+            if page == .session {
+                let target = try #require(model.keyboard.timeline(ref))
+                try await mount.resizeAroundReturnChip(target) {
+                    let result = host.timelines[session.id]?.applyStream(
+                        ["epoch": "resize", "seq": 79, "event": ["type": "timeline", "item": [
+                            "type": "assistant_message", "messageId": "resize-reply-79", "text": "The full report is ready."
+                        ]]])
+                    #expect(result == .applied)
+                }
+            } else {
+                try await moveAwayFromBottom(mount, model: model, ref: ref)
+            }
+            let display = model.sessionDisplayCaches.cache(for: ref)
+            let count = page == .session ? 80 : 79
+            try #require(display.list().count == count)
+            let reading = model.readingState(for: ref)
+            let first = page == .session ? 0 : 13
+            reading.window = TimelineWindow(firstID: display.list().id(first), count: nil)
+            try #require(await mount.until { display.mountedRange == first..<count })
+            mount.recorder.noteTimeline(session: session.id, displayItems: display.list().count,
+                                        mountedRange: display.mountedRange, followingBottom: false)
+        case .inboxIndex:
+            try #require(await mount.until { InboxKeyboardTests.find(NSTextField.self, in: mount.host) != nil })
+            try #require(model.inboxGroups.index.rows.count == 19)
+        case .inboxReader:
+            try #require(await mount.until { InboxRowProbe.frames["resize-message-18"] != nil })
+            try #require(model.inbox.open?.messages.count == 19)
+        }
+        try await mount.sweep()
+    }
+
+    private func seedTimeline(for id: String, in host: HostStore, reply: String, prose: String) {
+        var timeline = AgentTimeline()
+        let entries: [JSONValue] = (0..<79).map { i in
+            let seq = JSONValue.number(Double(i))
+            let text: String
+            let type: String
+            if i.isMultiple(of: 2) {
+                type = "assistant_message"
+                text = switch i % 8 {
+                case 6: "Result \(i)\n\n" + reply
+                case 4: prose
+                default: "The selected tests passed."
+                }
+            } else {
+                type = "user_message"
+                text = "Review the next module."
+            }
+            let item: JSONValue = ["type": .string(type), "messageId": .string("resize-\(i)"), "text": .string(text)]
+            return ["seqStart": seq, "seqEnd": seq, "item": item]
+        }
+        timeline.applyPage(["direction": "tail", "epoch": "resize", "entries": .array(entries),
+                            "startCursor": ["seq": 0], "endCursor": ["seq": 78]])
+        host.timelines[id] = timeline
+    }
+
+    private func moveAwayFromBottom(_ mount: ResizeWindow, model: AppModel, ref: AgentRef) async throws {
+        try #require(await mount.until {
+            let geometry = TimelineFollowCounters.geometry
+            return geometry.viewport > 0 && geometry.height > geometry.viewport + 1000
+        })
+        let keys = try #require(model.keyboard.timeline(ref)?.scrolls)
+        let previousScrolls = TimelineFollowCounters.scrolls
+        // Use the app's keyboard scroll path so the offscreen window does not need wheel focus.
+        keys.request(.top)
+        try #require(await mount.until {
+            TimelineFollowCounters.scrolls > previousScrolls
+                && !TimelineFollowCounters.geometry.nearBottom
+        }, "Geometry: \(TimelineFollowCounters.geometry), key scrolls: \(TimelineFollowCounters.scrolls - previousScrolls)")
+    }
+}
+
+@MainActor private final class ResizeWindow {
+    private let chrome: ChromeWindow
+    var window: NSWindow { chrome.window }
+    var host: NSHostingView<AnyView> { chrome.hosting }
+    let recorder: StallRecorder
+    private let page: RootResizeTests.Page
+    private let watchdog = MainThreadWatchdog(limit: .seconds(1))
+    private let limit: Duration = .seconds(1)
+    private let clock = SuspendingClock()
+    private var longestHold: Duration = .zero
+    private var longestHoldCPU: Double = 0
+    private var longestStep = ""
+    private var mostComposerProposals = 0
+    private var mostComposerLayouts = 0
+    private var mostComposerStep = ""
+
+    init(model: AppModel, page: RootResizeTests.Page) {
+        self.page = page
+        let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        recorder = StallRecorder(directory: directory, tick: .milliseconds(25), heartbeatInterval: .milliseconds(25),
+                                 reportTimes: [.seconds(1), .seconds(5), .seconds(10), .seconds(20), .seconds(30)])
+        recorder.noteDestination(model.destination)
+        recorder.start()
+        chrome = ChromeWindow(model, dark: false, stallRecorder: recorder)
+    }
+
+    var sidebarShown: Bool {
+        func hasSidebar(_ view: NSView) -> Bool {
+            if let anchor = view as? NavPaneAnchor.AnchorView, anchor.pane == .sidebar { return true }
+            return view.subviews.contains { hasSidebar($0) }
+        }
+        return hasSidebar(host)
+    }
+
+    func close() {
+        defer { watchdog.stop() }
+        chrome.close()
+        recorder.stop()
+        if let text = try? String(contentsOf: recorder.file, encoding: .utf8) {
+            print("RESIZE recorder \(text)")
+        }
+        try? FileManager.default.removeItem(at: recorder.directory)
+    }
+
+    /// Measure synchronous resize/layout and the deferred work before the next main-actor turn.
+    func pass(_ step: String = "settle", pause: Duration = .milliseconds(10), action: () -> Void = {}) async {
+        let composerBefore = ComposerTextMeasurement.calls
+        let layoutsBefore = ComposerTextMeasurement.layouts
+        let cpu = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)
+        let start = clock.now
+        action()
+        chrome.frameView.layoutSubtreeIfNeeded()
+        let end = clock.now
+        try? await Task.sleep(for: pause, tolerance: .zero, clock: clock)
+        let hold = max(start.duration(to: end), end.duration(to: clock.now) - pause)
+        let composerCalls = ComposerTextMeasurement.calls - composerBefore
+        if composerCalls > mostComposerProposals {
+            mostComposerProposals = composerCalls
+            mostComposerStep = step
+        }
+        mostComposerLayouts = max(mostComposerLayouts, ComposerTextMeasurement.layouts - layoutsBefore)
+        if hold > longestHold {
+            longestHold = hold
+            longestHoldCPU = Double(clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) - cpu) / 1_000_000
+            longestStep = step
+        }
+    }
+
+    func until(_ ready: () -> Bool) async -> Bool {
+        let deadline = clock.now.advanced(by: .seconds(8))
+        while clock.now < deadline {
+            await pass()
+            if ready() { return true }
+        }
+        return false
+    }
+
+    private func resize(_ width: CGFloat, _ height: CGFloat) async throws {
+        recorder.action(.resize)
+        await pass("\(Int(width))×\(Int(height))") { window.setContentSize(NSSize(width: width, height: height)) }
+        try #require(abs(host.bounds.width - width) < 1 && abs(host.bounds.height - height) < 1,
+                     "Hosting view is \(host.bounds.size) after requesting \(width)×\(height)")
+        try #require(longestHold <= limit, "\(page.rawValue) at \(longestStep): \(longestHold)")
+    }
+
+    /// With an empty chips row, showing the return-to-bottom chip changes the viewport by 24 points.
+    /// Count reports from the recorder so a fast back-and-forth within one main-actor turn still fails.
+    func resizeAroundReturnChip(_ target: TimelineKeyTarget, append: () -> Void) async throws {
+        let setupStalls = watchdog.takeStalls()
+        if !setupStalls.isEmpty { print("RESIZE \(page.rawValue) setup \(setupStalls)") }
+        longestHold = .zero
+        watchdog.enter("following and reading at the same window size")
+        defer { watchdog.expectNoStall() }
+
+        try #require(await until { TimelineFollowCounters.geometry.nearBottom && TimelineFollowCounters.geometry.viewport > 0 })
+        let width: CGFloat = 1153
+        let height = host.bounds.height + (709 - TimelineFollowCounters.geometry.viewport)
+        var writes = StallRecorder.shared.viewportHeightSample().writes
+        try await resize(width, height)
+        try await expectViewport(709, after: "resize while following", since: writes)
+
+        for cycle in 0..<3 {
+            writes = StallRecorder.shared.viewportHeightSample().writes
+            await pass("leave follow") { target.scrolls.request(.points(-48)) }
+            try await expectViewport(685, after: "leave follow", since: writes)
+
+            writes = StallRecorder.shared.viewportHeightSample().writes
+            try await resize(width + 1, height)
+            let observation: Duration = cycle == 2 ? .seconds(16) : .milliseconds(300)
+            try await expectViewport(685, after: "resize with the return chip", since: writes, observation: observation)
+            if cycle == 1 {
+                writes = StallRecorder.shared.viewportHeightSample().writes
+                await pass("reply arrival", action: append)
+                try await expectViewport(685, after: "reply arrival while reading", since: writes)
+            }
+
+            // Keep the chip shown for the subsequent resize sweep.
+            if cycle == 2 { break }
+            writes = StallRecorder.shared.viewportHeightSample().writes
+            await pass("resume follow") { target.bottom.request() }
+            try await expectViewport(709, after: "resume follow", since: writes)
+
+            writes = StallRecorder.shared.viewportHeightSample().writes
+            try await resize(width, height)
+            try await expectViewport(709, after: "resize without the return chip", since: writes)
+        }
+    }
+
+    private func expectViewport(_ expected: CGFloat, after step: String, since writes: Int,
+                                observation: Duration = .milliseconds(300)) async throws {
+        try #require(await until { abs(TimelineFollowCounters.geometry.viewport - expected) < 1 },
+                     "Expected \(expected) after \(step), got \(TimelineFollowCounters.geometry.viewport)")
+        let deadline = clock.now.advanced(by: observation)
+        while clock.now < deadline {
+            await pass(step, pause: .milliseconds(50))
+            try #require(longestHold <= limit, "\(page.rawValue) at \(longestStep): \(longestHold)")
+        }
+        let sample = StallRecorder.shared.viewportHeightSample()
+        let count = sample.writes - writes
+        print("RESIZE viewport \(expected) after \(step), \(count) writes, recent heights \(sample.heights)")
+        #expect(count <= 2, "Viewport kept changing after \(step): \(sample.heights)")
+        #expect(abs(TimelineFollowCounters.geometry.viewport - expected) < 1)
+    }
+
+    func sweep() async throws {
+        let setupStalls = watchdog.takeStalls()
+        if !setupStalls.isEmpty { print("RESIZE \(page.rawValue) setup \(setupStalls)") }
+        longestHold = .zero
+        mostComposerProposals = 0
+        mostComposerLayouts = 0
+        defer {
+            print("RESIZE \(page.rawValue) peak \(longestHold) at \(longestStep), step CPU \(longestHoldCPU) ms")
+            watchdog.expectNoStall()
+        }
+        watchdog.enter("\(page) width and height sweep")
+        if page == .session || page == .workspaceSession {
+            // Match the recorded viewport after the title bar and the composer take their space.
+            let height = host.bounds.height + (709 - TimelineFollowCounters.geometry.viewport)
+            try await resize(host.bounds.width, height)
+            try #require(await until { abs(TimelineFollowCounters.geometry.viewport - 709) < 1 })
+            try await resize(host.bounds.width, height - 24)
+            try #require(await until { abs(TimelineFollowCounters.geometry.viewport - 685) < 1 })
+        }
+        // Cross the reading column's width cap with the sidebar open.
+        let widths: [CGFloat] = [1320, 1160, 1152, 1144, 1100, 904, 1500, 1700, 904, 1320]
+        for width in widths {
+            try await resize(width, 880)
+            try await resize(width, 856)
+        }
+        watchdog.enter("\(page) small-step resize")
+        // Feed the resize steps used during a drag to the offscreen host, without a window-server gesture.
+        do {
+            host.viewWillStartLiveResize()
+            defer { host.viewDidEndLiveResize() }
+            for step in 0..<96 {
+                let delta = step < 48 ? step : 96 - step
+                try await resize(1320 - CGFloat(delta * 6), 880 - CGFloat(delta) / 2)
+            }
+        }
+        watchdog.enter("\(page) sidebar toggle")
+        for shown in [false, true] {
+            await pass("sidebar \(shown ? "expand" : "collapse")") {
+                NotificationCenter.default.post(name: .toggleSidebar, object: nil)
+            }
+            try #require(await until { sidebarShown == shown })
+            try await resize(904, 856)
+            try await resize(1320, 880)
+        }
+        watchdog.enter("\(page) after resize")
+        try await resize(1320, 856)
+        let deadline = clock.now.advanced(by: .seconds(1))
+        while clock.now < deadline {
+            await pass("after resize", pause: .milliseconds(100))
+            try #require(longestHold <= limit, "\(page.rawValue) at \(longestStep): \(longestHold)")
+        }
+        if page == .session || page == .workspaceSession {
+            // One resize formerly sent thousands of finite-width proposals to the native composer.
+            print("RESIZE \(page.rawValue) peak composer proposals \(mostComposerProposals) at \(mostComposerStep), "
+                  + "peak text layouts \(mostComposerLayouts)")
+            #expect(mostComposerProposals <= 512, "\(page.rawValue) at \(mostComposerStep)")
+        }
+    }
+}
