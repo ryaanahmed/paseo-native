@@ -230,7 +230,11 @@ struct HostDetailView: View {
                     LabeledContent("主机名", value: info.hostname ?? "—")
                     LabeledContent("版本", value: info.version ?? "—")
                 }
-                LabeledContent(host.offer.isDirect ? "直连" : "中继", value: host.offer.directEndpoint ?? host.offer.relayEndpoint)
+                if host.isLocalConnection {
+                    LabeledContent("本机连接", value: "127.0.0.1")
+                } else {
+                    LabeledContent(host.offer.isDirect ? "直连" : "中继", value: host.offer.directEndpoint ?? host.offer.relayEndpoint)
+                }
                 LabeledContent("会话 / 工作区", value: "\(host.agents.count) / \(host.workspaces.count)")
                 if host.automaticConnectionPaused {
                     Button("恢复自动连接") { model.setAutomaticConnectionPaused(host: host, false) }

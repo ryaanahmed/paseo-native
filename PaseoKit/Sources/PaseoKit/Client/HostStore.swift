@@ -282,6 +282,9 @@ public final class HostStore: Identifiable {
     @ObservationIgnored private var connectionRun = UUID()
     @ObservationIgnored var reconnectDate: () -> Date = Date.init
     @ObservationIgnored private var skipNextReconnectWait = false
+    /// Observe the connection state rather than the socket, which is installed before bootstrap.
+    public var isLocalConnection: Bool { state == .connected && connection?.isLocal == true }
+
     @ObservationIgnored var openConnection: @Sendable (PairingOffer, HelloOptions) async throws -> DaemonConnection = {
         try await DaemonConnection.connect(offer: $0, hello: $1)
     }

@@ -1,4 +1,4 @@
-// One connection to a daemon over the relay: secure channel, app hello, request/response correlation,
+// One connection to a daemon: transport, app hello, request/response correlation,
 // server-push events and liveness pings. Reconnect policy lives a layer above.
 // See docs/protocol/01-connection.md §4–§6.
 
@@ -58,6 +58,8 @@ public actor DaemonConnection {
     public private(set) var serverInfo: ServerInfo?
     /// Whether the relay channel negotiated binary ciphertext frames (always false for direct hosts).
     public nonisolated let binaryCiphertext: Bool
+    /// Whether a relay-paired host answered the direct handshake on loopback.
+    public nonisolated let isLocal: Bool
 
     /// The E2EE relay channel, or the bare socket for direct hosts.
     private let channel: any FrameTransport
@@ -116,8 +118,9 @@ public actor DaemonConnection {
 
     /// `eventBufferLimit` is how many pushes `events` holds for a reader that has fallen behind; beyond it the
     /// oldest are dropped.
-    init(channel: any FrameTransport, binaryCiphertext: Bool = false, eventBufferLimit: Int = 10_000) {
+    init(channel: any FrameTransport, binaryCiphertext: Bool = false, isLocal: Bool = false, eventBufferLimit: Int = 10_000) {
         self.binaryCiphertext = binaryCiphertext
+        self.isLocal = isLocal
         // Reassembles `binary_chunking_v1` messages; plain frames pass straight through.
         self.channel = ChunkedReceiver(channel)
         (events, eventSink) = AsyncStream.makeStream(of: JSONValue.self, bufferingPolicy: .bufferingNewest(eventBufferLimit))
@@ -191,16 +194,51 @@ public actor DaemonConnection {
         timelineEvents = []
     }
 
-    /// Opens the relay socket, runs the E2EE handshake and the app hello. Returns once `server_info` arrives.
+    /// Opens a connection and returns once `server_info` arrives. On macOS a relay-paired
+    /// host can answer on loopback before the client opens the relay socket.
     /// `transport` overrides the relay socket (paseo-probe wraps it to count bytes); `offerBinaryCiphertext: false`
     /// keeps every record as base64 text, the pre-1.1 behaviour.
     public static func connect(
         offer: PairingOffer, hello: HelloOptions, timeout: Duration = .seconds(15),
         transport customTransport: (any FrameTransport)? = nil, offerBinaryCiphertext: Bool = true
     ) async throws -> DaemonConnection {
+        #if os(macOS)
+        let loopback: LoopbackDaemon? = .shared
+        #else
+        let loopback: LoopbackDaemon? = nil
+        #endif
+        return try await connect(offer: offer, hello: hello, timeout: timeout, transport: customTransport,
+                                 offerBinaryCiphertext: offerBinaryCiphertext, loopback: loopback)
+    }
+
+    typealias DirectConnector = @Sendable (URL, HelloOptions, String, Duration, Bool) async throws -> DaemonConnection
+    typealias RelayConnector = @Sendable (PairingOffer, HelloOptions, Duration, (any FrameTransport)?, Bool) async throws -> DaemonConnection
+
+    static func connect(
+        offer: PairingOffer, hello: HelloOptions, timeout: Duration = .seconds(15),
+        transport customTransport: (any FrameTransport)? = nil, offerBinaryCiphertext: Bool = true,
+        loopback: LoopbackDaemon?, direct: DirectConnector = openDirect, relay: RelayConnector = connectRelay
+    ) async throws -> DaemonConnection {
         if offer.isDirect {
-            return try await connectDirect(url: offer.directWebSocketURL(), hello: hello, expectedServerId: offer.serverId, timeout: timeout)
+            return try await direct(offer.directWebSocketURL(), hello, offer.serverId, timeout, false)
         }
+
+        let local = customTransport == nil ? loopback : nil
+        if let local, let connection = try await local.connect(hello: hello, expectedServerId: offer.serverId, direct: direct) {
+            return connection
+        }
+        do {
+            return try await relay(offer, hello, timeout, customTransport, offerBinaryCiphertext)
+        } catch {
+            if !Task.isCancelled { await local?.relayFailed() }
+            throw error
+        }
+    }
+
+    private static func connectRelay(
+        offer: PairingOffer, hello: HelloOptions, timeout: Duration,
+        transport customTransport: (any FrameTransport)?, offerBinaryCiphertext: Bool
+    ) async throws -> DaemonConnection {
         let transport = try customTransport ?? WebSocketTransport(url: offer.relayWebSocketURL())
         return try await withTimeout(timeout, "connect") {
             let channel = try await SecureChannel.open(transport: transport, daemonPublicKey: offer.daemonPublicKey,
@@ -215,13 +253,31 @@ public actor DaemonConnection {
 
     /// Direct WebSocket without a relay or E2EE; `expectedServerId` empty accepts whichever daemon answers (adding a host).
     public static func connectDirect(url: URL, hello: HelloOptions, expectedServerId: String, timeout: Duration = .seconds(15)) async throws -> DaemonConnection {
-        let transport = WebSocketTransport(url: url)
-        return try await withTimeout(timeout, "connect") {
-            let connection = DaemonConnection(channel: transport)
-            try await connection.handshake(hello: hello, expectedServerId: expectedServerId)
-            return connection
-        } onTimeout: {
-            await transport.close(code: 1001, reason: "Connect timed out")
+        try await openDirect(url: url, hello: hello, expectedServerId: expectedServerId, timeout: timeout, isLocal: false)
+    }
+
+    private static func openDirect(
+        url: URL, hello: HelloOptions, expectedServerId: String, timeout: Duration, isLocal: Bool
+    ) async throws -> DaemonConnection {
+        try Task.checkCancellation()
+        return try await connectDirect(transport: WebSocketTransport(url: url), hello: hello,
+                                       expectedServerId: expectedServerId, timeout: timeout, isLocal: isLocal)
+    }
+
+    static func connectDirect(
+        transport: any FrameTransport, hello: HelloOptions, expectedServerId: String, timeout: Duration, isLocal: Bool
+    ) async throws -> DaemonConnection {
+        do {
+            return try await withTimeout(timeout, "connect") {
+                let connection = DaemonConnection(channel: transport, isLocal: isLocal)
+                try await connection.handshake(hello: hello, expectedServerId: expectedServerId)
+                return connection
+            } onTimeout: {
+                await transport.close(code: 1001, reason: "Connect timed out")
+            }
+        } catch {
+            await transport.close(code: 1001, reason: "")
+            throw error
         }
     }
 
@@ -470,6 +526,37 @@ public actor DaemonConnection {
         timelineBarriers.removeAll()
         for continuation in barriers.values { continuation.resume() }
     }
+}
+
+actor LoopbackDaemon {
+    #if os(macOS)
+    static let shared = LoopbackDaemon(url: URL(string: "ws://127.0.0.1:6767/ws")!)
+    #endif
+
+    private let url: URL
+    private var serverId: String?
+
+    init(url: URL) { self.url = url }
+
+    func connect(
+        hello: HelloOptions, expectedServerId: String, direct: DaemonConnection.DirectConnector
+    ) async throws -> DaemonConnection? {
+        // An empty expected id would let the direct handshake accept any daemon.
+        guard !expectedServerId.isEmpty, serverId == nil || serverId == expectedServerId else { return nil }
+        do {
+            let connection = try await direct(url, hello, expectedServerId, .seconds(2), true)
+            serverId = expectedServerId
+            return connection
+        } catch DaemonConnectionError.serverIdMismatch(_, let actual) {
+            serverId = actual.isEmpty ? nil : actual
+        } catch {
+            try Task.checkCancellation()
+        }
+        return nil
+    }
+
+    // Let the next connect check loopback again in case the daemon moved or restarted.
+    func relayFailed() { serverId = nil }
 }
 
 func withTimeout<T: Sendable>(
