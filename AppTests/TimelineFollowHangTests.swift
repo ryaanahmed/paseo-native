@@ -10,17 +10,17 @@ import Testing
 /// returns is a stall: it is kept in `stalls` with its step, and the test fails it through
 /// `expectNoStall()`, so the rest of the run stays in one process. A pass still running at
 /// `limit + 90 s` is a hang: the thread samples the process and stops it with a message instead of
-/// leaving the suite hung. The limit is wall time on purpose; it is the proof that a pass ended,
-/// set far above any pass these tests make (well under a second on the Mac, idle or at load 27).
+/// leaving the suite hung. The watchdog measures elapsed time while the Mac is awake, including time
+/// the main thread spends waiting on other threads.
 final class MainThreadWatchdog: @unchecked Sendable {
     private let lock = NSLock()
-    private var lastAnswer = ContinuousClock.now
+    private var lastAnswer = SuspendingClock.now
     private var step = "start"
     private var stopped = false
     /// The step a stall began in and the last answer before it, while the main thread is held past
     /// the limit.
     private var silentStep: String?
-    private var stallStart = ContinuousClock.now
+    private var stallStart = SuspendingClock.now
     private var recorded: [String] = []
 
     init(limit: Duration) {

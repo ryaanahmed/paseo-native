@@ -1345,10 +1345,12 @@ struct ComposerShell<Chips: View, Controls: View, Trailing: View>: View {
                         .padding(.horizontal, 6)
                         .padding(.top, 8)
                     #else
+                    // The editor derives its height from the draft and width. Keep height probes out of that measurement.
                     MacComposerTextView(text: $text, placeholder: placeholder, focused: focused, fontSize: Theme.content,
                                         onReturn: hardwareReturn, onKey: hardwareKey,
                                         onPaste: pasteTableIfAvailable, onAttachments: importPasteboard,
                                         onDropTargetChanged: { dropTargeted = $0 }, onLongText: attachLongText)
+                        .fixedSize(horizontal: false, vertical: true)
                         .padding(.horizontal, 6)
                         .padding(.top, 8)
                     #endif

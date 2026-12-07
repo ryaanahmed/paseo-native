@@ -129,13 +129,13 @@ import Testing
     let window: NSWindow
     let hosting: NSHostingView<AnyView>
 
-    init(_ model: AppModel, dark: Bool) {
+    init(_ model: AppModel, dark: Bool, stallRecorder: StallRecorder = .shared) {
         let frame = NSRect(x: 0, y: 0, width: 1320, height: 880)
         window = offscreenWindow(contentRect: frame,
                                  styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView])
         window.isReleasedWhenClosed = false
         window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
-        hosting = NSHostingView(rootView: AnyView(RootView().environment(model).appTheme()))
+        hosting = NSHostingView(rootView: AnyView(RootView(stallRecorder: stallRecorder).environment(model).appTheme()))
         hosting.sceneBridgingOptions = [.toolbars, .title]
         window.contentView = hosting
     }
