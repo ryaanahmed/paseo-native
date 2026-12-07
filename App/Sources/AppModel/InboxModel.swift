@@ -562,12 +562,11 @@ final class InboxModel {
         if let conversation = try? await client.get(id) { await show(conversation) }
     }
 
-    /// Sends the open conversation's reply box. The conversation stays open: the plugin returns it waiting on the
-    /// seat, and the seat's answer brings it back to him. Returns true when the plugin took the message.
+    /// Sends the open conversation's reply box. Returns true when the plugin took the message.
     func reply(client: InboxClient) async -> Bool {
         guard let id = open?.id else { return false }
         let text = drafts.reply(id)
-        guard await perform(sending: true, { try await client.send(id, text: text, delivery: Self.defaultDelivery) })
+        guard await send(client: client, { try await client.send(id, text: text, delivery: Self.defaultDelivery) })
         else { return false }
         drafts.setReply("", for: id)
         return true
@@ -592,12 +591,11 @@ final class InboxModel {
         return id
     }
 
-    /// Starts a conversation from the new message form and opens it, waiting on the seat. Returns true when the
-    /// plugin took the message.
+    /// Starts a conversation from the new message form and opens it. Returns true when the plugin took the message.
     func write(client: InboxClient) async -> Bool {
         let draft = drafts.newMessage
         let subject = draft.subject.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard await perform(sending: true, {
+        guard await send(client: client, {
             try await client.write(seat: draft.seat, subject: subject, text: draft.text, delivery: Self.defaultDelivery)
         }) else { return false }
         drafts.setNewMessage(InboxNewMessageDraft())
@@ -608,7 +606,7 @@ final class InboxModel {
     func answer(_ option: Int, client: InboxClient) async -> Bool {
         guard let open, cardOption(option, in: open) != nil else { return false }
         let note = drafts.reply(open.id).trimmingCharacters(in: .whitespacesAndNewlines)
-        guard await perform(sending: true, {
+        guard await send(client: client, {
             try await client.answer(open.id, option: option, note: note.isEmpty ? nil : note, delivery: Self.defaultDelivery)
         }) else { return false }
         drafts.setReply("", for: open.id)
@@ -620,6 +618,19 @@ final class InboxModel {
         guard let id = open?.id else { return false }
         return await perform(sending: false) { try await client.close(id) }
     }
+
+    /// Every send (a reply, a new message, a card answer) goes through here: the call, always with the default
+    /// delivery, then what a send does to its conversation afterwards. Returns true when the plugin took the
+    /// message, whatever the step after it does, so the caller clears the draft and nothing is sent twice.
+    private func send(client: InboxClient, _ call: () async throws -> InboxConversation) async -> Bool {
+        guard await perform(sending: true, call) else { return false }
+        await afterSend(client: client)
+        return true
+    }
+
+    /// What a send does to its conversation afterwards: nothing. The conversation stays open and selected; the
+    /// plugin returned it waiting on the seat, and the seat's answer brings it back to him.
+    private func afterSend(client: InboxClient) async {}
 
     /// Runs one call that returns the changed conversation, shows it and puts it at the top of the list. A send
     /// that went through is counted; a failed call counts nothing.
