@@ -30,6 +30,8 @@ actor FakeInboxPlugin: InboxTransport {
 }
 
 @Suite struct InboxRecordTests {
+    static let coFounderRecipient = "hanley"
+
     static let card = """
     { "id": "w-7", "kind": "card", "subject": "Skip week: what happens to the missed sessions?", "seat": "App",
       "seatAgentId": "app-1", "state": "waiting_on_you", "createdAt": "2026-12-03T13:40:00.000Z",
@@ -63,6 +65,17 @@ actor FakeInboxPlugin: InboxTransport {
         #expect(m.recommendation == "2: athletes expect a block to keep its length.")
         #expect(m.delivery == nil)
         #expect(m.answer == nil)
+    }
+
+    @Test func decodesTheAddresseeAndDefaultsOlderConversationsToTheOwner() throws {
+        let card = try #require(JSONValue.parse(Self.card).objectValue)
+        for recipient in [nil, SAInbox.ownerSender, "both", Self.coFounderRecipient] {
+            var raw = card
+            raw["to"] = recipient.map(JSONValue.string)
+            let conversation = try #require(InboxConversation(.object(raw)))
+            #expect(conversation.to == (recipient ?? SAInbox.ownerSender))
+            #expect(conversation.isForCoFounderOnly == (recipient == Self.coFounderRecipient))
+        }
     }
 
     @Test func decodesHisMessagesWithDeliveryAndAnswer() throws {
@@ -221,6 +234,41 @@ actor FakeInboxPlugin: InboxTransport {
         // Prompts are listed under "waiting on you" but are not conversations, so the sidebar count leaves them out.
         #expect(groups.waitingCount == inbox.waitingCount)
         #expect(groups.prompts.count == 1)
+    }
+
+    @Test func onlyCardsAddressedToTheOwnerCountAsWaitingOnTheOwner() async throws {
+        let inbox = Self.makeInbox()
+        let list: JSONValue = ["conversations": [
+            ["id": "exclusive", "kind": "card", "seat": "Engine", "state": "waiting_on_you",
+             "to": .string(InboxRecordTests.coFounderRecipient)],
+            ["id": "shared", "kind": "card", "seat": "Engine", "state": "waiting_on_you", "to": "both"],
+            ["id": "legacy", "kind": "card", "seat": "Engine", "state": "waiting_on_you"],
+        ]]
+        let plugin = FakeInboxPlugin(["list": list])
+        await inbox.refresh(target: "host", client: InboxClient(transport: plugin))
+        let conversations = inbox.list.conversations
+        let groups = InboxGroups.make(conversations: conversations, prompts: [], discussions: [])
+        #expect(inbox.waitingCount == 2)
+        #expect(groups.waitingCount == 2)
+        #expect(groups.waitingOnYou.map(\.id) == ["shared", "legacy"])
+        #expect(SeatsPage.mail(seat: "Engine", conversations: conversations).waitingOnYou.map(\.id) == ["shared", "legacy"])
+    }
+
+    @Test func anOpenConversationFollowsAddresseeChanges() async {
+        let inbox = Self.makeInbox()
+        let original: [String: JSONValue] = ["id": "card", "kind": "card", "state": "waiting_on_you", "to": "both"]
+        let plugin = FakeInboxPlugin(["list": ["conversations": [.object(original)]], "get": .object(original)])
+        let client = InboxClient(transport: plugin)
+        await inbox.refresh(target: "host", client: client)
+        await inbox.select("card", client: client)
+        #expect(inbox.open?.isForCoFounderOnly == false)
+
+        var exclusive = original
+        exclusive["to"] = .string(InboxRecordTests.coFounderRecipient)
+        await plugin.set("list", ["conversations": [.object(exclusive)]])
+        await plugin.set("get", .object(exclusive))
+        await inbox.refresh(target: "host", client: client)
+        #expect(inbox.open?.isForCoFounderOnly == true)
     }
 
     @Test func listsPendingPromptsFromEveryHost() {

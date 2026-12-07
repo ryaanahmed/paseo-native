@@ -114,17 +114,22 @@ public struct InboxConversation: Sendable, Identifiable, Equatable {
     public let seat: String
     public let seatAgentId: String?
     public let state: State
+    public let to: String
     public let createdAt: Date?
     public let updatedAt: Date?
     public let snippet: String
     /// Empty in `list`; filled by `get`.
     public let messages: [InboxMessage]
 
+    public var isForCoFounderOnly: Bool { to == "hanley" }
+    public var isWaitingOnOwner: Bool { state == .waitingOnYou && !isForCoFounderOnly }
+
     public init?(_ v: JSONValue) {
         guard let id = v["id"]?.stringValue,
               let state = v["state"]?.stringValue.flatMap(State.init(rawValue:)) else { return nil }
         self.id = id
         self.state = state
+        to = v["to"]?.stringValue ?? SAInbox.ownerSender
         kind = v["kind"]?.stringValue.flatMap(Kind.init(rawValue:)) ?? .mail
         subject = v["subject"]?.stringValue ?? ""
         seat = v["seat"]?.stringValue ?? ""

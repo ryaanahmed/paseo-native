@@ -81,8 +81,8 @@ private struct InboxBackBar: View {
 
 // MARK: Index
 
-/// The inbox shows what waits on him, then what waits on a seat below a thin line. The archive shows closed
-/// conversations. Each row's marks indicate whether it is waiting on him or has a card.
+/// The inbox shows what waits on the owner, then the dimmed seats and co-founder sections. The archive shows
+/// closed conversations.
 private struct InboxIndexView: View {
     @Environment(AppModel.self) private var model
     @FocusState private var filterFocused: Bool
@@ -130,7 +130,20 @@ private struct InboxIndexView: View {
                             InboxIndexRowView(row: row, dimmed: true, status: row.conversationId.flatMap { groups.seatStatuses[$0] },
                                               draft: row.conversationId.map { drafts.contains($0) } ?? false)
                         }
-                        if index.rows.isEmpty {
+                        if !index.withCoFounder.isEmpty {
+                            if !index.waiting.isEmpty || !index.onSeats.isEmpty {
+                                Rectangle().fill(Theme.borderAccent.opacity(0.5)).frame(height: 1)
+                                    .padding(.vertical, 6)
+                            }
+                            Text("With John").font(.ui(size: 12)).foregroundStyle(Theme.muted)
+                                .padding(.vertical, 6)
+                                .modifier(InboxColumn(probe: .coFounderSectionTitle))
+                            ForEach(index.withCoFounder) { row in
+                                InboxIndexRowView(row: row, dimmed: true, status: nil,
+                                                  draft: row.conversationId.map { drafts.contains($0) } ?? false)
+                            }
+                        }
+                        if index.isEmpty {
                             Text(emptyText(done: done)).font(.ui(size: 13)).foregroundStyle(Theme.muted)
                                 .padding(.vertical, 18)
                                 .modifier(InboxColumn())
@@ -390,6 +403,11 @@ private struct InboxConversationView: View {
                     if conversation.state == .closed { Text(verbatim: "·"); Text("closed") }
                 }
                 .font(.ui(size: 12)).foregroundStyle(Theme.muted)
+                if conversation.isForCoFounderOnly {
+                    Text("Asked of John. You can answer it too.")
+                        .font(.ui(size: 12)).foregroundStyle(Theme.muted)
+                        .modifier(InboxColumnProbe(target: .coFounderReaderNote))
+                }
             }
             .padding(.bottom, 12)
             .modifier(InboxColumn())
@@ -751,10 +769,11 @@ private struct InboxColumn: ViewModifier {
     }
 }
 
-/// Records column, message text and reply box frames during offscreen layout tests.
+/// Records inbox frames during offscreen layout tests.
 struct InboxColumnProbe: ViewModifier {
     enum Target: Hashable {
         case indexRow(String), message(String), messageText(String), replyBox
+        case coFounderSectionTitle, coFounderReaderNote
     }
 
     let target: Target?
