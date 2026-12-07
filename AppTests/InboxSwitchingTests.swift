@@ -204,20 +204,17 @@ actor SwitchingInboxPlugin: InboxTransport {
 
     /// While he is at the newest message, a message that arrives keeps the newest in view; once he has scrolled
     /// up, the wheel moves the rows by what it asked and a message that arrives leaves his place alone. Scrolling
-    /// far up shows the older messages. At a 730, 820 and 1100-point reading column: the older messages' lazy
-    /// stack estimated its height again when the conversation redrew, and how far that moved the rows below it
-    /// depended on the width.
-    @Test(arguments: [730, 820, 1100])
-    func aMessageArrivingWhileOpen(column: Int) async throws {
+    /// far up shows the older messages. Exercise different line wraps in narrow panes and at the column cap.
+    @Test(arguments: [540, 600, 1140])
+    func aMessageArrivingWhileOpen(paneWidth: Int) async throws {
         let store = AppDefaults.store
         let savedWidth = store.object(forKey: "contentWidth")
-        store.set(max(column, 820), forKey: "contentWidth")
+        store.set(820, forKey: "contentWidth")
         defer { if let savedWidth { store.set(savedWidth, forKey: "contentWidth") } else { store.removeObject(forKey: "contentWidth") } }
         let id = "w-30-4-2"
         var current = Self.shaped(id, count: 80, lines: 30, every: 4, lastTall: 2)
-        // The column is the window's width less the reader's 20-point margins, up to the width setting.
         let h = await Self.harness([id: current, "w-short": Self.conversation("w-short", count: 4, subject: "Short")],
-                                   size: NSSize(width: CGFloat(column + 40), height: 760))
+                                   size: NSSize(width: CGFloat(paneWidth), height: 760))
         defer { h.window.contentView = nil; h.window.close() }
         var problems: [String] = []
         if let p = await h.open(id, newest: "\(id)-m-80", delay: .milliseconds(20)) { problems.append("open: \(p)") }

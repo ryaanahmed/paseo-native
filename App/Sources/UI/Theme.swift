@@ -100,6 +100,25 @@ enum Theme {
         let w = AppDefaults.store.integer(forKey: "contentWidth")
         return w == 0 ? (AppDefaults.store.object(forKey: "contentWidth") == nil ? 820 : .infinity) : CGFloat(w)
     }
+
+    /// A line of 72 characters in the regular content face, capped by the chat width setting.
+    @MainActor static var inboxColumnWidth: CGFloat {
+        let size = content
+        if let width = inboxWidths[size] { return min(width, chatMaxWidth) }
+
+        let font = AppFont.platform(size: size) as CTFont
+        var character: UniChar = 0x30 // "0"
+        var glyph: CGGlyph = 0
+        CTFontGetGlyphsForCharacters(font, &character, &glyph, 1)
+        let width = 72 * CTFontGetAdvancesForGlyphs(font, .horizontal, &glyph, nil, 1)
+
+        // Settings offer four sizes. Bound the cache if defaults supply other values.
+        if inboxWidths.count >= 8 { inboxWidths.removeAll(keepingCapacity: true) }
+        inboxWidths[size] = width
+        return min(width, chatMaxWidth)
+    }
+
+    @MainActor private static var inboxWidths: [CGFloat: CGFloat] = [:]
 }
 
 /// The interface face: the buffer font the owner uses in Zed, or the system monospaced font where that font
