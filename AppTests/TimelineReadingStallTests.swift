@@ -55,8 +55,12 @@ import Testing
                 await fixture.pump()
             }
             try #require(fixture.distanceFromBottom > 700 && fixture.distanceFromBottom.isFinite)
+            // SwiftUI can end the wheel phase after the last pump. Wait for the follow task
+            // to make its rest decision before measuring the viewport and streaming again.
+            try #require(await fixture.settle {
+                TimelineFollowCounters.log.contains { $0.hasSuffix("following=false") }
+            }, "\(fixture.geometrySummary) log=\(TimelineFollowCounters.log)")
             let restHeight = TimelineFollowCounters.geometry.viewport
-            try #require(TimelineFollowCounters.log.contains { $0.hasSuffix("following=false") })
             print("READINGREST total=\(fixture.display.list().count) mounted=\(fixture.display.mountedRange.count) "
                   + "hold=\(fixture.longestHold) viewport=\(initialHeight)->\(restHeight) \(restMetrics.summary)")
             let tables = tableViews(in: fixture.view).count
