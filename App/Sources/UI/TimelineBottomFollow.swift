@@ -189,6 +189,7 @@ private struct TimelineBottomKey: Equatable {
 struct TimelineBottomFollow: ViewModifier {
     struct Latest {
         let isVisible: @MainActor () -> Bool
+        let viewportIsBlank: @MainActor () -> Bool
         let land: @MainActor (_ canScroll: @MainActor () -> Bool) async -> Void
     }
 
@@ -301,9 +302,10 @@ struct TimelineBottomFollow: ViewModifier {
                         #if DEBUG
                         TimelineFollowCounters.note("check \(check) last item outside viewport")
                         #endif
-                        // Give a newly mounted row a tick to report its frame. At a blank end,
-                        // another scroll to the bottom marker would use the same height estimate.
+                        // Give the latest row a tick to report its frame. An earlier item can
+                        // still be in view while the latest row is being laid out.
                         if hidden == 2 {
+                            guard latest.viewportIsBlank() else { return }
                             await latest.land {
                                 following && enabled && !tracker.userScrolling && tracker.userScrollStart == nil
                             }

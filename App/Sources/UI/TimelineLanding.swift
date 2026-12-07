@@ -15,8 +15,9 @@ import CoreGraphics
 /// again lands in the same place. When the target still has no frame after the id scroll was asked
 /// for again, and the rows on screen give an estimate of where it lies, the landing walks toward it:
 /// a first step of all but one viewport of the estimate when that is more than two viewports, then
-/// one viewport per tick. A leap that reaches a document edge can use the revised layout for one
-/// step back toward the target. The landing corrects from the
+/// one viewport per tick. A jump to an older row from the document end uses the full estimate,
+/// because the still-short layout can already underestimate the distance. A leap that reaches a
+/// document edge can use the revised layout for one step back toward the target. The landing corrects from the
 /// target's frame once it has one. The id scroll is asked for again first because a wheel scroll whose phase
 /// is still open can replace it outright, and then asking again lands it.
 struct TimelineLanding: Equatable {
@@ -65,6 +66,7 @@ struct TimelineLanding: Equatable {
 
     /// The target's top, in points below the top of the viewport.
     let top: CGFloat
+    private let landingLatest: Bool
     private(set) var ticks = 0
     private(set) var reissues = 0
     private(set) var finished = false
@@ -81,7 +83,10 @@ struct TimelineLanding: Equatable {
     private var correctionOffset: CGFloat?
     private var correctionMinY: CGFloat?
 
-    init(top: CGFloat) { self.top = top }
+    init(top: CGFloat, landingLatest: Bool = false) {
+        self.top = top
+        self.landingLatest = landingLatest
+    }
 
     mutating func step(_ seen: Observation) -> Step {
         guard !finished else { return Step(action: .done) }
@@ -131,7 +136,12 @@ struct TimelineLanding: Equatable {
                 var distance = seen.viewport
                 if walkingUp == nil {
                     leapt = abs(away) > 2 * seen.viewport
-                    if leapt { distance = abs(away) - seen.viewport }
+                    if leapt {
+                        // The short document can underestimate the distance from its end to the older row.
+                        let fromEnd = abs(seen.offset - last) <= 1
+                        distance = abs(away)
+                        if !up || !fromEnd || landingLatest { distance -= seen.viewport }
+                    }
                 } else if walkingUp != up {
                     // Turned round. After the first step's estimate that is an overshoot; otherwise
                     // the walk passed the target without a frame.
