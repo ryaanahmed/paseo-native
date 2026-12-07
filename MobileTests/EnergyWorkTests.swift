@@ -5,7 +5,7 @@ import Testing
 @testable import PaseoUI
 
 @Suite(.serialized) @MainActor struct EnergyWorkTests {
-    @Test func groupBucketMatchesPrecomputedChildren() throws {
+    @Test func workspaceStatusUsesItsSessionsOwnTurns() throws {
         let model = try SidebarTestFixture.model(projects: 1)
         let host = try #require(model.hosts.first)
         let parent = "p0-w0-s0"
@@ -15,10 +15,11 @@ import Testing
             "attentionReason": "permission", "labels": ["paseo.parent-agent-id": "child"]]))
         host.agents["running"] = try #require(Agent(["id": "running", "workspaceId": "p0-w1", "status": "running"]))
         host.agents["archived"] = try #require(Agent(["id": "archived", "status": "running", "archivedAt": "2026-01-01T00:00:00Z"]))
-        let children = Dictionary(grouping: host.agents.values.filter { $0.archivedAt == nil && $0.parentAgentId != nil }) { $0.parentAgentId! }
-        for roots in Dictionary(grouping: host.agents.values.filter { $0.archivedAt == nil && !host.isNested($0) }, by: { $0.workspaceId ?? $0.id }).values {
-            #expect(model.groupBucket(roots, in: host) == model.groupBucket(roots, in: host, children: children))
-        }
+        let rows = model.groups.flatMap(\.rows)
+        let idle = try #require(rows.first { $0.agent.workspaceId == "p0-w0" })
+        let running = try #require(rows.first { $0.agent.workspaceId == "p0-w1" })
+        #expect(idle.bucket == .done)
+        #expect(running.bucket == .running)
     }
 
     @Test func runningRingStopsWhenDisabledAndDetached() async throws {

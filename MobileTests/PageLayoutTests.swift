@@ -81,7 +81,7 @@ import Testing
             ("schedule-row", AnyView(List { ScheduleRow(item: ScheduleListItem(host: host, schedule: schedule), gone: true, showHost: true) })),
             ("archived-badge", AnyView(List { HStack { Text("一条用于检查归档标签高度的长会话标题").lineLimit(1); Spacer(); ArchivedSessionBadge() } })),
             ("edit-project", AnyView(ProjectEditSheet(host: host, project: project))),
-            ("files", AnyView(FilesView(host: host, workspace: workspace, compact: true))),
+            ("files", AnyView(FilesView(host: host, workspace: workspace))),
             ("changes", AnyView(ChangesView(host: host, workspace: workspace, compact: true))),
             ("scripts", AnyView(ScriptsView(host: host, workspace: workspace, openLog: { _ in }))),
             ("source", AnyView(FileSourceView(text: "let title = \"检查文件查看器\"\nprint(title)", language: "swift"))),
