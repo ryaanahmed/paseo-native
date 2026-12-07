@@ -479,6 +479,7 @@ final class AppModel {
     private static let hostKeychainQueue = DispatchQueue(label: "paseo.host-keychain", qos: .userInitiated)
     @ObservationIgnored private var savedHostsLoad: Task<Void, Never>?
     @ObservationIgnored private var savedHostsApplied = false
+    @ObservationIgnored private var networkPathRecovery: NetworkPathRecovery?
 
     private struct StoredHost: Codable, Sendable {
         var label: String
@@ -1512,6 +1513,9 @@ final class AppModel {
         hosts.forEach {
             $0.setAppVisible(appActive)
             $0.start()
+        }
+        networkPathRecovery = NetworkPathRecovery { [weak self] in
+            self?.hosts.forEach { $0.networkPathBecameUsable() }
         }
         hosts.filter { $0.label == Self.unnamedHost }.forEach { adoptHostname($0) }
         #if os(macOS)

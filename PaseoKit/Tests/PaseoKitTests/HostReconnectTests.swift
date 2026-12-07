@@ -3,7 +3,7 @@ import Testing
 @testable import PaseoKit
 
 @Suite(.timeLimit(.minutes(1))) @MainActor struct HostReconnectTests {
-    @Test func retriesForFifteenMinutesThenHalfHourlyForOneDayBeforePausing() async throws {
+    @Test func retriesForFifteenMinutesThenEveryMinuteForOneDayBeforePausing() async throws {
         let driver = RetryDriver()
         let began = driver.clock.now
         let host = makeHost(driver)
@@ -16,17 +16,17 @@ import Testing
             #expect(delay > 0 && delay <= 30)
             await driver.releaseWait()
         }
-        #expect(await driver.nextDelay() == 30 * 60)
+        #expect(await driver.nextDelay() == 60)
         let attemptsAtSlowStart = await driver.attempts
-        for interval in 0..<48 {
+        for interval in 0..<1440 {
             #expect(host.reconnectProgress?.startedAt == began)
             await driver.releaseWait()
-            if interval < 47 { #expect(await driver.nextDelay() == 30 * 60) }
+            if interval < 1439 { #expect(await driver.nextDelay() == 60) }
         }
         try await eventually { host.state == .paused }
         #expect(driver.clock.now == began.addingTimeInterval(15 * 60 + 24 * 60 * 60))
         // The cutoff itself is a real attempt; only its failure pauses the host.
-        #expect(await driver.attempts == attemptsAtSlowStart + 48)
+        #expect(await driver.attempts == attemptsAtSlowStart + 1440)
         #expect(host.automaticConnectionExpired && savedPause)
         host.start()
         host.reconnectNow()
@@ -37,26 +37,113 @@ import Testing
         #expect(!host.automaticConnectionExpired && !savedPause)
     }
 
-    @Test func restoringOutagePreservesItsDeadlineAndRemainingWait() async throws {
+    @Test func restoringOutageProbesImmediatelyAndPreservesItsDeadline() async throws {
         let driver = RetryDriver()
-        let first = makeHost(driver)
-        first.start()
-        _ = await driver.nextDelay()
-        await driver.releaseWait(advanceBy: 15 * 60)
-        #expect(await driver.nextDelay() == 30 * 60)
-        let saved = try #require(first.reconnectProgress)
-        first.stop()
-        driver.clock.advance(10 * 60)
-
-        let restoredDriver = RetryDriver(clock: driver.clock)
-        let restored = makeHost(restoredDriver, progress: saved)
+        let saved = HostReconnectProgress(startedAt: driver.clock.now.addingTimeInterval(-25 * 60), failures: 4,
+                                          retryAt: driver.clock.now.addingTimeInterval(15 * 60))
+        let restored = makeHost(driver, progress: saved)
         defer { restored.stop() }
         restored.start()
-        #expect(await restoredDriver.nextDelay() == 20 * 60)
-        #expect(await restoredDriver.attempts == 0)
-        await restoredDriver.releaseWait()
-        #expect(await restoredDriver.nextDelay() == 30 * 60)
+        #expect(await driver.nextDelay() == 60)
+        #expect(await driver.attempts == 1)
+        #expect(restored.reconnectProgress?.failures == 5)
         #expect(restored.reconnectProgress?.startedAt == saved.startedAt)
+    }
+
+    @Test func slowRetryRunningLateKeepsTheOutageBudget() async throws {
+        let driver = RetryDriver()
+        let began = driver.clock.now.addingTimeInterval(-25 * 60)
+        let host = makeHost(driver, progress: .init(startedAt: began, failures: 4, retryAt: driver.clock.now))
+        defer { host.stop() }
+        host.start()
+        #expect(await driver.nextDelay() == 60)
+        await driver.releaseWait(advanceBy: 3 * 60)
+        #expect(await driver.nextDelay() == 60)
+        #expect(host.reconnectProgress?.startedAt == began)
+        #expect(host.reconnectProgress?.failures == 6)
+    }
+
+    @Test func satisfiedPathWakesAnOfflineHostAndDoesNotRestartItsHandshake() async throws {
+        let driver = RetryDriver()
+        let began = driver.clock.now.addingTimeInterval(-45 * 60)
+        let host = makeHost(driver, progress: .init(startedAt: began, failures: 4, retryAt: driver.clock.now))
+        let path = FakePathSource()
+        let monitor = path.monitor(host)
+        defer { withExtendedLifetime(monitor) { host.stop() } }
+        host.start()
+        #expect(await driver.nextDelay() == 60)
+
+        // Model a legacy retry date far ahead of the clock without releasing the pending timer.
+        driver.clock.advance(-24 * 60)
+        let retryAt = try #require(host.reconnectProgress?.retryAt)
+        #expect(retryAt.timeIntervalSince(driver.clock.now) == 1_500.0)
+        let open = host.openConnection
+        let gate = LateHandshake()
+        host.openConnection = { _, _ in try await gate.wait() }
+        path.send(true)
+        path.send(false)
+        #expect(await driver.attempts == 1)
+        await driver.setAvailable()
+        path.send(true)
+        path.send(true)
+        try await eventually { await gate.isWaiting }
+        // A satisfied-to-satisfied update during a slow probe must not cancel it.
+        path.send(true)
+        let connection = try await open(host.offer, .init(clientId: "test"))
+        await gate.accept(connection)
+        try await eventually { host.state == .connected }
+        #expect(await gate.attempts == 1)
+        #expect(await driver.attempts == 2)
+        #expect(host.reconnectProgress == nil)
+    }
+
+    @Test func usablePathKeepsTheOutageBudgetWhenItsProbeFails() async throws {
+        let driver = RetryDriver()
+        let began = driver.clock.now.addingTimeInterval(-25 * 60)
+        let host = makeHost(driver, progress: .init(startedAt: began, failures: 4, retryAt: driver.clock.now))
+        let path = FakePathSource()
+        let monitor = path.monitor(host)
+        defer { withExtendedLifetime(monitor) { host.stop() } }
+        host.start()
+        #expect(await driver.nextDelay() == 60)
+        driver.clock.advance(45 * 60)
+        path.send(true)
+        path.send(true)
+        #expect(await driver.nextDelay() == 60)
+        #expect(await driver.attempts == 2)
+        #expect(host.reconnectProgress?.startedAt == began)
+    }
+
+    @Test func pathUpdatesDoNotWakePausedOrExpiredHosts() async throws {
+        let driver = RetryDriver()
+        let began = driver.clock.now.addingTimeInterval(-(15 * 60 + 24 * 60 * 60 - 10))
+        let expired = makeHost(driver, progress: .init(startedAt: began, failures: 6, retryAt: driver.clock.now))
+        let pausedDriver = RetryDriver()
+        let paused = makeHost(pausedDriver, paused: true)
+        let path = FakePathSource()
+        let monitor = path.monitor(expired, paused)
+        defer {
+            withExtendedLifetime(monitor) {
+                expired.stop()
+                paused.stop()
+            }
+        }
+        path.send(false)
+        expired.start()
+        paused.start()
+        #expect(await driver.nextDelay() == 10)
+        driver.clock.advance(10)
+        path.send(true)
+        for _ in 0..<20 { await Task.yield() }
+        #expect(await driver.attempts == 1)
+        // Only the scheduled cutoff attempt can transition an expired outage to paused.
+        await driver.releaseWait(advanceBy: 0)
+        try await eventually { expired.automaticConnectionExpired }
+        path.send(true)
+        #expect(expired.state == .paused)
+        #expect(paused.state == .paused)
+        #expect(await driver.attempts == 2)
+        #expect(await pausedDriver.attempts == 0)
     }
 
     @Test func wakeAfterLongSleepTriesBeforePausingAndRestartsTheBudget() async throws {
@@ -72,7 +159,7 @@ import Testing
         // Asleep for two days: the deadline passed without any attempt, so try first.
         await driver.releaseWait(advanceBy: 2 * 24 * 60 * 60)
         #expect(await driver.nextDelay() == 1.5)
-        #expect(await driver.attempts == 1)
+        #expect(await driver.attempts == 2)
         #expect(!host.automaticConnectionPaused)
         #expect(host.reconnectProgress?.failures == 1)
 
@@ -94,11 +181,11 @@ import Testing
         host.start()
         _ = await driver.nextDelay()
         await driver.releaseWait(advanceBy: 15 * 60)
-        #expect(await driver.nextDelay() == 30 * 60)
+        #expect(await driver.nextDelay() == 60)
         let attempts = await driver.attempts
         host.setAppVisible(false)
         host.setAppVisible(true)
-        #expect(await driver.nextDelay() == 30 * 60)
+        #expect(await driver.nextDelay() == 60)
         #expect(await driver.attempts == attempts + 1)
         #expect(host.reconnectProgress?.startedAt == began)
     }
@@ -414,17 +501,21 @@ import Testing
         guard case .offline = host.state else { Issue.record("Bootstrap failures must also back off"); return }
     }
 
-    @Test func authenticationFailureDoesNotRetryOnForeground() async throws {
+    @Test func authenticationFailureDoesNotRetryOnForegroundOrPathChange() async throws {
         let driver = RetryDriver()
         let host = makeHost(driver)
+        let path = FakePathSource()
+        let monitor = path.monitor(host)
         host.openConnection = { _, _ in throw DaemonConnectionError.rejected(reason: "incorrect_password") }
-        defer { host.stop() }
+        defer { withExtendedLifetime(monitor) { host.stop() } }
+        path.send(false)
         host.start()
         try await eventually { if case .failed(_, true) = host.state { true } else { false } }
         let before = host.state
         host.start()
         host.setAppVisible(false)
         host.setAppVisible(true)
+        path.send(true)
         #expect(host.state == before)
     }
 
@@ -475,6 +566,23 @@ import Testing
         let deadline = ContinuousClock.now + .seconds(2)
         while !(await condition()), ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(1)) }
         try #require(await condition())
+    }
+}
+
+@MainActor private final class FakePathSource {
+    private var receive: (@MainActor @Sendable (Bool) -> Void)?
+
+    func monitor(_ hosts: HostStore...) -> NetworkPathRecovery {
+        NetworkPathRecovery(startUpdates: { receive in
+            self.receive = receive
+            return {}
+        }, onRecovery: {
+            hosts.forEach { $0.networkPathBecameUsable() }
+        })
+    }
+
+    func send(_ isSatisfied: Bool) {
+        receive?(isSatisfied)
     }
 }
 
@@ -548,15 +656,23 @@ private actor RetryDriver {
 }
 
 private actor LateHandshake {
+    private(set) var attempts = 0
     private var continuation: CheckedContinuation<DaemonConnection, Error>?
+    var isWaiting: Bool { continuation != nil }
     private let events: AsyncStream<Void>
     private let sink: AsyncStream<Void>.Continuation
     init() { (events, sink) = AsyncStream.makeStream(of: Void.self) }
     func wait() async throws -> DaemonConnection {
-        try await withCheckedThrowingContinuation { continuation = $0; sink.yield(()) }
+        attempts += 1
+        try #require(continuation == nil)
+        return try await withCheckedThrowingContinuation { continuation = $0; sink.yield(()) }
     }
     func started() async { var iterator = events.makeAsyncIterator(); _ = await iterator.next() }
     func reject() { continuation?.resume(throwing: DaemonConnectionError.rejected(reason: "incorrect_password")); continuation = nil }
+    func accept(_ connection: DaemonConnection) {
+        continuation?.resume(returning: connection)
+        continuation = nil
+    }
 }
 
 private actor RetryTransport: FrameTransport {
