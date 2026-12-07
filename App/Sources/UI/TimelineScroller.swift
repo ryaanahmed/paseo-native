@@ -88,7 +88,7 @@ struct TimelineScroller<Content: View>: View {
                 TimelineFollowCounters.note("hold \(hold.reason) \(hold.anchor.id) top=\(Int(hold.anchor.top))")
                 #endif
                 StallRecorder.shared.programmaticScroll()
-                guard await land(hold.anchor) else { return }
+                guard await land(hold.anchor, canScroll: { requests.pendingHold == hold }) else { return }
                 // The landing's corrections leave the position holding a point, which SwiftUI applies
                 // again on the next content change unless a scroll it counts as the person's replaced
                 // it: the clip view moved by AppKit after a landing went back on the next output.
@@ -109,7 +109,10 @@ extension TimelineScroller {
         }, land: { canScroll in
             let anchor = TimelineReadingAnchor(id: id, top: TimelineLanding.inset)
             StallRecorder.shared.programmaticScroll()
-            guard await land(anchor, latest: true, canScroll: canScroll) else { return }
+            let keySerial = requests.keyScrolls?.serial
+            guard await land(anchor, latest: true, canScroll: {
+                canScroll() && requests.keyScrolls?.serial == keySerial
+            }) else { return }
             position = ScrollPosition(idType: String.self)
         })
     }
@@ -122,17 +125,32 @@ extension TimelineScroller {
     /// `TimelineLanding` decides, one per 16 ms tick, at most `TimelineLanding.maxTicks` ticks.
     /// false when the task was cancelled before the landing finished.
     private func land(_ anchor: TimelineReadingAnchor, latest: Bool = false,
-                      canScroll: @MainActor () -> Bool = { true }) async -> Bool {
+                      canScroll: @MainActor () -> Bool) async -> Bool {
         guard canScroll() else { return false }
         let alignment: UnitPoint = latest ? .bottom : .top
         countScroll("land \(anchor.id)")
         position.scrollTo(id: anchor.id, anchor: alignment)
         var landing = TimelineLanding(top: anchor.top, landingLatest: latest)
         var visible = false
+        var previousClip: TimelineLanding.ClipPosition?
+        var pointTarget: CGFloat?
         for _ in 0..<TimelineLanding.maxTicks {
             guard !landing.finished else { break }
             do { try await Task.sleep(for: .milliseconds(16)) } catch { return false }
             guard canScroll() else { return false }
+
+            // A native scroll can move the clip without a SwiftUI phase. A point correction
+            // gives us an expected offset. An ID request can still move as its row is laid out.
+            let currentClip = clip.landingPosition
+            if let pointTarget, let previousClip, let currentClip,
+               currentClip.movedOutsideLanding(from: previousClip, toward: pointTarget, following: latest) {
+                #if DEBUG
+                TimelineFollowCounters.note("land interrupted \(anchor.id) tick=\(landing.ticks + 1) clip=\(previousClip.offset)->\(currentClip.offset)")
+                #endif
+                if latest, requests.following { requests.following = false }
+                return true
+            }
+            previousClip = currentClip
             if latest, latestIsVisible(anchor.id) {
                 if visible {
                     #if DEBUG
@@ -181,9 +199,11 @@ extension TimelineScroller {
                 TimelineFollowCounters.note("land missing \(anchor.id): offset=\(Int(viewport.offset)) height=\(Int(viewport.height)) content=\(Int(viewport.contentHeight)) frames=\(viewport.frames.count) shown=\(shown)")
                 #endif
                 countScroll("land reissue")
+                pointTarget = nil
                 position.scrollTo(id: anchor.id, anchor: alignment)
             case .scroll(let y):
                 countScroll("land \(minY == nil ? "walk" : "correct") minY=\(minY.map { Int($0) } ?? -1) offset=\(Int(offset)) content=\(Int(viewport.contentHeight)) to=\(Int(y))")
+                pointTarget = y
                 position.scrollTo(y: y)
             }
         }
@@ -212,6 +232,8 @@ extension TimelineScroller {
         case .points(let distance): target = min(max(0, viewport.offset + distance), last)
         case .pages(let fraction): target = min(max(0, viewport.offset + fraction * viewport.height), last)
         }
+        // The key owns the next position and supersedes any anchor landing.
+        if requests.pendingHold != nil { requests.pendingHold = nil }
         let following = last - target < TimelineFollowGeometry.tolerance
         if requests.following != following { requests.following = following }
         #if DEBUG

@@ -42,6 +42,25 @@ struct TimelineLanding: Equatable {
         var targetTop: CGFloat? = nil
     }
 
+    /// The native clip's offset and scrollable end, sampled only while a landing is active.
+    struct ClipPosition {
+        let offset: CGFloat
+        let end: CGFloat
+
+        func movedOutsideLanding(from previous: Self, toward target: CGFloat, following: Bool) -> Bool {
+            // The scroll request may still be queued. Layout can also clamp either position
+            // when the estimated document shrinks, or hold the bottom during latest recovery.
+            if abs(offset - previous.offset) <= 1 || isAt(previous.offset) { return false }
+            if isAt(target) { return false }
+            if following, isAt(previous.offset + end - previous.end) { return false }
+            return true
+        }
+
+        private func isAt(_ expected: CGFloat) -> Bool {
+            abs(offset - min(end, max(0, expected))) <= 1
+        }
+    }
+
     enum Action: Equatable {
         /// Nothing to do this tick.
         case wait

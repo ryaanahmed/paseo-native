@@ -60,8 +60,8 @@ struct TimelineHold: Equatable {
         case jump
         /// A saved reading position: the person's scroll cancels it.
         case restore
-        /// The mounted window changed under the reader: it runs to its end, or the read row is left
-        /// where the changed rows put it.
+        /// Keep the read row in place when the mounted window changes. An open scroll phase
+        /// alone does not cancel the hold.
         case windowChange
     }
     let anchor: TimelineReadingAnchor
