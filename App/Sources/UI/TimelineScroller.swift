@@ -104,7 +104,9 @@ struct TimelineScroller<Content: View>: View {
 extension TimelineScroller {
     private var latest: TimelineBottomFollow.Latest? {
         guard let id = requests.latestID else { return nil }
-        return TimelineBottomFollow.Latest(isVisible: { latestIsVisible(id) }, land: { canScroll in
+        return TimelineBottomFollow.Latest(isVisible: { latestIsVisible(id) }, viewportIsBlank: {
+            viewport.isBlank(in: clip.visibleDocumentY)
+        }, land: { canScroll in
             let anchor = TimelineReadingAnchor(id: id, top: TimelineLanding.inset)
             StallRecorder.shared.programmaticScroll()
             guard await land(anchor, latest: true, canScroll: canScroll) else { return }
@@ -113,12 +115,7 @@ extension TimelineScroller {
     }
 
     private func latestIsVisible(_ id: String) -> Bool {
-        guard let frame = viewport.frames[id], !frame.isEmpty else { return false }
-        if let clip = clip.visibleDocumentY {
-            guard !clip.isEmpty, let top = viewport.documentTops[id] else { return false }
-            return top < clip.upperBound && top + frame.height > clip.lowerBound
-        }
-        return viewport.height > 0 && frame.minY < viewport.height && frame.maxY > 0
+        viewport.isItemVisible(id, in: clip.visibleDocumentY)
     }
 
     /// Brings `anchor`'s row to its distance from the top: one id scroll, then the corrections

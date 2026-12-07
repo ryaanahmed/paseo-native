@@ -3,6 +3,20 @@ import Testing
 @testable import PaseoUI
 
 @Suite @MainActor struct TimelineViewportTests {
+    @Test func anEndWithAnEarlierItemInViewIsNotBlank() {
+        let viewport = TimelineViewport()
+        #expect(!viewport.isBlank(in: nil))
+        viewport.height = 500
+        viewport.record(CGRect(x: 0, y: 100, width: 600, height: 50), for: "earlier")
+        viewport.recordDocumentTop(1_000, for: "earlier")
+
+        #expect(!viewport.isItemVisible("latest", in: 900..<1_400))
+        #expect(!viewport.isBlank(in: 900..<1_400))
+        #expect(!viewport.isBlank(in: nil))
+        // AppKit can move beyond the replies before SwiftUI updates their viewport frames.
+        #expect(viewport.isBlank(in: 1_050..<1_550))
+    }
+
     /// Recording frames on scroll steps computes no anchor; saving one finds the top visible row, and
     /// after the rows drop their frames the anchor they last gave is still there to save.
     @Test func anchorIsComputedWhenSavedNotPerRecord() {

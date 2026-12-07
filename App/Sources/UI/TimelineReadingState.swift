@@ -172,6 +172,21 @@ struct TimelineHold: Equatable {
     /// The position to save: the rows on screen, or as they last stood.
     var savedAnchor: TimelineReadingAnchor? { anchor ?? lastAnchor }
 
+    func isItemVisible(_ id: String, in documentY: Range<CGFloat>?) -> Bool {
+        guard let frame = frames[id], !frame.isEmpty else { return false }
+        if let documentY {
+            guard !documentY.isEmpty, let top = documentTops[id] else { return false }
+            return top < documentY.upperBound && top + frame.height > documentY.lowerBound
+        }
+        return height > 0 && frame.minY < height && frame.maxY > 0
+    }
+
+    /// Checked only when follow reaches the end twice without seeing the latest item.
+    func isBlank(in documentY: Range<CGFloat>?) -> Bool {
+        guard height > 0, documentY?.isEmpty != true else { return false }
+        return !frames.keys.contains { isItemVisible($0, in: documentY) }
+    }
+
     /// The mounted row nearest the bottom of the viewport, computed when asked.
     var lastVisible: String? {
         var best: (id: String, bottom: CGFloat)?
