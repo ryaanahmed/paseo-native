@@ -1,4 +1,4 @@
-#if os(macOS) && arch(arm64)
+#if os(macOS)
 import StallSampling
 #endif
 
@@ -42,8 +42,18 @@ struct StallMainThreadStack: Codable, Equatable, Sendable {
 
 /// The recorder creates this on the main thread, then only its watcher uses the address buffer.
 final class MainThreadSampler: @unchecked Sendable {
-    #if os(macOS) && arch(arm64)
+    #if os(macOS)
     private let target = stall_main_thread()
+
+    func cpuMicroseconds() -> UInt64? {
+        var elapsed: UInt64 = 0
+        return stall_thread_cpu_microseconds(target, &elapsed) ? elapsed : nil
+    }
+    #else
+    func cpuMicroseconds() -> UInt64? { nil }
+    #endif
+
+    #if os(macOS) && arch(arm64)
     private let addresses = UnsafeMutablePointer<UInt>.allocate(capacity: Int(stall_max_frames))
 
     init() {

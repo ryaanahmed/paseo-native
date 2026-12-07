@@ -31,14 +31,18 @@ import StallSampling
         defer { try? FileManager.default.removeItem(at: directory) }
         let recorder = StallRecorder(directory: directory)
         recorder.noteDestination(.agent(AgentRef(serverId: "host-1", agentId: "agent-1")))
-        recorder.noteTimeline(session: "agent-1", displayItems: 420, followingBottom: true)
+        recorder.noteTimeline(session: "agent-1", displayItems: 420, mountedRange: 180..<420, followingBottom: true)
         recorder.count(.viewportHeight, 500)
         recorder.start()
         defer { recorder.stop() }
 
-        // Healthy heartbeats first: the counts made before them are gone by the stall.
-        try await Task.sleep(for: .seconds(2.5))
-        #expect(recorder.heartbeats >= 1)
+        // Start just after a healthy heartbeat so the age of the last action and the
+        // heartbeat gap start close together. The healthy beats also reset the prior counts.
+        let heartbeatDeadline = SuspendingClock.now + .seconds(4)
+        while recorder.heartbeats < 2, SuspendingClock.now < heartbeatDeadline {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        try #require(recorder.heartbeats >= 2)
 
         // Hold the main thread for six seconds, with counted writes inside the hold.
         recorder.count(.viewportHeight, 600)
@@ -79,6 +83,8 @@ import StallSampling
         #expect(stall.session == "agent-1")
         #expect(stall.timelineSession == "agent-1")
         #expect(stall.displayItems == 420)
+        #expect(stall.mountedFirstDisplayIndex == 180)
+        #expect(stall.mountedLastDisplayIndex == 419)
         #expect(stall.followingBottom == true)
         #expect(stall.textSelected)
         #expect(stall.lastAction == .programmaticScroll)
@@ -124,11 +130,55 @@ import StallSampling
         #expect(lines.last == "line 241")
     }
 
-    @Test func linesComeAtFiveThirtyThenEverySixtySeconds() {
-        let recorder = StallRecorder(directory: Self.temporaryDirectory())
-        var reports = [recorder.firstReport]
-        for _ in 0..<3 { reports.append(recorder.nextReport(after: reports.last!)) }
-        #expect(reports == [.seconds(5), .seconds(30), .seconds(90), .seconds(150)])
+    @Test func theStackScheduleEndsAtFiveMinutes() {
+        let reportSeconds = StallRecorder.reportSchedule().map { $0 / .seconds(1) }
+        #expect(reportSeconds == [5, 10, 15, 20, 30, 60, 90, 120, 150, 180, 210, 240, 270, 300])
+    }
+
+    @Test(arguments: [true, false]) func cpuTimeDistinguishesSpinningFromSleeping(spinning: Bool) async throws {
+        let directory = Self.temporaryDirectory()
+        let recorder = StallRecorder(directory: directory, tick: .milliseconds(10),
+                                     heartbeatInterval: .milliseconds(50),
+                                     reportTimes: [.seconds(1), .milliseconds(1500)])
+        recorder.start()
+        defer {
+            recorder.stop()
+            try? FileManager.default.removeItem(at: directory)
+        }
+
+        // Let the watchdog observe a healthy heartbeat before occupying the main thread.
+        try await Task.sleep(for: .milliseconds(200))
+        try #require(recorder.heartbeats > 0)
+        if spinning {
+            let end = SuspendingClock.now + .milliseconds(1800)
+            while SuspendingClock.now < end {}
+        } else {
+            Self.holdMainThread(for: .milliseconds(1800))
+        }
+
+        var written = Self.lines(in: recorder)
+        for _ in 0..<50 where written.last?.kind != .recovered {
+            try await Task.sleep(for: .milliseconds(20))
+            written = Self.lines(in: recorder)
+        }
+        try #require(written.map(\.kind) == [.stall, .stall, .recovered])
+        let serial = try #require(written.first?.stallSerial)
+        for line in written {
+            let wall = try #require(line.wallMilliseconds)
+            let cpu = try #require(line.mainThreadCPUMilliseconds)
+            #expect(line.stallSerial == serial)
+            #expect(line.mountedFirstDisplayIndex == nil)
+            #expect(line.mountedLastDisplayIndex == nil)
+            #expect(abs(line.seconds * 1_000 - Double(wall)) <= 51)
+            print("STALLCPU spinning=\(spinning) kind=\(line.kind) wall=\(wall) cpu=\(cpu)")
+            if spinning {
+                #expect(Double(cpu) / Double(wall) >= 0.75)
+                #expect(Double(cpu) / Double(wall) <= 1.05)
+            } else {
+                #expect(Double(cpu) / Double(wall) <= 0.15)
+            }
+        }
+        #expect(written[1].wallMilliseconds ?? 0 >= 1_500)
     }
 
     @Test func aLineFromBeforeStackSamplingStillDecodes() throws {
@@ -142,6 +192,11 @@ import StallSampling
         #expect(line.kind == .stall)
         #expect(line.seconds == 5.2)
         #expect(line.mainThreadStack == nil)
+        #expect(line.stallSerial == nil)
+        #expect(line.wallMilliseconds == nil)
+        #expect(line.mainThreadCPUMilliseconds == nil)
+        #expect(line.mountedFirstDisplayIndex == nil)
+        #expect(line.mountedLastDisplayIndex == nil)
     }
 
     #if arch(arm64)
@@ -161,7 +216,7 @@ import StallSampling
     @Test func aStallSamplesTheMainThreadBeforeItReturns() throws {
         let directory = Self.temporaryDirectory()
         let recorder = StallRecorder(directory: directory, tick: .milliseconds(10),
-                                     heartbeatInterval: .milliseconds(20), firstReport: .milliseconds(100))
+                                     heartbeatInterval: .milliseconds(20), reportTimes: [.milliseconds(100)])
         defer {
             recorder.stop()
             try? FileManager.default.removeItem(at: directory)
