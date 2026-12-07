@@ -176,6 +176,8 @@ import Testing
         let composerBefore = ComposerTextMeasurement.calls
         let layoutsBefore = ComposerTextMeasurement.layouts
         let cpu = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)
+        // Start the watchdog's interval at this main-thread turn, alongside the direct measurement.
+        watchdog.enter("\(page.rawValue) \(step)")
         let start = clock.now
         action()
         chrome.frameView.layoutSubtreeIfNeeded()
@@ -212,8 +214,8 @@ import Testing
         try #require(longestHold <= limit, "\(page.rawValue) at \(longestStep): \(longestHold)")
     }
 
-    /// With an empty chips row, showing the return-to-bottom chip changes the viewport by 24 points.
-    /// Count reports from the recorder so a fast back-and-forth within one main-actor turn still fails.
+    /// Compare both chip states at the same window size. Count writes as well as comparing the
+    /// final geometry so a viewport change that reverses before the next test turn still fails.
     func resizeAroundReturnChip(_ target: TimelineKeyTarget, append: () -> Void) async throws {
         let setupStalls = watchdog.takeStalls()
         if !setupStalls.isEmpty { print("RESIZE \(page.rawValue) setup \(setupStalls)") }
@@ -223,42 +225,60 @@ import Testing
 
         try #require(await until { TimelineFollowCounters.geometry.nearBottom && TimelineFollowCounters.geometry.viewport > 0 })
         let width: CGFloat = 1153
-        let height = host.bounds.height + (709 - TimelineFollowCounters.geometry.viewport)
-        var writes = StallRecorder.shared.viewportHeightSample().writes
+        let height = host.bounds.height
         try await resize(width, height)
-        try await expectViewport(709, after: "resize while following", since: writes)
+        try #require(await until {
+            StallRecorder.shared.timelineIsFollowingBottom() == true && TimelineFollowCounters.geometry.nearBottom
+        })
+        let timeline = try #require(InboxConversationTests.scrollViews(in: host).max { $0.bounds.width < $1.bounds.width })
+        let viewport = TimelineFollowCounters.geometry.viewport
+        let bottomInset = timeline.contentInsets.bottom
+        try #require(viewport > 0 && bottomInset > 0)
+        print("RESIZE following viewport \(viewport), bottom inset \(bottomInset)")
 
         for cycle in 0..<3 {
-            writes = StallRecorder.shared.viewportHeightSample().writes
-            await pass("leave follow") { target.scrolls.request(.points(-48)) }
-            try await expectViewport(685, after: "leave follow", since: writes)
+            var writes = StallRecorder.shared.viewportHeightSample().writes
+            await pass("show return chip") { target.scrolls.request(.points(-48)) }
+            try await expectViewport(viewport, after: "show return chip", following: false, since: writes)
+            #expect(timeline.contentInsets.bottom == bottomInset)
 
             writes = StallRecorder.shared.viewportHeightSample().writes
             try await resize(width + 1, height)
             let observation: Duration = cycle == 2 ? .seconds(16) : .milliseconds(300)
-            try await expectViewport(685, after: "resize with the return chip", since: writes, observation: observation)
+            try await expectViewport(viewport, after: "resize with the return chip", following: false,
+                                     since: writes, observation: observation)
             if cycle == 1 {
                 writes = StallRecorder.shared.viewportHeightSample().writes
                 await pass("reply arrival", action: append)
-                try await expectViewport(685, after: "reply arrival while reading", since: writes)
+                try await expectViewport(viewport, after: "reply arrival while reading", following: false, since: writes)
             }
 
             // Keep the chip shown for the subsequent resize sweep.
             if cycle == 2 { break }
-            writes = StallRecorder.shared.viewportHeightSample().writes
-            await pass("resume follow") { target.bottom.request() }
-            try await expectViewport(709, after: "resume follow", since: writes)
-
-            writes = StallRecorder.shared.viewportHeightSample().writes
             try await resize(width, height)
-            try await expectViewport(709, after: "resize without the return chip", since: writes)
+            writes = StallRecorder.shared.viewportHeightSample().writes
+            if cycle == 0 { expectReturnChipHitTarget(in: timeline) }
+            await pass("hide return chip") { target.bottom.request() }
+            try await expectViewport(viewport, after: "hide return chip", following: true, since: writes)
+            #expect(timeline.contentInsets.bottom == bottomInset)
         }
     }
 
-    private func expectViewport(_ expected: CGFloat, after step: String, since writes: Int,
+    private func expectReturnChipHitTarget(in timeline: NSScrollView) {
+        let frame = timeline.convert(timeline.bounds, to: nil)
+        let columnWidth = min(Theme.chatMaxWidth, frame.width - 32)
+        // The chip sits at the right edge of the column, four points above the inset.
+        let point = CGPoint(x: frame.midX + columnWidth / 2 - 16,
+                            y: frame.minY + timeline.contentInsets.bottom + 4 + 14)
+        let hit = chrome.frameView.hitTest(chrome.frameView.superview?.convert(point, from: nil) ?? point)
+        #expect(hit === host, "The hosting view receives the chip's hit above the timeline")
+    }
+
+    private func expectViewport(_ expected: CGFloat, after step: String, following: Bool, since writes: Int,
                                 observation: Duration = .milliseconds(300)) async throws {
-        try #require(await until { abs(TimelineFollowCounters.geometry.viewport - expected) < 1 },
-                     "Expected \(expected) after \(step), got \(TimelineFollowCounters.geometry.viewport)")
+        try #require(await until {
+            StallRecorder.shared.timelineIsFollowingBottom() == following
+        }, "Expected follow to be \(following) after \(step)")
         let deadline = clock.now.advanced(by: observation)
         while clock.now < deadline {
             await pass(step, pause: .milliseconds(50))
@@ -266,9 +286,11 @@ import Testing
         }
         let sample = StallRecorder.shared.viewportHeightSample()
         let count = sample.writes - writes
-        print("RESIZE viewport \(expected) after \(step), \(count) writes, recent heights \(sample.heights)")
-        #expect(count <= 2, "Viewport kept changing after \(step): \(sample.heights)")
-        #expect(abs(TimelineFollowCounters.geometry.viewport - expected) < 1)
+        let viewport = TimelineFollowCounters.geometry.viewport
+        print("RESIZE viewport \(viewport) after \(step), \(count) writes, recent heights \(sample.heights)")
+        #expect(StallRecorder.shared.timelineIsFollowingBottom() == following)
+        #expect(count == 0, "Viewport changed after \(step): \(sample.heights)")
+        #expect(viewport == expected)
     }
 
     func sweep() async throws {

@@ -736,9 +736,22 @@ struct AgentView: View {
                         ComposerView(host: host, agentId: agentId, workspace: workspace).equatable()
                     }
                 }
-                // 「Scroll to bottom」 is a chip at the right end of the composer's chips row (was a round button at
-                // the window's far right edge).
+                #if os(macOS)
+                // Pin the chip above the inset so follow changes leave the scroll viewport the same size.
+                .overlay(alignment: .top) {
+                    ZStack {
+                        if agent?.archivedAt == nil, !atBottom || reading.historyWindow != nil {
+                            ReturnToBottomChip(requests: bottomRequests)
+                                .frame(maxWidth: Theme.chatMaxWidth, alignment: .trailing)
+                                .padding(.horizontal, 16)
+                                .padding(.bottom, 4)
+                        }
+                    }
+                    .alignmentGuide(.top) { $0[.bottom] }
+                }
+                #else
                 .environment(\.scrollToBottom, atBottom && reading.historyWindow == nil ? nil : bottomRequests)
+                #endif
             }
         }
         // Replies that arrive or are mounted are parsed, built and measured off the main actor before

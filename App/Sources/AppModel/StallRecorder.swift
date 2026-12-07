@@ -94,6 +94,10 @@ final class StallRecorder: Sendable {
     func viewportHeightSample() -> (writes: Int, heights: [Double]) {
         state.withLock { ($0.crumb.counts.viewportHeightWrites, $0.crumb.viewportHeights) }
     }
+
+    func timelineIsFollowingBottom() -> Bool? {
+        state.withLock { $0.crumb.followingBottom }
+    }
     #endif
 
     /// The timeline issued a scroll: counted, and the last action.
