@@ -12628,70 +12628,6 @@
         }
       }
     },
-    "queued": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "queued"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "已排队"
-          }
-        }
-      }
-    },
-    "interrupted the turn": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "interrupted the turn"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "已中断回合"
-          }
-        }
-      }
-    },
-    "How it reaches the seat": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "How it reaches the seat"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "送达方式"
-          }
-        }
-      }
-    },
-    "Delivery": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Delivery"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "送达方式"
-          }
-        }
-      }
-    },
     "New message": {
       "localizations": {
         "en": {
@@ -13044,38 +12980,6 @@
         }
       }
     },
-    "Send when it's free": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Send when it's free"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "等它空闲时发送"
-          }
-        }
-      }
-    },
-    "Interrupt": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Interrupt"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "中断"
-          }
-        }
-      }
-    },
     "The seat sees it within seconds and keeps working": {
       "localizations": {
         "en": {
@@ -13088,70 +12992,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "席位几秒内就能看到，并继续工作"
-          }
-        }
-      }
-    },
-    "Held until the seat's turn ends": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Held until the seat's turn ends"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "等席位的回合结束后送达"
-          }
-        }
-      }
-    },
-    "Stops the seat's work and starts on this": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Stops the seat's work and starts on this"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "停下席位手上的工作，从这条开始"
-          }
-        }
-      }
-    },
-    "Close after sending": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Close after sending"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "发送后关闭"
-          }
-        }
-      }
-    },
-    "Also close the conversation; the seat is told to reply only if something is unfinished": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Also close the conversation; the seat is told to reply only if something is unfinished"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "同时关闭对话；会告诉席位只在事情没做完时才回复"
           }
         }
       }

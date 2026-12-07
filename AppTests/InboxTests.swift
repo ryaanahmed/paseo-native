@@ -367,50 +367,67 @@ actor FakeInboxPlugin: InboxTransport {
         #expect(inbox.nextPoll(frontmost: false) == nil)
     }
 
-    @Test func sendJoinsTheTurnByDefaultAndEverySendResetsTheChoice() async throws {
+    @Test func everySendJoinsTheTurn() async throws {
         let conversation = try JSONValue.parse(InboxRecordTests.card)
         let plugin = FakeInboxPlugin(["get": conversation, "send": conversation])
         let client = InboxClient(transport: plugin)
         let inbox = Self.makeInbox()
-        #expect(inbox.delivery == .steer)
         await inbox.select("w-7", client: client)
         #expect(inbox.open?.id == "w-7")
 
         inbox.drafts.setReply("where are we?", for: "w-7")
         #expect(await inbox.reply(client: client))
-        #expect(inbox.delivery == .steer)
-
-        inbox.delivery = .interrupt
-        inbox.drafts.setReply("stop and look at this", for: "w-7")
-        #expect(await inbox.reply(client: client))
-        #expect(inbox.delivery == .steer)
-
-        inbox.delivery = .queue
         inbox.drafts.setNewMessage(InboxNewMessageDraft(seat: "Engine", subject: " Latency ", text: "where?"))
         #expect(await inbox.write(client: client))
-        #expect(inbox.delivery == .steer)
 
-        // A send the plugin refuses keeps his pick, and his text, for the retry.
+        // A send the plugin refuses keeps his text for the retry and counts no send.
+        let sends = inbox.sends
         await plugin.setFailing(true)
-        inbox.delivery = .queue
         inbox.drafts.setReply("again", for: "w-7")
         #expect(!(await inbox.reply(client: client)))
-        #expect(inbox.delivery == .queue)
         #expect(inbox.drafts.reply("w-7") == "again")
+        #expect(inbox.sends == sends)
 
         let sent = await plugin.calls.filter { $0.method == "send" }
-        #expect(sent.map { $0.input["delivery"] } == ["steer", "interrupt", "queue", "queue"])
-        #expect(sent[2].input == ["seat": "Engine", "subject": "Latency", "text": "where?", "delivery": "queue"])
+        #expect(sent.map { $0.input["delivery"] } == ["steer", "steer", "steer"])
+        #expect(sent[0].input == ["id": "w-7", "text": "where are we?", "delivery": "steer"])
+        #expect(sent[1].input == ["seat": "Engine", "subject": "Latency", "text": "where?", "delivery": "steer"])
     }
 
-    @Test func theDeliveryLabelsNameWhatEachDoes() {
-        // The menu lists the default first; each label maps to the plugin's delivery value.
-        #expect(InboxDelivery.allCases == [.steer, .queue, .interrupt])
-        #expect(InboxDelivery.allCases.map(\.rawValue) == ["steer", "queue", "interrupt"])
-        func text(_ key: String.LocalizationValue) -> String { String(localized: key, bundle: AppBuild.resources) }
-        #expect(InboxDelivery.allCases.map(\.buttonTitle) == [text("Send"), text("Send when it's free"), text("Interrupt")])
-        // A sent message names its delivery only when it was not the default.
-        #expect(InboxDelivery.allCases.map(\.sentLabel) == [nil, text("queued"), text("interrupted the turn")])
+    @Test func aSendLeavesTheConversationOpenAndWaitingOnTheSeat() async throws {
+        let waiting = try JSONValue.parse(#"{"id":"w-7","kind":"mail","subject":"s","seat":"App","state":"waiting_on_seat"}"#)
+        let plugin = FakeInboxPlugin(["get": try JSONValue.parse(InboxRecordTests.card), "send": waiting])
+        let client = InboxClient(transport: plugin)
+        let inbox = Self.makeInbox()
+        await inbox.select("w-7", client: client)
+        inbox.drafts.setReply("Thanks, done.\n\n", for: "w-7")
+        #expect(await inbox.reply(client: client))
+
+        // One call, his text as typed; nothing closes the conversation.
+        #expect(await plugin.calls.filter { $0.method != "get" }
+                == [.init(method: "send", input: ["id": "w-7", "text": "Thanks, done.\n\n", "delivery": "steer"])])
+        #expect(inbox.sends == 1)
+        #expect(inbox.selection == .conversation("w-7"))
+        #expect(inbox.open?.state == .waitingOnSeat)
+        #expect(inbox.drafts.reply("w-7").isEmpty)
+        let groups = InboxGroups.make(conversations: inbox.list.conversations, prompts: [], discussions: [])
+        #expect(groups.waitingOnSeats.map(\.id) == ["w-7"])
+        #expect(groups.closed.isEmpty)
+    }
+
+    @Test func aNewMessageOpensWaitingOnTheSeat() async throws {
+        let started = try JSONValue.parse(#"{"id":"w-9","kind":"mail","subject":"Latency","seat":"Engine","state":"waiting_on_seat"}"#)
+        let plugin = FakeInboxPlugin(["send": started])
+        let client = InboxClient(transport: plugin)
+        let inbox = Self.makeInbox()
+        inbox.drafts.setNewMessage(InboxNewMessageDraft(seat: "Engine", subject: "Latency", text: "FYI: fixed."))
+        #expect(await inbox.write(client: client))
+        #expect(await plugin.calls == [
+            .init(method: "send", input: ["seat": "Engine", "subject": "Latency", "text": "FYI: fixed.", "delivery": "steer"]),
+        ])
+        #expect(inbox.selection == .conversation("w-9"))
+        #expect(inbox.open?.state == .waitingOnSeat)
+        #expect(inbox.drafts.newMessage.isEmpty)
     }
 
     @Test func answersACardByNumberWithTheReplyBoxAsItsNote() async throws {
@@ -429,15 +446,12 @@ actor FakeInboxPlugin: InboxTransport {
         #expect(!(await inbox.answer(4, client: client)))
         #expect(await plugin.calls.filter { $0.method == "answer" }.isEmpty)
 
-        inbox.delivery = .queue
-        inbox.closeAfterSending = true
         inbox.drafts.setReply("  and tell Engine \n", for: "w-7")
         #expect(await inbox.answer(2, client: client))
-        #expect(inbox.delivery == .steer)
-        #expect(!inbox.closeAfterSending)
         #expect(inbox.drafts.reply("w-7").isEmpty)
+        #expect(inbox.sends == 1)
         let call = try #require(await plugin.calls.last)
-        #expect(call == .init(method: "answer", input: ["id": "w-7", "option": 2, "text": "and tell Engine", "delivery": "queue"]))
+        #expect(call == .init(method: "answer", input: ["id": "w-7", "option": 2, "text": "and tell Engine", "delivery": "steer"]))
 
         // Once answered, the question is closed and its numbers no longer answer it.
         let now = try #require(inbox.open)
@@ -447,105 +461,15 @@ actor FakeInboxPlugin: InboxTransport {
         #expect(inbox.list.conversations.first?.id == "w-7")
     }
 
-    @Test func doneClosesWithoutTouchingTheChoices() async throws {
+    @Test func doneClosesAndCountsNoSend() async throws {
         let closed = try JSONValue.parse(#"{"id":"w-7","kind":"mail","subject":"s","seat":"App","state":"closed"}"#)
         let plugin = FakeInboxPlugin(["get": try JSONValue.parse(InboxRecordTests.card), "close": closed])
         let client = InboxClient(transport: plugin)
         let inbox = Self.makeInbox()
         await inbox.select("w-7", client: client)
-        inbox.delivery = .queue
-        inbox.closeAfterSending = true
         #expect(await inbox.close(client: client))
         #expect(inbox.open?.state == .closed)
-        #expect(inbox.delivery == .queue)
-        #expect(inbox.closeAfterSending)
-    }
-
-    // MARK: Close after sending
-
-    static let closingLine = "Ryaan has closed this conversation with this message. Reply only if it is not finished or you need a follow-up."
-
-    @Test func closingAddsOneFinalLine() {
-        #expect(InboxModel.closingLine == Self.closingLine)
-        #expect(InboxModel.outgoingText("Thanks, done.", closing: false) == "Thanks, done.")
-        #expect(InboxModel.outgoingText("Thanks, done.", closing: true) == "Thanks, done.\n\n" + Self.closingLine)
-        // Trailing blank lines of his are not kept between his text and the closing line.
-        #expect(InboxModel.outgoingText("Thanks.\n\n  ", closing: true) == "Thanks.\n\n" + Self.closingLine)
-    }
-
-    @Test func sendAndCloseSendsThenClosesAndResets() async throws {
-        let closed = try JSONValue.parse(#"{"id":"w-7","kind":"card","subject":"s","seat":"App","state":"closed"}"#)
-        let plugin = FakeInboxPlugin(["get": try JSONValue.parse(InboxRecordTests.card),
-                                      "send": try JSONValue.parse(InboxRecordTests.card), "close": closed])
-        let client = InboxClient(transport: plugin)
-        let inbox = Self.makeInbox()
-        await inbox.select("w-7", client: client)
-        inbox.closeAfterSending = true
-        inbox.drafts.setReply("Thanks, done.", for: "w-7")
-        #expect(await inbox.reply(client: client))
-
-        let calls = await plugin.calls.filter { $0.method != "get" }
-        #expect(calls == [
-            .init(method: "send", input: ["id": "w-7", "text": .string("Thanks, done.\n\n" + Self.closingLine), "delivery": "steer"]),
-            .init(method: "close", input: ["id": "w-7"]),
-        ])
-        #expect(inbox.open?.state == .closed)
-        #expect(!inbox.closeAfterSending)
-        #expect(inbox.lastError == nil)
-
-        // Off again, the next send is a plain one.
-        inbox.drafts.setReply("one more thing", for: "w-7")
-        #expect(await inbox.reply(client: client))
-        #expect(await plugin.calls.last?.method == "send")
-        #expect(await plugin.calls.last?.input["text"] == "one more thing")
-    }
-
-    @Test func aNewMessageCanBeSentAndClosed() async throws {
-        let started = try JSONValue.parse(#"{"id":"w-9","kind":"mail","subject":"Latency","seat":"Engine","state":"waiting_on_seat"}"#)
-        let closed = try JSONValue.parse(#"{"id":"w-9","kind":"mail","subject":"Latency","seat":"Engine","state":"closed"}"#)
-        let plugin = FakeInboxPlugin(["send": started, "close": closed])
-        let client = InboxClient(transport: plugin)
-        let inbox = Self.makeInbox()
-        inbox.closeAfterSending = true
-        inbox.drafts.setNewMessage(InboxNewMessageDraft(seat: "Engine", subject: "Latency", text: "FYI: fixed."))
-        #expect(await inbox.write(client: client))
-        let calls = await plugin.calls
-        #expect(calls == [
-            .init(method: "send", input: ["seat": "Engine", "subject": "Latency",
-                                          "text": .string("FYI: fixed.\n\n" + Self.closingLine), "delivery": "steer"]),
-            .init(method: "close", input: ["id": "w-9"]),
-        ])
-        #expect(inbox.open?.state == .closed)
-        #expect(inbox.drafts.newMessage.isEmpty)
-    }
-
-    /// A transport whose `close` fails while everything else answers.
-    actor CloseFailsPlugin: InboxTransport {
-        private(set) var calls: [String] = []
-        let conversation: JSONValue
-        init(_ conversation: JSONValue) { self.conversation = conversation }
-        func invoke(_ method: String, _ input: [String: JSONValue]) async throws -> JSONValue {
-            calls.append(method)
-            if method == "close" { throw HostStore.ActionError.rejected("close failed") }
-            return conversation
-        }
-    }
-
-    @Test func aFailedCloseKeepsTheSentMessageAndDoesNotResend() async throws {
-        let plugin = CloseFailsPlugin(try JSONValue.parse(InboxRecordTests.card))
-        let client = InboxClient(transport: plugin)
-        let inbox = Self.makeInbox()
-        await inbox.select("w-7", client: client)
-        inbox.closeAfterSending = true
-        inbox.drafts.setReply("Thanks, done.", for: "w-7")
-        // The send went through, so the reply box empties and nothing is sent again.
-        #expect(await inbox.reply(client: client))
-        #expect(await plugin.calls == ["get", "send", "close"])
-        #expect(inbox.drafts.reply("w-7").isEmpty)
-        // The conversation stays open with the error shown.
-        #expect(inbox.open?.state == .waitingOnYou)
-        #expect(inbox.lastError?.contains("close failed") == true)
-        #expect(!inbox.closeAfterSending)
+        #expect(inbox.sends == 0)
     }
 
     // MARK: Card questions
@@ -826,18 +750,18 @@ actor FakeInboxPlugin: InboxTransport {
 
     @Test func tabWalksTheNewMessageFormInVisualOrder() {
         let all = InboxTabOrder.write(canSend: true, canDiscuss: true)
-        #expect(all == [.to, .subject, .text, .send, .delivery, .closeAfterSending, .discuss])
-        // Disabled buttons are skipped; the pop-ups, the checkbox and text are always reachable.
-        #expect(InboxTabOrder.write(canSend: false, canDiscuss: false) == [.to, .subject, .text, .delivery, .closeAfterSending])
+        #expect(all == [.to, .subject, .text, .send, .discuss])
+        // Disabled buttons are skipped; the pop-up and text are always reachable.
+        #expect(InboxTabOrder.write(canSend: false, canDiscuss: false) == [.to, .subject, .text])
 
         var focus: InboxFocus? = nil
         var walked: [InboxFocus] = []
-        for _ in 0..<8 {
+        for _ in 0..<6 {
             focus = InboxTabOrder.next(after: focus, in: all, backward: false)
             walked.append(focus!)
         }
         // Tab goes round and back to To.
-        #expect(walked == [.to, .subject, .text, .send, .delivery, .closeAfterSending, .discuss, .to])
+        #expect(walked == [.to, .subject, .text, .send, .discuss, .to])
         #expect(InboxTabOrder.next(after: .to, in: all, backward: true) == .discuss)
         #expect(InboxTabOrder.next(after: .text, in: all, backward: true) == .subject)
         // From outside the order, Tab starts at the first control and Shift+Tab at the last.
@@ -847,19 +771,19 @@ actor FakeInboxPlugin: InboxTransport {
 
     @Test func tabWalksAConversationAndACardInVisualOrder() {
         #expect(InboxTabOrder.conversation(options: [], canAnswer: true, canSend: true, canClose: true)
-                == [.text, .send, .delivery, .closeAfterSending, .discuss, .done])
+                == [.text, .send, .discuss, .done])
         // A closed conversation has no Done; an empty reply cannot be sent.
         #expect(InboxTabOrder.conversation(options: [], canAnswer: true, canSend: false, canClose: false)
-                == [.text, .delivery, .closeAfterSending, .discuss])
+                == [.text, .discuss])
         let card = InboxTabOrder.conversation(options: [1, 2, 3], canAnswer: true, canSend: true, canClose: true)
-        #expect(card == [.option(1), .option(2), .option(3), .text, .send, .delivery, .closeAfterSending, .discuss, .done])
+        #expect(card == [.option(1), .option(2), .option(3), .text, .send, .discuss, .done])
         // From nothing focused, Tab goes to the first option.
         #expect(InboxTabOrder.next(after: nil, in: card, backward: false) == .option(1))
         #expect(InboxTabOrder.next(after: .done, in: card, backward: false) == .option(1))
         #expect(InboxTabOrder.next(after: .option(1), in: card, backward: true) == .done)
         // While a call is in flight the answer buttons are disabled and skipped.
         #expect(InboxTabOrder.conversation(options: [1, 2], canAnswer: false, canSend: false, canClose: false)
-                == [.text, .delivery, .closeAfterSending, .discuss])
+                == [.text, .discuss])
     }
 
     @Test func arrowsAndSpaceCycleAFocusedPopUp() {
@@ -867,8 +791,6 @@ actor FakeInboxPlugin: InboxTransport {
         #expect(cycledChoice(seats, from: "", by: 1) == "Engine")
         #expect(cycledChoice(seats, from: "App", by: 1) == "")
         #expect(cycledChoice(seats, from: "", by: -1) == "App")
-        #expect(cycledChoice(InboxDelivery.allCases, from: .steer, by: 1) == .queue)
-        #expect(cycledChoice(InboxDelivery.allCases, from: .steer, by: -1) == .interrupt)
         // A seat that left the list starts again at the first choice.
         #expect(cycledChoice(seats, from: "Gone", by: 1) == "")
     }

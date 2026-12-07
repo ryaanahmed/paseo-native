@@ -196,12 +196,12 @@ enum NavKeys {
         }
     }
 
-    /// Whether the Inbox's focus is on a control that owns the keys: a button, a pop-up or the checkbox. The text
+    /// Whether the Inbox's focus is on a control that owns the keys: a button or the To pop-up. The text
     /// boxes are text views, which the window's own test finds; the message pane takes only number keys.
     static func controlHoldsKeys(_ focus: InboxFocus?) -> Bool {
         switch focus {
         case nil, .text, .subject: false
-        case .to, .send, .delivery, .closeAfterSending, .discuss, .done, .option: true
+        case .to, .send, .discuss, .done, .option: true
         }
     }
 

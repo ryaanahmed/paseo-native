@@ -34,7 +34,7 @@ public enum SAInbox {
     public static let ownerSender = "ryaan"
 }
 
-/// How a message reaches a seat that may be mid-turn. The cases are in the order the delivery menu lists them.
+/// How a message reaches a seat that may be mid-turn. The client sends every message as `steer`.
 public enum InboxDelivery: String, Sendable, CaseIterable {
     /// Enters the running turn at its next step; cancels nothing. The client's default.
     case steer

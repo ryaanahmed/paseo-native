@@ -351,7 +351,7 @@ private struct InboxConversationView: View {
         }
         .onAppear { model.keyboard.showReader(keyScrolls) }
         .onDisappear { model.keyboard.hideReader(keyScrolls) }
-        .inboxKeyboard($focus, focused: focused, order: tabOrder(question: question), press: press, step: step)
+        .inboxKeyboard($focus, focused: focused, order: tabOrder(question: question), press: press, step: { _, _ in false })
         .inboxNavKeys($focus, focused: focused)
     }
 
@@ -371,13 +371,11 @@ private struct InboxConversationView: View {
                                    canClose: conversation.state != .closed && !model.inbox.busy)
     }
 
-    /// Space on a focused control: presses a button or the checkbox, or moves the delivery menu to its next choice.
+    /// Space on a focused control presses it.
     private func press(_ target: InboxFocus) -> Bool {
         switch target {
         case .option(let n): answer(n)
         case .send: if canSend { reply() } else { return false }
-        case .delivery: model.inbox.delivery = cycledChoice(InboxDelivery.allCases, from: model.inbox.delivery, by: 1)
-        case .closeAfterSending: model.inbox.closeAfterSending.toggle()
         case .discuss: discuss()
         case .done: close()
         case .to, .subject, .text: return false
@@ -385,16 +383,8 @@ private struct InboxConversationView: View {
         return true
     }
 
-    /// The arrow keys on the focused delivery menu move its choice.
-    private func step(_ target: InboxFocus, by offset: Int) -> Bool {
-        guard target == .delivery else { return false }
-        model.inbox.delivery = cycledChoice(InboxDelivery.allCases, from: model.inbox.delivery, by: offset)
-        return true
-    }
-
     private func composer(question: InboxMessage?) -> some View {
-        @Bindable var inbox = model.inbox
-        return VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 8) {
             if let question {
                 HStack(spacing: 6) {
                     Text("Answer").font(.ui(size: 12)).foregroundStyle(Theme.muted)
@@ -416,8 +406,7 @@ private struct InboxConversationView: View {
                 focus: $focus, send: reply)
                 .modifier(InboxColumnProbe(target: .replyBox))
             HStack(spacing: 10) {
-                InboxSendControl(delivery: $inbox.delivery, closeAfterSending: $inbox.closeAfterSending,
-                                 enabled: canSend, busy: model.inbox.busy, focus: $focus) { reply() }
+                InboxSendButton(enabled: canSend, busy: model.inbox.busy, focus: $focus) { reply() }
                 Button("Discuss…") { discuss() }
                     .help("Start a separate session about this; the seat is not interrupted")
                     .focusable()
@@ -669,7 +658,7 @@ private struct InboxColumn: ViewModifier {
 struct InboxColumnProbe: ViewModifier {
     enum Target: Hashable {
         case indexRow(String), message(String), messageText(String), replyBox
-        case coFounderSectionTitle, coFounderReaderNote
+        case ownerSectionTitle, seatsSectionTitle, coFounderSectionTitle, coFounderReaderNote
     }
 
     let target: Target?
@@ -732,9 +721,6 @@ private struct InboxMessageView: View {
                 Text(message.isFromOwner ? String(localized: "You", bundle: AppBuild.resources) : message.from)
                     .font(.ui(size: 13, weight: .medium))
                 if let at = message.at { InboxTime(date: at).font(.ui(size: 11)).foregroundStyle(Theme.muted) }
-                if let label = message.delivery?.sentLabel {
-                    Text(label).font(.ui(size: 11)).foregroundStyle(Theme.muted)
-                }
             }
             if !message.text.isEmpty {
                 Text(text ?? AttributedString(message.text)).font(.ui(size: Theme.content)).textSelection(.enabled)
@@ -774,74 +760,22 @@ private struct InboxMessageView: View {
     }
 }
 
-extension InboxDelivery {
-    /// The Send button's title, and the delivery menu's item, for this delivery.
-    var buttonTitle: String {
-        switch self {
-        case .steer: String(localized: "Send", bundle: AppBuild.resources)
-        case .queue: String(localized: "Send when it's free", bundle: AppBuild.resources)
-        case .interrupt: String(localized: "Interrupt", bundle: AppBuild.resources)
-        }
-    }
-
-    /// What the delivery does, in the Send button's tooltip.
-    var explanation: String {
-        switch self {
-        case .steer: String(localized: "The seat sees it within seconds and keeps working", bundle: AppBuild.resources)
-        case .queue: String(localized: "Held until the seat's turn ends", bundle: AppBuild.resources)
-        case .interrupt: String(localized: "Stops the seat's work and starts on this", bundle: AppBuild.resources)
-        }
-    }
-
-    /// How a sent message of his went, beside its time; nothing for the default.
-    var sentLabel: String? {
-        switch self {
-        case .steer: nil
-        case .queue: String(localized: "queued", bundle: AppBuild.resources)
-        case .interrupt: String(localized: "interrupted the turn", bundle: AppBuild.resources)
-        }
-    }
-}
-
-/// The Send button with the delivery picked beside it, then "Close after sending".
-private struct InboxSendControl: View {
-    @Binding var delivery: InboxDelivery
-    @Binding var closeAfterSending: Bool
+/// The Send button. Every send joins the seat's running turn.
+private struct InboxSendButton: View {
     let enabled: Bool
     let busy: Bool
     var focus: FocusState<InboxFocus?>.Binding
     let send: () -> Void
 
     var body: some View {
-        HStack(spacing: 2) {
-            Button(action: send) { Text(delivery.buttonTitle).font(.ui(size: 13, weight: .medium)) }
-                .keyboardShortcut(.return, modifiers: .command)
-                .buttonStyle(.borderedProminent).tint(delivery == .interrupt ? Theme.destructive : Theme.accent)
-                .disabled(!enabled || busy)
-                .help(delivery.explanation + " " + String(localized: "Return or Command-Return to send. Shift-Return for a new line.", bundle: AppBuild.resources))
-                .focusable()
-                .focused(focus, equals: .send)
-            Menu {
-                ForEach(InboxDelivery.allCases, id: \.self) { d in
-                    Button { delivery = d } label: {
-                        if d == delivery { Label(d.buttonTitle, systemImage: "checkmark") } else { Text(d.buttonTitle) }
-                    }
-                }
-            } label: {
-                Image(systemName: "chevron.down").font(.ui(size: 10, weight: .semibold))
-            }
-            .menuStyle(.button).menuIndicator(.hidden).fixedSize()
-            .help("How it reaches the seat")
-            .accessibilityLabel("Delivery")
+        Button(action: send) { Text("Send").font(.ui(size: 13, weight: .medium)) }
+            .keyboardShortcut(.return, modifiers: .command)
+            .buttonStyle(.borderedProminent).tint(Theme.accent)
+            .disabled(!enabled || busy)
+            .help(String(localized: "The seat sees it within seconds and keeps working", bundle: AppBuild.resources) + " "
+                  + String(localized: "Return or Command-Return to send. Shift-Return for a new line.", bundle: AppBuild.resources))
             .focusable()
-            .focused(focus, equals: .delivery)
-            Toggle("Close after sending", isOn: $closeAfterSending)
-                .toggleStyle(.checkbox)
-                .help("Also close the conversation; the seat is told to reply only if something is unfinished")
-                .padding(.leading, 8)
-                .focusable()
-                .focused(focus, equals: .closeAfterSending)
-        }
+            .focused(focus, equals: .send)
     }
 }
 
@@ -936,7 +870,6 @@ struct InboxWriteView: View {
     @FocusState private var focus: InboxFocus?
 
     var body: some View {
-        @Bindable var inbox = model.inbox
         // Read here so the view redraws when focus moves and its key handlers see where it is now.
         let focused = focus
         VStack(alignment: .leading, spacing: 12) {
@@ -952,8 +885,7 @@ struct InboxWriteView: View {
             InboxTextBox(text: field(\.text), placeholder: String(localized: "Message", bundle: AppBuild.resources),
                          focus: $focus, minHeight: 160, send: send)
             HStack(spacing: 10) {
-                InboxSendControl(delivery: $inbox.delivery, closeAfterSending: $inbox.closeAfterSending,
-                                 enabled: hasMessage, busy: model.inbox.busy, focus: $focus) { send() }
+                InboxSendButton(enabled: hasMessage, busy: model.inbox.busy, focus: $focus) { send() }
                 Button("Discuss…") { startDiscussion() }
                     .disabled(trimmedSubject.isEmpty)
                     .help("Start a discussion about this subject without writing to a seat")
@@ -998,12 +930,10 @@ struct InboxWriteView: View {
         model.inbox.discussing = .subject(trimmedSubject, seat: draft.seat.isEmpty ? nil : draft.seat, text: draft.text)
     }
 
-    /// Space on a focused control: presses a button or the checkbox, or moves a pop-up to its next choice.
+    /// Space on a focused control: presses a button, or moves the To pop-up to its next choice.
     private func press(_ target: InboxFocus) -> Bool {
         switch target {
         case .to: field(\.seat).wrappedValue = cycledChoice(seatChoices, from: draft.seat, by: 1)
-        case .delivery: model.inbox.delivery = cycledChoice(InboxDelivery.allCases, from: model.inbox.delivery, by: 1)
-        case .closeAfterSending: model.inbox.closeAfterSending.toggle()
         case .send: if hasMessage && !model.inbox.busy { send() } else { return false }
         case .discuss: if trimmedSubject.isEmpty { return false } else { startDiscussion() }
         case .subject, .text, .done, .option: return false
@@ -1011,13 +941,10 @@ struct InboxWriteView: View {
         return true
     }
 
-    /// The arrow keys on a focused pop-up move its choice.
+    /// The arrow keys on the focused To pop-up move its choice.
     private func step(_ target: InboxFocus, by offset: Int) -> Bool {
-        switch target {
-        case .to: field(\.seat).wrappedValue = cycledChoice(seatChoices, from: draft.seat, by: offset)
-        case .delivery: model.inbox.delivery = cycledChoice(InboxDelivery.allCases, from: model.inbox.delivery, by: offset)
-        default: return false
-        }
+        guard target == .to else { return false }
+        field(\.seat).wrappedValue = cycledChoice(seatChoices, from: draft.seat, by: offset)
         return true
     }
 
