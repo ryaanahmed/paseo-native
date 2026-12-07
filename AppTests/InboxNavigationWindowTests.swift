@@ -415,6 +415,75 @@ import Testing
         #expect(model.inbox.open?.id == "a")
     }
 
+    // MARK: Wide pane layout
+
+    @Test func theReplyBoxSharesTheMessageColumn() async throws {
+        let id = "wide-reader"
+        let plugin = IndexInboxPlugin([
+            InboxNavigationTests.conversation(id, "waiting_on_you", "12:00", card: true),
+        ])
+        let model = await InboxNavigationTests.model(plugin)
+        await model.inbox.select(id, client: model.inboxClient())
+        let (window, view) = Self.showWideInbox(model)
+        defer { Self.closeWideInbox(window) }
+
+        let message: InboxColumnProbe.Target = .message(id + "-m-3")
+        try #require(await InboxKeyboardTests.until {
+            view.layoutSubtreeIfNeeded()
+            return InboxColumnProbe.frames[message] != nil && InboxColumnProbe.frames[.replyBox] != nil
+        })
+        let row = try #require(InboxColumnProbe.frames[message])
+        let reply = try #require(InboxColumnProbe.frames[.replyBox])
+        #expect(abs(row.minX - reply.minX) < 1)
+        #expect(abs(row.width - reply.width) < 1)
+        Self.expectCentredColumn(reply, paneWidth: view.bounds.width)
+        print("Inbox column: \(reply.width) points at \(Theme.content)-point content size")
+    }
+
+    @Test func bothIndexGroupsShareTheCentredColumn() async throws {
+        let plugin = IndexInboxPlugin([
+            InboxNavigationTests.conversation("wide-waiting", "waiting_on_you", "12:00"),
+            InboxNavigationTests.conversation("wide-on-seat", "waiting_on_seat", "13:00"),
+        ])
+        let model = await InboxNavigationTests.model(plugin)
+        let (window, view) = Self.showWideInbox(model)
+        defer { Self.closeWideInbox(window) }
+
+        let rows: [InboxColumnProbe.Target] = [.indexRow("c:wide-waiting"), .indexRow("c:wide-on-seat")]
+        try #require(await InboxKeyboardTests.until {
+            view.layoutSubtreeIfNeeded()
+            return rows.allSatisfy { InboxColumnProbe.frames[$0] != nil }
+        })
+        for row in rows {
+            Self.expectCentredColumn(try #require(InboxColumnProbe.frames[row]), paneWidth: view.bounds.width)
+        }
+    }
+
+    private static func showWideInbox(_ model: AppModel) -> (NSWindow, NSView) {
+        let bounds = NSRect(x: 0, y: 0, width: 1800, height: 700)
+        let window = offscreenWindow(contentRect: bounds, styleMask: [.borderless])
+        window.isReleasedWhenClosed = false
+        InboxColumnProbe.recording = true
+        let root = InboxView(model: model).environment(model).frame(width: bounds.width, height: bounds.height)
+        let view = NSHostingView(rootView: root)
+        view.sizingOptions = []
+        window.contentView = view
+        view.frame = bounds
+        return (window, view)
+    }
+
+    private static func closeWideInbox(_ window: NSWindow) {
+        window.contentView = nil
+        window.close()
+        InboxColumnProbe.recording = false
+        InboxColumnProbe.frames.removeAll()
+    }
+
+    private static func expectCentredColumn(_ frame: CGRect, paneWidth: CGFloat) {
+        #expect(abs(frame.midX - paneWidth / 2) < 1)
+        #expect(abs(frame.width - Theme.inboxColumnWidth) < 1)
+    }
+
     // MARK: Renders for the owner to look at
 
     /// The index and the reader drawn to PNG files in the temporary directory, for a person to look at; the test

@@ -1,5 +1,5 @@
-// The inbox (Mac only): one pane that shows the index of conversations, or one of them (or the new message form) at
-// the pane's full width, and the sheet that starts a discussion on a picked model.
+// The inbox (Mac only): one pane for the index, reader and new message form, with a shared reading column.
+// The discussion sheet starts a session on a picked model.
 
 #if os(macOS)
 import PaseoKit
@@ -74,7 +74,8 @@ private struct InboxBackBar: View {
             .help("Back to the list (u)")
             Spacer()
         }
-        .padding(.horizontal, 14).frame(height: 34)
+        .frame(height: 34)
+        .modifier(InboxColumn())
     }
 }
 
@@ -114,7 +115,8 @@ private struct InboxIndexView: View {
                 .buttonStyle(.plain)
                 .help("Write to a seat")
             }
-            .padding(.horizontal, 14).frame(height: 44)
+            .frame(height: 44)
+            .modifier(InboxColumn())
             PaneDivider(.horizontal)
 
             ScrollViewReader { proxy in
@@ -126,7 +128,7 @@ private struct InboxIndexView: View {
                         }
                         if !index.waiting.isEmpty && !index.onSeats.isEmpty {
                             Rectangle().fill(Theme.borderAccent.opacity(0.5)).frame(height: 1)
-                                .padding(.horizontal, 14).padding(.vertical, 6)
+                                .padding(.vertical, 6)
                         }
                         ForEach(index.onSeats) { row in
                             InboxIndexRowView(row: row, dimmed: true, status: row.conversationId.flatMap { groups.seatStatuses[$0] },
@@ -134,7 +136,8 @@ private struct InboxIndexView: View {
                         }
                         if index.rows.isEmpty {
                             Text(emptyText(done: done)).font(.ui(size: 13)).foregroundStyle(Theme.muted)
-                                .padding(.horizontal, 14).padding(.vertical, 18)
+                                .padding(.vertical, 18)
+                                .modifier(InboxColumn())
                         }
                     }
                     .padding(.vertical, 6)
@@ -143,7 +146,8 @@ private struct InboxIndexView: View {
             }
             if let error = model.inbox.lastError {
                 Text(error).font(.ui(size: 11)).foregroundStyle(Theme.destructive).lineLimit(2)
-                    .padding(10).frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.vertical, 10)
+                    .modifier(InboxColumn())
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: .focusInboxFilter)) { _ in filterFocused = true }
@@ -194,6 +198,7 @@ private struct InboxIndexRowView: View {
         .padding(.leading, 8).padding(.trailing, 14).padding(.vertical, 7)
         .opacity(dimmed ? 0.55 : 1)
         .navRow(.inbox, id: row.id, cornerRadius: 6)
+        .modifier(InboxColumn(probe: .indexRow(row.id)))
     }
 
     private var help: String {
@@ -343,8 +348,8 @@ private struct InboxConversationView: View {
                 }
                 .font(.ui(size: 12)).foregroundStyle(Theme.muted)
             }
-            .padding(.horizontal, 20).padding(.bottom, 12)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.bottom, 12)
+            .modifier(InboxColumn())
             Rectangle().fill(Theme.borderAccent).frame(height: 1)
 
             // The older messages stay lazy; the newest are laid out in full below them, with the bottom marker.
@@ -452,6 +457,7 @@ private struct InboxConversationView: View {
                 ? String(localized: "Reply to \(conversation.seat)…", bundle: AppBuild.resources)
                 : String(localized: "Reply to \(conversation.seat), or a note for your answer…", bundle: AppBuild.resources),
                 focus: $focus)
+                .modifier(InboxColumnProbe(target: .replyBox))
             HStack(spacing: 10) {
                 InboxSendControl(delivery: $inbox.delivery, closeAfterSending: $inbox.closeAfterSending,
                                  enabled: canSend, busy: model.inbox.busy, focus: $focus) { reply() }
@@ -469,7 +475,8 @@ private struct InboxConversationView: View {
                 }
             }
         }
-        .padding(.horizontal, 20).padding(.vertical, 12)
+        .padding(.vertical, 12)
+        .modifier(InboxColumn())
     }
 
     private var client: InboxClient? { model.inboxClient() }
@@ -532,7 +539,7 @@ private struct InboxMessageRow: View {
         let inbox = model.inbox
         InboxMessageView(message: message, open: message.id == inbox.openQuestion?.id, text: inbox.openText[message.id],
                          answered: inbox.openAnswers[message.id])
-            .modifier(InboxColumn())
+            .modifier(InboxColumn(probe: .message(message.id)))
             .modifier(InboxRowProbe.Mark(id: message.id))
     }
 }
@@ -690,11 +697,39 @@ struct InboxScrollGeometry: Equatable {
 /// The reading column, applied per row so the scroll targets span the full width, as `ReadingColumn` does for the
 /// session timeline.
 private struct InboxColumn: ViewModifier {
+    var probe: InboxColumnProbe.Target? = nil
+
     func body(content: Content) -> some View {
         content
-            .frame(maxWidth: Theme.chatMaxWidth, alignment: .leading)
+            .frame(maxWidth: Theme.inboxColumnWidth, alignment: .leading)
+            .modifier(InboxColumnProbe(target: probe))
             .padding(.horizontal, 20)
             .frame(maxWidth: .infinity)
+    }
+}
+
+/// Records column content and reply box frames in the same coordinates during offscreen layout tests.
+struct InboxColumnProbe: ViewModifier {
+    enum Target: Hashable {
+        case indexRow(String), message(String), replyBox
+    }
+
+    let target: Target?
+    #if DEBUG
+    static var recording = false
+    static var frames: [Target: CGRect] = [:]
+    #endif
+
+    func body(content: Content) -> some View {
+        #if DEBUG
+        if Self.recording, let target {
+            content.onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { Self.frames[target] = $0 }
+        } else {
+            content
+        }
+        #else
+        content
+        #endif
     }
 }
 
@@ -977,9 +1012,8 @@ struct InboxWriteView: View {
             }
             Spacer()
         }
-        .padding(20)
-        .frame(maxWidth: Theme.chatMaxWidth, alignment: .leading)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .padding(.vertical, 20)
+        .modifier(InboxColumn())
         .inboxKeyboard($focus, focused: focused,
                        order: InboxTabOrder.write(canSend: hasMessage && !model.inbox.busy, canDiscuss: !trimmedSubject.isEmpty),
                        press: press, step: step)
