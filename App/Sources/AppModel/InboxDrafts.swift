@@ -3,7 +3,7 @@ import Observation
 
 // What he has typed in the inbox and not sent, kept on this Mac in the client's preferences (the store the composer's
 // session drafts use) across switching conversations, leaving the inbox and relaunching. The plugin never sees a
-// draft. The delivery choice and "Close after sending" are not part of one.
+// draft.
 
 /// The new message form's fields.
 struct InboxNewMessageDraft: Equatable {

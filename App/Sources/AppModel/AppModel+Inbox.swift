@@ -1,8 +1,8 @@
 import Foundation
 import PaseoKit
 
-// The inbox's ties to the rest of the client: which host it reads, the poll loop, the pending prompts and
-// discussions the client already holds, files opened as tabs, and discussions started and archived.
+// The inbox's ties to the rest of the client: which host it reads, the poll loop, the pending prompts the client
+// already holds, sends and the index they return to, and files opened as tabs.
 
 /// A file named in an inbox message, split into an absolute path and an optional line ("path:42").
 /// A relative path is taken from `base`, the seat session's directory.
@@ -42,18 +42,16 @@ extension AppModel {
 
     func inboxClient() -> InboxClient? { inboxClientForTests ?? (try? inboxHost?.inboxClient()) }
 
-    /// The list's groups: the plugin's conversations, plus the prompts and discussions from every host's sessions,
-    /// the seat status of each conversation waiting on a seat and of the open one, and the index made from them.
-    /// Walks every host's sessions.
+    /// The list's groups: the plugin's conversations, plus the prompts from every host's sessions, the seat status
+    /// of the open conversation, and the index made from them. Walks every host's sessions.
     func makeInboxGroups() -> InboxGroups {
         let prompts = InboxGroups.prompts(in: hosts.map { ($0.id, $0.label, Array($0.agents.values)) }, workerRuns: seats.workerRuns)
-        let discussions = InboxGroups.discussions(in: hosts.map { ($0.id, Array($0.agents.values)) })
-        var groups = InboxGroups.make(conversations: inbox.list.conversations, prompts: prompts, discussions: discussions)
-        let agents = inboxHost?.agents ?? [:]
-        for conversation in groups.waitingOnSeats + (inbox.open.map { [$0] } ?? []) {
-            groups.seatStatuses[conversation.id] = InboxGroups.seatStatus(of: conversation, seats: inbox.list.seats, agents: agents)
+        var groups = InboxGroups.make(conversations: inbox.list.conversations, prompts: prompts)
+        if let open = inbox.open {
+            let agents = inboxHost?.agents ?? [:]
+            groups.seatStatuses[open.id] = InboxGroups.seatStatus(of: open, seats: inbox.list.seats, agents: agents)
         }
-        groups.index = InboxIndex.make(groups, done: inbox.showDone, filter: inbox.filter)
+        groups.index = InboxIndex.make(groups, done: inbox.showDone, archiveFilter: inbox.archiveFilter, filter: inbox.filter)
         return groups
     }
 
@@ -80,9 +78,6 @@ extension AppModel {
         case .prompt(let p):
             open(p.ref)
             revealDetail += 1
-        case .discussion(let d):
-            open(d.ref)
-            revealDetail += 1
         }
     }
 
@@ -98,8 +93,21 @@ extension AppModel {
 
     /// A number key or an answer button: answers the open card's option at once, with the reply box as its note.
     func answerInboxCard(_ option: Int) {
+        sendFromInbox { await $0.answer(option, client: $1) }
+    }
+
+    /// A send from the Mac's reader or new message form: a reply, a new message or a card answer. The store shows
+    /// the index (`InboxModel.afterSend`); the index then has the keys, with the conversation after the one sent
+    /// from highlighted, else the one before it, as e leaves it.
+    func sendFromInbox(_ send: @escaping @MainActor (InboxModel, InboxClient) async -> Bool) {
         guard let client = inboxClient() else { return }
-        Task { _ = await inbox.answer(option, client: client) }
+        let from: String? = if case .conversation(let id) = inbox.selection { id } else { nil }
+        let next = from.flatMap { InboxIndex.neighbour(of: $0, in: inboxGroups.index.conversationIds) }.map { "c:" + $0 }
+        Task {
+            guard await send(inbox, client), inbox.selection == nil else { return }
+            keyboard.pane = .main
+            keyboard.inboxRow = next
+        }
     }
 
     /// e, or Done: closes the open conversation with the plugin's `close`. Once the plugin has closed it the index
@@ -194,41 +202,5 @@ extension AppModel {
             return
         }
         openFile(path, line: line, in: WorkspaceRef(serverId: host.id, workspaceId: workspaceId))
-    }
-
-    /// Asks the plugin for the discussion's opening, creates an ordinary top-level session with it and the text he
-    /// typed on the chosen model, and opens that session.
-    func startDiscussion(_ source: DiscussSource, choice: DiscussChoice) async throws {
-        guard let host = inboxHost else { throw HostStore.ActionError.notConnected }
-        let client = try host.inboxClient()
-        let mode = discussionMode(providers: host.providers, provider: choice.provider)
-        let id = try await inbox.startDiscussion(source, client: client) { opening, prompt in
-            // No workspace is named, so the daemon places the session in its workspace for that directory.
-            try await host.createAgent(directory: opening.cwd, workspaceId: nil, provider: choice.provider,
-                                       model: choice.model, modeId: mode, thinkingOptionId: choice.thinking,
-                                       title: opening.title, labels: opening.labels, prompt: prompt)
-        }
-        open(AgentRef(serverId: host.id, agentId: id))
-        revealDetail += 1
-    }
-
-    /// Closing a discussion ends it and every worker it has out: its running child sessions and theirs, on any
-    /// host, are archived first, deepest first, then the discussion itself with the sidebar's undo offer. The undo
-    /// brings back only the discussion.
-    func closeDiscussion(_ discussion: InboxDiscussion) {
-        guard let host = host(discussion.ref.serverId) else { return }
-        let summaries = hosts.map {
-            SessionChildren.HostSummaries(serverId: $0.id, summaries: Array($0.childSummaries.values), pendingArchive: $0.pendingArchive)
-        }
-        let workers = runningDescendants(of: discussion.ref, in: summaries)
-        Task {
-            for worker in workers {
-                // One worker the daemon refuses does not keep the rest, or the discussion, open.
-                try? await self.host(worker.serverId)?.archive(worker.agentId)
-            }
-            if (try? await host.archive(discussion.ref.agentId)) != nil {
-                offerUndoArchive(discussion.ref, title: discussion.title, open: false)
-            }
-        }
     }
 }

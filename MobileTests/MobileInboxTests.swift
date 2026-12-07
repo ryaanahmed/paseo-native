@@ -11,20 +11,22 @@ import UIKit
         #expect(model.inbox.isShown)
         #expect(model.inbox.waitingCount == 2)
         #expect(index.waiting.map(\.conversationId) == ["mobile-card", "older"])
-        #expect(index.onSeats.map(\.conversationId) == ["with-seat"])
         #expect(index.withCoFounder.map(\.conversationId) == ["with-john"])
         try await withWindow(NavigationStack { MobileInboxView() }.environment(model)) { view in
             try await waitForLayout(view) { self.containsScrollView(view) }
         }
 
+        // Archive holds what is closed and what waits on a seat; No response keeps the mail he wrote last.
         model.inbox.showDone = true
         let archive = model.makeInboxGroups().index
-        #expect(archive.waiting.map(\.conversationId) == ["mobile-archived"])
-        #expect(archive.onSeats.isEmpty && archive.withCoFounder.isEmpty)
+        #expect(archive.waiting.map(\.conversationId) == ["with-seat", "mobile-archived"])
+        #expect(archive.withCoFounder.isEmpty)
+        model.inbox.archiveFilter = .noResponse
+        #expect(model.makeInboxGroups().index.waiting.map(\.conversationId) == ["with-seat"])
         #expect(model.inbox.waitingCount == 2)
     }
 
-    @Test func openingACardPushesItsReaderAndAnswerSendsTheDetail() async throws {
+    @Test func openingACardShowsItsReaderAndAnAnswerSendsTheDetailAndShowsTheList() async throws {
         let (model, plugin) = try await fixture()
         try await withWindow(NavigationStack { MobileInboxView() }.environment(model)) { view in
             await MobileInboxView.openConversation(model, id: "mobile-card")
@@ -38,13 +40,16 @@ import UIKit
             #expect(await plugin.lastInput("answer") == [
                 "id": "mobile-card", "option": 2, "text": "Ship when green", "delivery": "steer",
             ])
-            #expect(model.inbox.open?.messages.last?.answer == 2)
-            #expect(model.inbox.openQuestion == nil)
+            // The plugin closes the card with the answer; the client asks nothing more and the list shows again.
+            #expect(await plugin.lastInput("close") == nil)
+            #expect(await plugin.state("mobile-card") == "closed")
+            #expect(model.inbox.selection == nil)
+            #expect(model.inbox.open == nil)
             #expect(model.inbox.drafts.reply("mobile-card").isEmpty)
         }
     }
 
-    @Test func sendingAMultilineReplyReopensAnArchivedConversation() async throws {
+    @Test func sendingAMultilineReplyLeavesItWaitingOnTheSeatAndShowsTheList() async throws {
         let (model, plugin) = try await fixture()
         await MobileInboxView.openConversation(model, id: "mobile-archived")
         #expect(model.inbox.open?.state == .closed)
@@ -54,8 +59,10 @@ import UIKit
         let sent = await MobileInboxConversationView.sendReply(model, id: "mobile-archived")
         #expect(sent)
         #expect(await plugin.lastInput("send") == ["id": "mobile-archived", "text": .string(reply), "delivery": "steer"])
-        #expect(model.inbox.open?.state == .waitingOnSeat)
-        #expect(model.inbox.open?.messages.last?.text == reply)
+        #expect(await plugin.lastInput("close") == nil)
+        #expect(await plugin.state("mobile-archived") == "waiting_on_seat")
+        #expect(model.inbox.selection == nil)
+        #expect(model.inbox.open == nil)
         #expect(model.inbox.drafts.reply("mobile-archived").isEmpty)
     }
 
@@ -164,6 +171,8 @@ private actor MobileInboxPlugin: InboxTransport {
     }
 
     func lastInput(_ method: String) -> [String: JSONValue]? { inputs[method] }
+
+    func state(_ id: String) -> String? { conversations[id]?["state"]?.stringValue }
 
     func invoke(_ method: String, _ input: [String: JSONValue]) async throws -> JSONValue {
         inputs[method] = input

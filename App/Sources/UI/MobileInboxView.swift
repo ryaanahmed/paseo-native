@@ -27,16 +27,17 @@ struct MobileInboxView: View {
         @Bindable var inbox = model.inbox
         let index = model.inboxGroups.index
         return List {
-            if !inbox.showDone && !index.waiting.isEmpty {
+            if inbox.showDone {
+                Picker("Archive", selection: $inbox.archiveFilter) {
+                    Text("All").tag(InboxArchiveFilter.all)
+                    Text("No response").tag(InboxArchiveFilter.noResponse)
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                rows(index.waiting)
+            } else if !index.waiting.isEmpty {
                 Section("Waiting on you") {
                     rows(index.waiting)
-                }
-            } else {
-                rows(index.waiting)
-            }
-            if !index.onSeats.isEmpty {
-                Section("Waiting on a seat") {
-                    rows(index.onSeats, dimmed: true)
                 }
             }
             if !index.withCoFounder.isEmpty {
@@ -45,7 +46,7 @@ struct MobileInboxView: View {
                 }
             }
             if index.isEmpty {
-                Text(inbox.showDone ? "No conversations in Archive" : "Nothing waiting")
+                Text(inboxEmptyText(filtered: !inbox.filter.isEmpty, done: inbox.showDone, archiveFilter: inbox.archiveFilter))
                     .foregroundStyle(.secondary)
             }
             if let error = inbox.lastError { Text(error).foregroundStyle(Theme.destructive) }
@@ -83,7 +84,7 @@ struct MobileInboxView: View {
             } label: {
                 HStack(alignment: .top, spacing: 6) {
                     InboxMarks(waitingOnYou: row.waitingOnYou, card: row.card)
-                    InboxIndexRowContent(row: row, status: nil,
+                    InboxIndexRowContent(row: row,
                                          draft: row.conversationId.map { model.inbox.drafts.conversationsWithDrafts.contains($0) } ?? false)
                     Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary)
                 }
@@ -129,9 +130,7 @@ struct MobileInboxConversationView: View {
                 .navigationTitle(conversation.subject)
                 .toolbar {
                     ToolbarItem(placement: .topBarTrailing) {
-                        if conversation.state == .closed {
-                            Button("Reply to Reopen") { replying = true }
-                        } else {
+                        if conversation.state != .closed {
                             Button("Archive", systemImage: "archivebox") { model.archiveInboxConversation() }
                                 .disabled(model.inbox.busy)
                         }
@@ -185,7 +184,8 @@ struct MobileInboxConversationView: View {
                     .lineLimit(2...5)
                     .textFieldStyle(.roundedBorder)
                     .focused($replying)
-                Button(closed ? "Send and Reopen" : "Send") {
+                // A send moves the conversation to Archive and returns to the list.
+                Button("Send") {
                     Task {
                         if await Self.sendReply(model, id: id) { replying = false }
                     }

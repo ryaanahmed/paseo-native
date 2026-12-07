@@ -14,7 +14,6 @@ import SwiftUI
 
 struct InboxIndexRowContent: View {
     let row: InboxIndexRow
-    let status: InboxSeatStatus?
     let draft: Bool
 
     @ViewBuilder var body: some View {
@@ -29,10 +28,7 @@ struct InboxIndexRowContent: View {
                 }
                 HStack(spacing: 6) {
                     Text(c.seat)
-                    if let status {
-                        Text(verbatim: "·")
-                        Text(seatStatusText(status))
-                    } else if !c.snippet.isEmpty {
+                    if !c.snippet.isEmpty {
                         Text(verbatim: "·")
                         Text(c.snippet)
                     }
@@ -49,17 +45,6 @@ struct InboxIndexRowContent: View {
                 }
                 Text(p.count > 1 ? String(localized: "\(p.request) and \(p.count - 1) more", bundle: AppBuild.resources) : p.request)
                     .font(.ui(size: 11)).foregroundStyle(Theme.muted).lineLimit(1)
-            }
-        case .discussion(let d):
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 8) {
-                    Image(systemName: "bubble.left.and.bubble.right").font(.ui(size: 11))
-                        .foregroundStyle(d.running ? Theme.dotRunning : Theme.muted)
-                    Text(d.title.hasPrefix(SAInbox.discussTitlePrefix) ? String(d.title.dropFirst(SAInbox.discussTitlePrefix.count)) : d.title)
-                        .font(.ui(size: 13)).lineLimit(1)
-                    Spacer(minLength: 8)
-                }
-                if let m = d.model { Text(m).font(.ui(size: 11)).foregroundStyle(Theme.muted).lineLimit(1) }
             }
         }
     }
@@ -89,6 +74,16 @@ struct InboxMarks: View {
 
     @ViewBuilder private func slot(_ shown: Bool, @ViewBuilder _ mark: () -> some View) -> some View {
         if shown { mark() } else { Color.clear }
+    }
+}
+
+/// What an empty index says: the filter kept nothing, Archive (or its No response list) is empty, or nothing waits.
+func inboxEmptyText(filtered: Bool, done: Bool, archiveFilter: InboxArchiveFilter) -> String {
+    if filtered { return String(localized: "Nothing matches the filter", bundle: AppBuild.resources) }
+    if !done { return String(localized: "Nothing waiting", bundle: AppBuild.resources) }
+    switch archiveFilter {
+    case .all: return String(localized: "No conversations in Archive", bundle: AppBuild.resources)
+    case .noResponse: return String(localized: "No mail waiting for a response", bundle: AppBuild.resources)
     }
 }
 

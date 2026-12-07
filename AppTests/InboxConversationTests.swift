@@ -67,13 +67,17 @@ import Testing
         let host = Self.host()
         host.agents["engine"] = InboxModelTests.session("engine", ["status": "running"])
         let model = AppModel(testHosts: [host])
-        let plugin = FakeInboxPlugin(["list": InboxModelTests.listJSON([("w-1", "waiting_on_seat")])])
-        await model.inbox.refresh(target: host.id, client: InboxClient(transport: plugin))
+        let opened: JSONValue = ["id": "w-1", "kind": "mail", "subject": "s", "seat": "Engine", "state": "waiting_on_seat"]
+        let plugin = FakeInboxPlugin(["list": InboxModelTests.listJSON([("w-1", "waiting_on_seat")]), "get": opened])
+        let client = InboxClient(transport: plugin)
+        await model.inbox.refresh(target: host.id, client: client)
+        await model.inbox.select("w-1", client: client)
         let following = Task { await model.followInboxGroups() }
         defer { following.cancel() }
 
-        // The first derivation: the conversation waits on a seat that is mid-turn.
-        #expect(await Self.until { model.inboxGroups.waitingOnSeats.map(\.id) == ["w-1"] })
+        // The first derivation: the conversation waits on a seat, so it is in Archive, and the open conversation's
+        // seat is mid-turn.
+        #expect(await Self.until { model.inboxGroups.archive.map(\.id) == ["w-1"] })
         #expect(model.inboxGroups.seatStatuses["w-1"] == .midTurn)
 
         // A session asking a question appears under "Waiting on you"; the seat's turn ending shows as idle.

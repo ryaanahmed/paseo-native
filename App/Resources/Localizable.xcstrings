@@ -12340,38 +12340,6 @@
         }
       }
     },
-    "Close the discussion: archives it and its running workers": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Close the discussion: archives it and its running workers"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "关闭讨论：归档它和它正在运行的子代理"
-          }
-        }
-      }
-    },
-    "Close discussion": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Close discussion"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "关闭讨论"
-          }
-        }
-      }
-    },
     "mid-turn, delivers when it ends": {
       "localizations": {
         "en": {
@@ -12480,38 +12448,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "回复 %@，或给你的回答加备注…"
-          }
-        }
-      }
-    },
-    "Discuss…": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Discuss…"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "讨论…"
-          }
-        }
-      }
-    },
-    "Start a separate session about this; the seat is not interrupted": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Start a separate session about this; the seat is not interrupted"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "另开一个会话讨论这件事，不打断席位"
           }
         }
       }
@@ -12628,70 +12564,6 @@
         }
       }
     },
-    "queued": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "queued"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "已排队"
-          }
-        }
-      }
-    },
-    "interrupted the turn": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "interrupted the turn"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "已中断回合"
-          }
-        }
-      }
-    },
-    "How it reaches the seat": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "How it reaches the seat"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "送达方式"
-          }
-        }
-      }
-    },
-    "Delivery": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Delivery"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "送达方式"
-          }
-        }
-      }
-    },
     "New message": {
       "localizations": {
         "en": {
@@ -12772,54 +12644,6 @@
         }
       }
     },
-    "Start a discussion about this subject without writing to a seat": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Start a discussion about this subject without writing to a seat"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "不给席位写信，直接就这个主题开始讨论"
-          }
-        }
-      }
-    },
-    "Discuss: %@": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Discuss: %@"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "讨论：%@"
-          }
-        }
-      }
-    },
-    "Starts a new session on the model you pick. The seat is not interrupted.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Starts a new session on the model you pick. The seat is not interrupted."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "用你选的模型开一个新会话，不会打断席位。"
-          }
-        }
-      }
-    },
     "Cancel": {
       "localizations": {
         "en": {
@@ -12832,22 +12656,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "取消"
-          }
-        }
-      }
-    },
-    "Start discussion": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Start discussion"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "开始讨论"
           }
         }
       }
@@ -13044,38 +12852,6 @@
         }
       }
     },
-    "Send when it's free": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Send when it's free"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "等它空闲时发送"
-          }
-        }
-      }
-    },
-    "Interrupt": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Interrupt"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "中断"
-          }
-        }
-      }
-    },
     "The seat sees it within seconds and keeps working": {
       "localizations": {
         "en": {
@@ -13088,70 +12864,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "席位几秒内就能看到，并继续工作"
-          }
-        }
-      }
-    },
-    "Held until the seat's turn ends": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Held until the seat's turn ends"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "等席位的回合结束后送达"
-          }
-        }
-      }
-    },
-    "Stops the seat's work and starts on this": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Stops the seat's work and starts on this"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "停下席位手上的工作，从这条开始"
-          }
-        }
-      }
-    },
-    "Close after sending": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Close after sending"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "发送后关闭"
-          }
-        }
-      }
-    },
-    "Also close the conversation; the seat is told to reply only if something is unfinished": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Also close the conversation; the seat is told to reply only if something is unfinished"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "同时关闭对话；会告诉席位只在事情没做完时才回复"
           }
         }
       }
@@ -14212,6 +13924,70 @@
         }
       }
     },
+    "All": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "All"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "全部"
+          }
+        }
+      }
+    },
+    "No response": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No response"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未获回复"
+          }
+        }
+      }
+    },
+    "No response: mail you wrote last that no seat has answered": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No response: mail you wrote last that no seat has answered"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未获回复：你最后发出、还没有席位回复的邮件"
+          }
+        }
+      }
+    },
+    "No mail waiting for a response": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No mail waiting for a response"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "没有等待回复的邮件"
+          }
+        }
+      }
+    },
     "Asked of John. You can answer it too.": {
       "localizations": {
         "en": {
@@ -14272,22 +14048,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "打开对话"
-          }
-        }
-      }
-    },
-    "Open the discussion": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Open the discussion"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "打开讨论"
           }
         }
       }
@@ -14596,38 +14356,6 @@
         }
       }
     },
-    "Waiting on a seat": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Waiting on a seat"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "等待席位回复"
-          }
-        }
-      }
-    },
-    "Reply to Reopen": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Reply to Reopen"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "回复并重新打开"
-          }
-        }
-      }
-    },
     "Couldn’t load conversation": {
       "localizations": {
         "en": {
@@ -14688,22 +14416,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "回复"
-          }
-        }
-      }
-    },
-    "Send and Reopen": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Send and Reopen"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "发送并重新打开"
           }
         }
       }
