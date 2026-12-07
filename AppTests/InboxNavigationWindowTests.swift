@@ -328,6 +328,50 @@ import Testing
         #expect(await InboxKeyboardTests.until { InboxKeyboardTests.find(NSTextView.self, in: view) == nil })
     }
 
+    @Test func theExclusiveSectionAndReaderNoteMountAndTheKeysCrossIntoTheSection() async throws {
+        let plugin = IndexInboxPlugin([
+            InboxNavigationTests.conversation("shared-card", "waiting_on_you", "12:00", card: true, to: "both"),
+            InboxNavigationTests.conversation("seat-mail", "waiting_on_seat", "11:00"),
+            InboxNavigationTests.conversation("exclusive-card", "waiting_on_you", "13:00", card: true,
+                                              to: InboxRecordTests.coFounderRecipient),
+        ])
+        InboxColumnProbe.recording = true
+        let (model, monitor, window, view) = await Self.inbox(plugin)
+        defer {
+            window.contentView = nil
+            InboxColumnProbe.recording = false
+            InboxColumnProbe.frames.removeAll()
+        }
+
+        let seat: InboxColumnProbe.Target = .indexRow("c:seat-mail")
+        let card: InboxColumnProbe.Target = .indexRow("c:exclusive-card")
+        try #require(await InboxKeyboardTests.until {
+            view.layoutSubtreeIfNeeded()
+            return [seat, .coFounderSectionTitle, card].allSatisfy { InboxColumnProbe.frames[$0] != nil }
+        })
+        let title = try #require(InboxColumnProbe.frames[.coFounderSectionTitle])
+        let seatFrame = try #require(InboxColumnProbe.frames[seat])
+        let cardFrame = try #require(InboxColumnProbe.frames[card])
+        #expect(seatFrame.minY < title.minY)
+        #expect(title.minY < cardFrame.minY)
+
+        let seatRow = try #require(model.inboxGroups.index.onSeats.first)
+        model.openInboxRow(seatRow)
+        try #require(await InboxKeyboardTests.until { InboxColumnProbe.frames[.message("seat-mail-m-3")] != nil })
+        await Self.press(monitor, window, "j", keyCode: 38)
+        try #require(await InboxKeyboardTests.until { InboxColumnProbe.frames[.coFounderReaderNote] != nil })
+        #expect(model.inbox.open?.id == "exclusive-card")
+        #expect(model.inbox.openQuestion?.options.map(\.n) == [1, 2])
+
+        InboxColumnProbe.frames.removeValue(forKey: .coFounderReaderNote)
+        await Self.press(monitor, window, "k", keyCode: 40)
+        try #require(await InboxKeyboardTests.until { model.inbox.open?.id == "seat-mail" })
+        await Self.press(monitor, window, "k", keyCode: 40)
+        try #require(await InboxKeyboardTests.until { InboxColumnProbe.frames[.message("shared-card-m-3")] != nil })
+        #expect(InboxColumnProbe.frames[.coFounderReaderNote] == nil)
+        #expect(model.inbox.openQuestion?.options.map(\.n) == [1, 2])
+    }
+
     // MARK: Sending returns the keys to the reader
 
     /// ⌘↵: the monitor returns it in text mode, and the window offers it as a key equivalent, as the application

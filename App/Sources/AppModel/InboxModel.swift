@@ -42,13 +42,14 @@ struct InboxGroups: Equatable {
     var prompts: [InboxPrompt] = []
     var waitingOnSeats: [InboxConversation] = []
     var discussions: [InboxDiscussion] = []
+    var withCoFounder: [InboxConversation] = []
     var closed: [InboxConversation] = []
     /// The seat's live state for each conversation waiting on a seat, and for the open one, by conversation id.
     var seatStatuses: [String: InboxSeatStatus] = [:]
     /// The Mac's index: these groups in the index's order, filtered, or the Done list.
     var index = InboxIndex()
 
-    /// The conversations waiting on him: the sidebar row's count.
+    /// The conversations waiting on the owner, excluding session prompts.
     var waitingCount: Int { waitingOnYou.count }
 
     /// Conversations sort by the plugin's order (newest first); prompts and discussions by session title.
@@ -56,9 +57,10 @@ struct InboxGroups: Equatable {
         var groups = InboxGroups()
         for c in conversations {
             switch c.state {
+            case .closed: groups.closed.append(c)
+            case _ where c.isForCoFounderOnly: groups.withCoFounder.append(c)
             case .waitingOnYou: groups.waitingOnYou.append(c)
             case .waitingOnSeat: groups.waitingOnSeats.append(c)
-            case .closed: groups.closed.append(c)
             }
         }
         groups.prompts = prompts
@@ -129,7 +131,7 @@ struct InboxIndexRow: Identifiable, Equatable {
     }
 
     static func conversation(_ c: InboxConversation) -> InboxIndexRow {
-        InboxIndexRow(id: "c:" + c.id, item: .conversation(c), waitingOnYou: c.state == .waitingOnYou, card: c.kind == .card)
+        InboxIndexRow(id: "c:" + c.id, item: .conversation(c), waitingOnYou: c.isWaitingOnOwner, card: c.kind == .card)
     }
 
     static func prompt(_ p: InboxPrompt) -> InboxIndexRow {
@@ -150,17 +152,18 @@ struct InboxIndexRow: Identifiable, Equatable {
     }
 }
 
-/// The Mac inbox's index, in the order it draws: what waits on him above a divider, what waits on a seat below it,
-/// dimmed. With Done shown, the closed conversations alone. Derived with the groups, once per change of the list,
-/// the sessions, the filter or the Done switch.
+/// The Mac inbox's index in display order, derived when the list, sessions, filter or archive selection changes.
 struct InboxIndex: Equatable {
     /// Conversations waiting on him, newest activity first, then sessions waiting on him for a permission or an
     /// answer. With Done shown, the closed conversations, newest first.
     var waiting: [InboxIndexRow] = []
     /// Conversations waiting on a seat, newest activity first, then open discussions. Empty with Done shown.
     var onSeats: [InboxIndexRow] = []
+    /// Open conversations addressed only to the co-founder, newest activity first.
+    var withCoFounder: [InboxIndexRow] = []
 
-    var rows: [InboxIndexRow] { waiting + onSeats }
+    var isEmpty: Bool { waiting.isEmpty && onSeats.isEmpty && withCoFounder.isEmpty }
+    var rows: [InboxIndexRow] { waiting + onSeats + withCoFounder }
     /// Every row's id in the index's order: what j and k walk.
     var ids: [String] { rows.map(\.id) }
     /// The conversation ids in the index's order: what j and k walk in the reader.
@@ -173,6 +176,7 @@ struct InboxIndex: Equatable {
         } else {
             index.waiting = newestFirst(groups.waitingOnYou).map(InboxIndexRow.conversation) + groups.prompts.map(InboxIndexRow.prompt)
             index.onSeats = newestFirst(groups.waitingOnSeats).map(InboxIndexRow.conversation) + groups.discussions.map(InboxIndexRow.discussion)
+            index.withCoFounder = newestFirst(groups.withCoFounder).map(InboxIndexRow.conversation)
         }
 
         // `/`: rows whose text holds every word typed, in any case.
@@ -184,6 +188,7 @@ struct InboxIndex: Equatable {
             }
             index.waiting = index.waiting.filter(matches)
             index.onSeats = index.onSeats.filter(matches)
+            index.withCoFounder = index.withCoFounder.filter(matches)
         }
         return index
     }
@@ -456,7 +461,7 @@ final class InboxModel {
     var isShown: Bool { hostId != nil }
 
     /// Conversations waiting on him, for the sidebar row; the same rule as `InboxGroups.waitingCount`.
-    var waitingCount: Int { list.conversations.filter { $0.state == .waitingOnYou }.count }
+    var waitingCount: Int { list.conversations.count(where: \.isWaitingOnOwner) }
 
     /// The seconds between `list` calls: a quick beat while the inbox is in front, a slow one for the sidebar count.
     static func pollInterval(frontmost: Bool) -> TimeInterval { frontmost ? 4 : 30 }
@@ -570,7 +575,8 @@ final class InboxModel {
     private func reloadOpenIfChanged(client: InboxClient) async {
         guard case .conversation(let id) = selection else { return }
         let listed = list.conversations.first { $0.id == id }
-        guard open?.id != id || listed?.updatedAt != open?.updatedAt || listed?.state != open?.state else { return }
+        guard open?.id != id || listed?.updatedAt != open?.updatedAt || listed?.state != open?.state
+                || listed?.to != open?.to else { return }
         if let conversation = try? await client.get(id) { await show(conversation) }
     }
 

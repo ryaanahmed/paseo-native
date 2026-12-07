@@ -14212,6 +14212,38 @@
         }
       }
     },
+    "Asked of John. You can answer it too.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Asked of John. You can answer it too."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这是问约翰的。你也可以回答。"
+          }
+        }
+      }
+    },
+    "With John": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "With John"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "交给约翰"
+          }
+        }
+      }
+    },
     "Nothing waiting": {
       "localizations": {
         "en": {

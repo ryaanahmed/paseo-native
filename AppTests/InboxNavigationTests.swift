@@ -16,6 +16,7 @@ actor IndexInboxPlugin: InboxTransport {
         var updated: String
         var snippet = ""
         var messages: [JSONValue] = []
+        var to: String?
     }
 
     private var conversations: [String: Conversation] = [:]
@@ -78,6 +79,7 @@ actor IndexInboxPlugin: InboxTransport {
                                         "seat": .string(c.seat), "state": .string(c.state), "updatedAt": .string(c.updated),
                                         "snippet": .string(c.snippet)]
         if messages { raw["messages"] = .array(c.messages) }
+        raw["to"] = c.to.map(JSONValue.string)
         return .object(raw)
     }
 }
@@ -105,9 +107,10 @@ actor IndexInboxPlugin: InboxTransport {
     }
 
     static func conversation(_ id: String, _ state: String, _ updated: String, card: Bool = false,
-                             subject: String? = nil, snippet: String = "") -> IndexInboxPlugin.Conversation {
+                             subject: String? = nil, snippet: String = "", to: String? = nil) -> IndexInboxPlugin.Conversation {
         IndexInboxPlugin.Conversation(id: id, kind: card ? "card" : "mail", subject: subject ?? "Subject " + id, state: state,
-                                      updated: "2026-12-05T" + updated + ":00Z", snippet: snippet, messages: messages(id, card: card))
+                                      updated: "2026-12-05T" + updated + ":00Z", snippet: snippet, messages: messages(id, card: card),
+                                      to: to)
     }
 
     /// Waiting on him: b (a card, newest) then a. Waiting on a seat: d then c. Closed: x.
@@ -219,6 +222,36 @@ actor IndexInboxPlugin: InboxTransport {
     }
 
     // MARK: Index keys
+
+    @Test func exclusiveCardsFollowTheOwnersSectionsAndFilterAndArchiveNormally() async {
+        let recipient = InboxRecordTests.coFounderRecipient
+        let plugin = IndexInboxPlugin([
+            Self.conversation("archived", "closed", "15:00", card: true, to: recipient),
+            Self.conversation("exclusive-new", "waiting_on_you", "14:00", card: true, subject: "Delivery plan", to: recipient),
+            Self.conversation("exclusive-old", "waiting_on_seat", "13:00", card: true, to: recipient),
+            Self.conversation("shared", "waiting_on_you", "12:00", card: true, to: "both"),
+            Self.conversation("seat", "waiting_on_seat", "11:00"),
+        ])
+        let model = await Self.model(plugin)
+        let index = model.inboxGroups.index
+        #expect(index.waiting.map(\.id) == ["c:shared"])
+        #expect(index.onSeats.map(\.id) == ["c:seat"])
+        #expect(index.withCoFounder.map(\.id) == ["c:exclusive-new", "c:exclusive-old"])
+        #expect(index.withCoFounder.allSatisfy { $0.card && !$0.waitingOnYou })
+        #expect(index.ids == ["c:shared", "c:seat", "c:exclusive-new", "c:exclusive-old"])
+        #expect(index.conversationIds == ["shared", "seat", "exclusive-new", "exclusive-old"])
+
+        model.inbox.filter = "delivery"
+        let filtered = model.makeInboxGroups().index
+        #expect(filtered.ids == ["c:exclusive-new"])
+        #expect(!filtered.isEmpty)
+
+        model.inbox.filter = ""
+        model.inbox.showDone = true
+        let archive = model.makeInboxGroups().index
+        #expect(archive.ids == ["c:archived"])
+        #expect(archive.withCoFounder.isEmpty)
+    }
 
     @Test func jAndKMoveGAndGJumpEnterAndOOpen() async {
         let model = await Self.model(Self.plugin())
