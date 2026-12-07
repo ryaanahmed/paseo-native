@@ -367,10 +367,15 @@ import Testing
         defer { window.contentView = nil }
         let editor = try await Self.replying("a", "ok", model: model, monitor: monitor, window: window, view: view)
 
-        // ⌘↵ sends; the keyboard is back in nav mode with the draft empty.
-        await Self.commandReturn(monitor, window)
+        await Self.press(monitor, window, "\r", keyCode: NavKeyPress.returnKeyCode, shift: true)
+        #expect(await InboxKeyboardTests.until { editor.string == "ok\n" })
+        #expect(await plugin.calls.allSatisfy { $0.method != "send" })
+        await Self.type(monitor, window, "go")
+
+        // Return sends and gives the keyboard back to the reader.
+        await Self.press(monitor, window, "\r", keyCode: NavKeyPress.returnKeyCode)
         #expect(await InboxKeyboardTests.until { model.inbox.sends == 1 })
-        #expect(await plugin.calls.contains { $0.method == "send" && $0.input["id"] == "a" && $0.input["text"] == "ok" })
+        #expect(await plugin.calls.contains { $0.method == "send" && $0.input["id"] == "a" && $0.input["text"] == "ok\ngo" })
         #expect(await InboxKeyboardTests.until { Self.readerHoldsTheKeys(model, monitor, window) })
         #expect(window.firstResponder !== editor)
         #expect(model.inbox.drafts.reply("a") == "")
@@ -388,6 +393,41 @@ import Testing
         // r starts the next reply.
         await Self.press(monitor, window, "r", keyCode: 15)
         #expect(await InboxKeyboardTests.until { window.firstResponder is NSTextView })
+    }
+
+    @Test func writeBodySendsOnReturnAndKeepsShiftReturnAsANewline() async throws {
+        let conversation = InboxNavigationTests.conversation("new", "waiting_on_seat", "12:00")
+        let plugin = FakeInboxPlugin([
+            "list": InboxModelTests.listJSON([]),
+            "send": IndexInboxPlugin.json(conversation, messages: true),
+        ])
+        let (model, monitor, window, view) = await Self.inbox(plugin)
+        defer {
+            model.inbox.drafts.setNewMessage(InboxNewMessageDraft())
+            window.contentView = nil
+        }
+        model.inbox.drafts.setNewMessage(InboxNewMessageDraft(seat: "Engine", subject: "Subject", text: "Ready"))
+        model.inbox.newMessage()
+        try #require(await InboxKeyboardTests.until { InboxKeyboardTests.find(NSTextView.self, in: view) != nil })
+        let editor = try #require(InboxKeyboardTests.find(NSTextView.self, in: view))
+        await Self.tab(monitor, window)
+        try #require(await InboxKeyboardTests.until { (window.firstResponder as? NSTextView)?.isFieldEditor == true })
+        await Self.press(monitor, window, "\r", keyCode: NavKeyPress.returnKeyCode)
+        #expect(await plugin.calls.allSatisfy { $0.method != "send" })
+
+        window.makeFirstResponder(editor)
+        editor.setSelectedRange(NSRange(location: 0, length: 5))
+        await Self.press(monitor, window, "\r", keyCode: NavKeyPress.returnKeyCode, shift: true)
+        #expect(await InboxKeyboardTests.until { editor.string == "\n" })
+        await Self.press(monitor, window, "\r", keyCode: NavKeyPress.returnKeyCode)
+        #expect(editor.string == "\n")
+        #expect(await plugin.calls.allSatisfy { $0.method != "send" })
+
+        editor.setSelectedRange(NSRange(location: 0, length: 1))
+        await Self.type(monitor, window, "ok")
+        await Self.press(monitor, window, "\r", keyCode: NavKeyPress.returnKeyCode)
+        #expect(await InboxKeyboardTests.until { model.inbox.open?.id == "new" && Self.readerHoldsTheKeys(model, monitor, window) })
+        #expect(await plugin.calls.contains { $0.method == "send" && $0.input["subject"] == "Subject" && $0.input["text"] == "ok" })
     }
 
     @Test func aReplySentWithTheSendButtonLeavesTheReaderHoldingTheKeys() async throws {
@@ -474,7 +514,59 @@ import Testing
         #expect(abs(row.minX - reply.minX) < 1)
         #expect(abs(row.width - reply.width) < 1)
         Self.expectCentredColumn(reply, paneWidth: view.bounds.width)
-        print("Inbox column: \(reply.width) points at \(Theme.content)-point content size")
+    }
+
+    @Test func inboxTextAndReplyBoxAlignWithTheSession() async throws {
+        let id = "wide-alignment"
+        let plugin = IndexInboxPlugin([
+            InboxNavigationTests.conversation(id, "waiting_on_you", "12:00", card: true),
+        ])
+        let model = await InboxNavigationTests.model(plugin)
+        await model.inbox.select(id, client: model.inboxClient())
+        let (inboxWindow, inboxView) = Self.showWideInbox(model)
+        defer { Self.closeWideInbox(inboxWindow) }
+
+        let host = HostStore(offer: .direct(serverId: "alignment-test", endpoint: "localhost:1", useTls: false, password: nil),
+                             label: "Fixture", clientId: "test", appVersion: "test")
+        let agent = try #require(Agent(["id": "alignment-session", "status": "idle", "title": "Fixture", "cwd": "/test"]))
+        host.agents[agent.id] = agent
+        var timeline = AgentTimeline()
+        timeline.applyPage(["direction": "tail", "epoch": "fixture", "entries": [
+            ["seqStart": 0, "seqEnd": 0, "item": ["type": "assistant_message", "text": "A plain session reply."]],
+        ], "startCursor": ["seq": 0], "endCursor": ["seq": 0]])
+        host.timelines[agent.id] = timeline
+        let sessionModel = AppModel(testHosts: [host])
+        sessionModel.destination = .agent(AgentRef(serverId: host.id, agentId: agent.id))
+        let (sessionWindow, sessionView) = Self.showWidePane(
+            AgentView(host: host, agentId: agent.id, workspace: nil).environment(sessionModel))
+        defer {
+            sessionWindow.contentView = nil
+            sessionWindow.close()
+        }
+
+        let incoming: InboxColumnProbe.Target = .messageText(id + "-m-1")
+        let card: InboxColumnProbe.Target = .messageText(id + "-m-3")
+        try #require(await InboxKeyboardTests.until {
+            inboxView.layoutSubtreeIfNeeded()
+            sessionView.layoutSubtreeIfNeeded()
+            return [incoming, card, .replyBox].allSatisfy { InboxColumnProbe.frames[$0] != nil }
+                && InboxKeyboardTests.find(ReplyNativeTextView.self, in: sessionView)?.string == "A plain session reply."
+                && InboxKeyboardTests.find(MacComposerEditor.self, in: sessionView)?.enclosingScrollView != nil
+        })
+        let sessionText = try #require(InboxKeyboardTests.find(ReplyNativeTextView.self, in: sessionView))
+        let sessionTextX = sessionText.convert(sessionText.textContainerOrigin, to: sessionView).x
+        for target in [incoming, card] {
+            let inboxText = try #require(InboxColumnProbe.frames[target])
+            #expect(abs(inboxText.minX - sessionTextX) < 1)
+        }
+
+        let editor = try #require(InboxKeyboardTests.find(MacComposerEditor.self, in: sessionView))
+        let scroll = try #require(editor.enclosingScrollView)
+        // ComposerShell pads its editor by 6 points, then its glass box by another 8.
+        let composer = scroll.convert(scroll.bounds, to: sessionView).insetBy(dx: -14, dy: 0)
+        let reply = try #require(InboxColumnProbe.frames[.replyBox])
+        #expect(abs(reply.minX - composer.minX) < 1)
+        #expect(abs(reply.width - composer.width) < 1)
     }
 
     @Test func bothIndexGroupsShareTheCentredColumn() async throws {
@@ -497,12 +589,15 @@ import Testing
     }
 
     private static func showWideInbox(_ model: AppModel) -> (NSWindow, NSView) {
+        InboxColumnProbe.recording = true
+        return showWidePane(InboxView(model: model).environment(model))
+    }
+
+    private static func showWidePane(_ root: some View) -> (NSWindow, NSView) {
         let bounds = NSRect(x: 0, y: 0, width: 1800, height: 700)
         let window = offscreenWindow(contentRect: bounds, styleMask: [.borderless])
         window.isReleasedWhenClosed = false
-        InboxColumnProbe.recording = true
-        let root = InboxView(model: model).environment(model).frame(width: bounds.width, height: bounds.height)
-        let view = NSHostingView(rootView: root)
+        let view = NSHostingView(rootView: root.frame(width: bounds.width, height: bounds.height))
         view.sizingOptions = []
         window.contentView = view
         view.frame = bounds
@@ -518,7 +613,7 @@ import Testing
 
     private static func expectCentredColumn(_ frame: CGRect, paneWidth: CGFloat) {
         #expect(abs(frame.midX - paneWidth / 2) < 1)
-        #expect(abs(frame.width - Theme.inboxColumnWidth) < 1)
+        #expect(abs(frame.width - min(Theme.chatMaxWidth, paneWidth - 32)) < 1)
     }
 
     // MARK: Renders for the owner to look at

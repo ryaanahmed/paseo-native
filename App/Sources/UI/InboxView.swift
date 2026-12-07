@@ -499,7 +499,7 @@ private struct InboxConversationView: View {
             InboxTextBox(text: text, placeholder: question == nil
                 ? String(localized: "Reply to \(conversation.seat)…", bundle: AppBuild.resources)
                 : String(localized: "Reply to \(conversation.seat), or a note for your answer…", bundle: AppBuild.resources),
-                focus: $focus)
+                focus: $focus, send: reply)
                 .modifier(InboxColumnProbe(target: .replyBox))
             HStack(spacing: 10) {
                 InboxSendControl(delivery: $inbox.delivery, closeAfterSending: $inbox.closeAfterSending,
@@ -541,7 +541,7 @@ private struct InboxConversationView: View {
     }
 
     private func reply() {
-        guard let client else { return }
+        guard canSend, !inputMethodComposing(), let client else { return }
         Task { _ = await model.inbox.reply(client: client) }
     }
 
@@ -744,17 +744,17 @@ private struct InboxColumn: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .frame(maxWidth: Theme.inboxColumnWidth, alignment: .leading)
+            .frame(maxWidth: Theme.chatMaxWidth, alignment: .leading)
             .modifier(InboxColumnProbe(target: probe))
-            .padding(.horizontal, 20)
+            .padding(.horizontal, 16)
             .frame(maxWidth: .infinity)
     }
 }
 
-/// Records column content and reply box frames in the same coordinates during offscreen layout tests.
+/// Records column, message text and reply box frames during offscreen layout tests.
 struct InboxColumnProbe: ViewModifier {
     enum Target: Hashable {
-        case indexRow(String), message(String), replyBox
+        case indexRow(String), message(String), messageText(String), replyBox
     }
 
     let target: Target?
@@ -791,13 +791,18 @@ private struct InboxMessageView: View {
 
     var body: some View {
         if !message.options.isEmpty {
-            content.frame(maxWidth: .infinity, alignment: .leading)
+            content
+                .padding(.horizontal, 4)
+                .frame(maxWidth: .infinity, alignment: .leading)
         } else {
             // The bubble fits its text and leaves at least 80 points open on the far side.
             let mine = message.isFromOwner
             VStack(alignment: mine ? .trailing : .leading, spacing: 3) {
                 content
-                    .padding(.horizontal, 12).padding(.vertical, 9)
+                    // A seat's text starts at the session timeline's 4-point row inset.
+                    .padding(.leading, mine ? 12 : 4)
+                    .padding(.trailing, 12)
+                    .padding(.vertical, 9)
                     .background(mine ? Theme.surface2 : Theme.surface1, in: RoundedRectangle(cornerRadius: 12))
                 if mine, let receipt = message.receipt { InboxReceiptMark(receipt: receipt) }
             }
@@ -819,6 +824,7 @@ private struct InboxMessageView: View {
             if !message.text.isEmpty {
                 Text(text ?? AttributedString(message.text)).font(.ui(size: Theme.content)).textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
+                    .modifier(InboxColumnProbe(target: .messageText(message.id)))
             }
             if !message.options.isEmpty {
                 VStack(alignment: .leading, spacing: 5) {
@@ -902,7 +908,7 @@ extension InboxDelivery {
     }
 }
 
-/// The Send button with the delivery picked beside it, then "Close after sending". ⌘↵ sends.
+/// The Send button with the delivery picked beside it, then "Close after sending".
 private struct InboxSendControl: View {
     @Binding var delivery: InboxDelivery
     @Binding var closeAfterSending: Bool
@@ -917,7 +923,7 @@ private struct InboxSendControl: View {
                 .keyboardShortcut(.return, modifiers: .command)
                 .buttonStyle(.borderedProminent).tint(delivery == .interrupt ? Theme.destructive : Theme.accent)
                 .disabled(!enabled || busy)
-                .help(delivery.explanation + " (⌘↩)")
+                .help(delivery.explanation + " " + String(localized: "Return or Command-Return to send. Shift-Return for a new line.", bundle: AppBuild.resources))
                 .focusable()
                 .focused(focus, equals: .send)
             Menu {
@@ -950,6 +956,7 @@ private struct InboxTextBox: View {
     let placeholder: String
     var focus: FocusState<InboxFocus?>.Binding
     var minHeight: CGFloat = 64
+    let send: () -> Void
 
     var body: some View {
         ZStack(alignment: .topLeading) {
@@ -962,6 +969,12 @@ private struct InboxTextBox: View {
                 .scrollContentBackground(.hidden)
                 .padding(.vertical, 8)
                 .focused(focus, equals: .text)
+                .onKeyPress(keys: [.return], phases: [.down, .repeat]) { key in
+                    // Leave Shift-Return and marked text to the editor, as the session composer does.
+                    guard !key.modifiers.contains(.shift), !inputMethodComposing() else { return .ignored }
+                    send()
+                    return .handled
+                }
         }
         .frame(minHeight: minHeight, maxHeight: 200)
         .padding(.horizontal, 6)
@@ -1042,7 +1055,8 @@ struct InboxWriteView: View {
             .focused($focus, equals: .to)
             TextField("Subject", text: field(\.subject)).textFieldStyle(.roundedBorder).font(.ui(size: Theme.base))
                 .focused($focus, equals: .subject)
-            InboxTextBox(text: field(\.text), placeholder: String(localized: "Message", bundle: AppBuild.resources), focus: $focus, minHeight: 160)
+            InboxTextBox(text: field(\.text), placeholder: String(localized: "Message", bundle: AppBuild.resources),
+                         focus: $focus, minHeight: 160, send: send)
             HStack(spacing: 10) {
                 InboxSendControl(delivery: $inbox.delivery, closeAfterSending: $inbox.closeAfterSending,
                                  enabled: hasMessage, busy: model.inbox.busy, focus: $focus) { send() }
@@ -1114,7 +1128,7 @@ struct InboxWriteView: View {
     }
 
     private func send() {
-        guard let client = model.inboxClient() else { return }
+        guard hasMessage, !model.inbox.busy, !inputMethodComposing(), let client = model.inboxClient() else { return }
         Task { _ = await model.inbox.write(client: client) }
     }
 }
