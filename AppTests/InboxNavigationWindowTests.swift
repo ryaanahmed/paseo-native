@@ -138,6 +138,43 @@ import Testing
         return (model, monitor, window, view)
     }
 
+    @Test func theInboxAndArchiveButtonsMarkAndShowTheirLists() async throws {
+        InboxListButtonProbe.recording = true
+        let (model, _, window, _) = await Self.inbox(InboxNavigationTests.plugin())
+        defer {
+            window.contentView = nil
+            InboxListButtonProbe.recording = false
+            InboxListButtonProbe.buttons.removeAll()
+        }
+        func selectedButtonShowsDone(_ done: Bool) -> Bool {
+            InboxListButtonProbe.buttons[done]?.selected == true
+                && InboxListButtonProbe.buttons[!done]?.selected == false
+        }
+        func pressListButton(showsDone: Bool) throws {
+            let button = try #require(InboxListButtonProbe.buttons[showsDone])
+            button.press()
+        }
+
+        let openRows = ["c:b", "c:a", "c:d", "c:c"]
+        #expect(model.inboxGroups.index.ids == openRows)
+        try #require(await InboxKeyboardTests.until { selectedButtonShowsDone(false) })
+
+        try pressListButton(showsDone: true)
+        try #require(await InboxKeyboardTests.until { model.inboxGroups.index.ids == ["c:x"] })
+        try #require(await InboxKeyboardTests.until { selectedButtonShowsDone(true) })
+
+        // Pressing the selected button leaves the list and the row highlight alone.
+        model.keyboard.inboxRow = "c:x"
+        try pressListButton(showsDone: true)
+        await InboxKeyboardTests.settle()
+        #expect(model.inboxGroups.index.ids == ["c:x"])
+        #expect(model.keyboard.inboxRow == "c:x")
+
+        try pressListButton(showsDone: false)
+        try #require(await InboxKeyboardTests.until { model.inboxGroups.index.ids == openRows })
+        #expect(await InboxKeyboardTests.until { selectedButtonShowsDone(false) })
+    }
+
     @Test func slashTypesInTheFilterEscClearsItAndReturnKeepsIt() async throws {
         // Subjects with no word in common, as "Subject b" would match "b" in every subject.
         let (model, monitor, window, _) = await Self.inbox(IndexInboxPlugin([

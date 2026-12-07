@@ -382,10 +382,10 @@ struct ShortcutsHelpView: View {
             ("↩ / o", String(localized: "Open the highlighted conversation", bundle: AppBuild.resources)),
             ("g g / G", String(localized: "First / last", bundle: AppBuild.resources)),
             ("/", String(localized: "Filter the list; Esc clears the filter", bundle: AppBuild.resources)),
-            ("d", String(localized: "Switch between the open conversations and Done", bundle: AppBuild.resources)),
+            ("d", String(localized: "Switch between Inbox and Archive", bundle: AppBuild.resources)),
             ("u", String(localized: "Back to the list", bundle: AppBuild.resources)),
             ("1…9", String(localized: "Answer the card's option at once", bundle: AppBuild.resources)),
-            ("e", String(localized: "Close the conversation into Done", bundle: AppBuild.resources)),
+            ("e", String(localized: "Archive the conversation and return to the list", bundle: AppBuild.resources)),
             ("Space / ⇧Space", String(localized: "Page down / up", bundle: AppBuild.resources)),
             ("↓ / ↑", String(localized: "In a conversation, scroll a few lines", bundle: AppBuild.resources)),
         ])]

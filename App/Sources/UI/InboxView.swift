@@ -67,7 +67,7 @@ private struct InboxBackBar: View {
     var body: some View {
         HStack {
             Button { model.performNav(.backToIndex) } label: {
-                Label(model.inbox.showDone ? "Done" : "Inbox", systemImage: "chevron.left").font(.ui(size: 13))
+                Label(model.inbox.showDone ? "Archive" : "Inbox", systemImage: "chevron.left").font(.ui(size: 13))
             }
             .buttonStyle(.plain)
             .foregroundStyle(Theme.accentBright)
@@ -81,8 +81,8 @@ private struct InboxBackBar: View {
 
 // MARK: Index
 
-/// The index: what waits on him, newest first; under a thin line and dimmed, what waits on a seat. With Done shown,
-/// the closed conversations. Each row has a column of marks at its left: waiting on him, and a card.
+/// The inbox shows what waits on him, then what waits on a seat below a thin line. The archive shows closed
+/// conversations. Each row's marks indicate whether it is waiting on him or has a card.
 private struct InboxIndexView: View {
     @Environment(AppModel.self) private var model
     @FocusState private var filterFocused: Bool
@@ -95,7 +95,8 @@ private struct InboxIndexView: View {
         let drafts = model.inbox.drafts.conversationsWithDrafts
         VStack(spacing: 0) {
             HStack(spacing: 12) {
-                Text(done ? "Done" : "Inbox").font(.ui(size: 16, weight: .medium))
+                listButton(showsDone: false, selected: !done)
+                listButton(showsDone: true, selected: done)
                 TextField("Filter (/)", text: $inbox.filter)
                     .textFieldStyle(.roundedBorder).font(.ui(size: 13))
                     .frame(maxWidth: 260)
@@ -104,11 +105,6 @@ private struct InboxIndexView: View {
                     .onSubmit { leaveFilter(clearing: false) }
                     .onExitCommand { leaveFilter(clearing: true) }
                 Spacer()
-                Button { model.performNav(.toggleDone) } label: {
-                    Label(done ? "Inbox" : "Done", systemImage: done ? "tray" : "checkmark.circle").font(.ui(size: 13))
-                }
-                .buttonStyle(.plain)
-                .help(done ? "Show the open conversations (d)" : "Show the closed conversations (d)")
                 Button { model.inbox.newMessage() } label: {
                     Label("Write", systemImage: "square.and.pencil").font(.ui(size: 13))
                 }
@@ -153,9 +149,30 @@ private struct InboxIndexView: View {
         .onReceive(NotificationCenter.default.publisher(for: .focusInboxFilter)) { _ in filterFocused = true }
     }
 
+    @ViewBuilder private func listButton(showsDone: Bool, selected: Bool) -> some View {
+        let button = Button {
+            if model.inbox.showDone != showsDone { model.performNav(.toggleDone) }
+        } label: {
+            Label(showsDone ? "Archive" : "Inbox", systemImage: showsDone ? "archivebox" : "tray")
+                .font(.ui(size: 16, weight: selected ? .medium : .regular))
+                .foregroundStyle(selected ? Color.primary : Theme.muted)
+        }
+        .help(showsDone ? "Closed conversations (d)" : "Open conversations (d)")
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        #if DEBUG
+        if InboxListButtonProbe.recording {
+            button.buttonStyle(InboxListButtonProbe(showsDone: showsDone, selected: selected))
+        } else {
+            button.buttonStyle(.plain)
+        }
+        #else
+        button.buttonStyle(.plain)
+        #endif
+    }
+
     private func emptyText(done: Bool) -> String {
         if !model.inbox.filter.isEmpty { return String(localized: "Nothing matches the filter", bundle: AppBuild.resources) }
-        return done ? String(localized: "No closed conversations", bundle: AppBuild.resources)
+        return done ? String(localized: "No conversations in Archive", bundle: AppBuild.resources)
             : String(localized: "Nothing waiting", bundle: AppBuild.resources)
     }
 
@@ -167,6 +184,32 @@ private struct InboxIndexView: View {
         model.performNav(.leaveText)
     }
 }
+
+#if DEBUG
+/// Lets an offscreen test trigger the rendered buttons without routing mouse events through the window server.
+struct InboxListButtonProbe: PrimitiveButtonStyle {
+    @MainActor struct ButtonState {
+        let selected: Bool
+        let configuration: Configuration
+
+        func press() { configuration.trigger() }
+    }
+
+    static var recording = false
+    static var buttons: [Bool: ButtonState] = [:]
+
+    let showsDone: Bool
+    let selected: Bool
+
+    func makeBody(configuration: Configuration) -> some View {
+        Button(configuration)
+            .buttonStyle(.plain)
+            .onChange(of: selected, initial: true) {
+                Self.buttons[showsDone] = ButtonState(selected: selected, configuration: configuration)
+            }
+    }
+}
+#endif
 
 /// One row of the index. A conversation shows its subject, seat and last words (or the seat's state while it waits on
 /// the seat); a session waiting on him shows its question; a discussion has its close button.
@@ -467,8 +510,8 @@ private struct InboxConversationView: View {
                     .focused($focus, equals: .discuss)
                 Spacer()
                 if conversation.state != .closed {
-                    Button("Done") { close() }
-                        .help("Close the conversation and return to the list (e)")
+                    Button("Archive") { close() }
+                        .help("Archive the conversation and return to the list (e)")
                         .disabled(model.inbox.busy)
                         .focusable()
                         .focused($focus, equals: .done)
@@ -506,7 +549,7 @@ private struct InboxConversationView: View {
         model.answerInboxCard(n)
     }
 
-    /// Done does what e does: closes the conversation and returns to the list.
+    /// The Archive button and e both close the conversation and return to the list.
     private func close() {
         model.archiveInboxConversation()
     }
