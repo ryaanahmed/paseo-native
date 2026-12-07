@@ -77,13 +77,43 @@ events beside them); the live cache takes in only what arrived meanwhile.
 - A window extension clears follow, which the phase-less wheel of the tests left on: the follow
   check that ran when the extension's hold ended scrolled the list to the bottom.
 
+## Opening after a tall table reply
+
+In the four-item table fixture, the 60-row table's display item measured 6,896 points both before
+and after its document position changed from 129 to 2,246 points. At the first landing the short
+latest item ended at 9,327, followed by 14 points of spacing and the two-point bottom marker. The
+stack reported 9,343 points in all. Later it reported 11,034 points with the reply views unmounted.
+The clip tracked the new end, below the laid-out replies. The 200-row fixture showed the same
+failure at 41,040 points, with the latest reply last seen near 35,256.
+
+The lazy stack revised its estimate as its measured children changed. The bounded window kept the
+same four items. Removing an empty turn footer reproduced the same first landing and blank end.
+The prepared and cold openings reached the first landing with identical row heights and positions.
+Preparation finished before the jump in the prepared opening and after the first landing in the
+cold one.
+
+Follow checks the last display item's frame before accepting the end of the document. On macOS it
+compares the row's document position with the AppKit clip's viewport after subtracting the composer
+inset. Two checks at a blank end start one landing with the last item's ID and a bottom anchor.
+If an ID reissue lands within a tall reply, the walk approaches that reply's measured end before
+estimating the remaining rows. If no row is on screen, the walk steps back into the mounted window.
+The landing keeps its 16-tick limit and three ID reissues. A visible last item uses the existing
+follow path without another scroll.
+
+The unchanged cold 60-row opening recorded a 79.6 ms longest main-thread hold and 115.7 ms of
+main-thread CPU. Three passing runs recorded holds of 327.1, 59.0 and 72.2 ms, and CPU of
+127.8, 127.1 and 152.9 ms. The fixture drew four row bodies and measured two replies in every run.
+The recovery raised the scroller body count from four to nine. The prose opening still drew three
+scroller bodies in each paired run.
+
 ## Open failures
 
 - A session that opens on one reply taller than the viewport can leave blank space below it: the
   stack's height estimate for that reply leaves the document too tall (674 points in the table case;
   in the paragraph case the document is 7,368 points with no reply view at its end). The same happens
   without the window. Recorded as a known issue in
-  `sessionOpensAtTheEndOfAReplyTallerThanTheViewport`.
+  `sessionOpensAtTheEndOfAReplyTallerThanTheViewport`. The paragraph case reproduced in the
+  follow recovery verification, while the single-table case passed that run.
 
 ## What cannot be proved offscreen
 

@@ -561,7 +561,7 @@ struct AgentView: View {
                                           detail: detail, separateReasoning: autoExpandReasoning, scope: reader?.cacheScope)
         let scrollRequests = TimelineScrollRequests(
             following: $atBottom, followEnabled: followEnabled, bottomJumps: bottomJumps,
-            revision: displayedTimeline?.revision, pendingHold: $pendingHold, keyScrolls: keyScrolls)
+            revision: displayedTimeline?.revision, latestID: items.last?.id, pendingHold: $pendingHold, keyScrolls: keyScrolls)
         return VStack(spacing: 0) {
             TimelineScroller(initialPosition: initialScrollPosition, requests: scrollRequests, viewport: viewport,
                              mountedRange: live ? mountedRange : items.indices) {

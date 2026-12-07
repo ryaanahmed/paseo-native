@@ -264,4 +264,47 @@ private func milliseconds(_ duration: Duration) -> Double {
             #expect(dirty.height <= clip.bounds.height + 2)
         }
     }
+
+    enum TableOpening: CaseIterable {
+        case prepared, cold, tall
+    }
+
+    @Test(arguments: TableOpening.allCases)
+    func latestReplyIsVisibleAfterOpeningAndReturning(_ opening: TableOpening) async throws {
+        try await withFullTimelineDetail {
+            let latest = "The latest reply."
+            let reply = opening == .tall
+                ? "A tall table.\n\n" + studyTable(columns: 8, rows: 200)
+                : "Before the table.\n\n" + studyTable(columns: 8, rows: 60) + "\n\nAfter the table."
+            let timeline = tableSession([reply, latest])
+            let fixture = try TimelineScrollFixture(timeline: timeline, mountImmediately: false)
+            defer { fixture.close() }
+            if opening == .prepared {
+                fixture.display.renders.replyWidth = min(Theme.chatMaxWidth, fixture.view.bounds.width - 32) - 8
+                await fixture.display.renders.prepare(timeline.rows, streaming: nil)
+            }
+
+            @MainActor func expectLatestVisible(_ action: String) throws {
+                let scroll = try #require(fixture.scroll)
+                let clip = scroll.contentView
+                var viewport = clip.bounds
+                viewport.size.height -= scroll.contentInsets.top + scroll.contentInsets.bottom
+                viewport.origin.y += scroll.contentInsets.top
+                let context = "\(action): \(fixture.geometrySummary) \(TimelineFollowCounters.log.suffix(20))"
+                let replyView = try #require(fixture.visibleReply(latest), "\(context)")
+                #expect(replyView.convert(replyView.bounds, to: clip).intersects(viewport), "\(context)")
+            }
+
+            fixture.mount()
+            // Let the bounded follow task finish before testing the native view.
+            await fixture.pump(.milliseconds(600))
+            try expectLatestVisible("open")
+
+            fixture.jump(to: "prompt-0")
+            #expect(await fixture.settle { fixture.visibleReply(latest) == nil })
+            fixture.returnToLatest()
+            await fixture.pump(.milliseconds(600))
+            try expectLatestVisible("return to latest")
+        }
+    }
 }
