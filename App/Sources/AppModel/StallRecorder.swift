@@ -10,8 +10,9 @@ import AppKit
 ///
 /// A background thread asks the main queue for a heartbeat every second and checks four times a second
 /// how long ago the last one came. When no heartbeat has come
-/// for 5 seconds it appends one JSON line, again at 30 seconds, then every 60 seconds, and once more
-/// when the main thread answers, with the stall's whole length. The file keeps its last 200 lines.
+/// for 5 seconds it appends one JSON line, again at 10, 15, 20 and 30 seconds, then every 30 seconds
+/// through five minutes. It writes the whole length when the main thread answers. The file keeps
+/// its last 200 lines.
 /// Healthy running writes nothing.
 ///
 /// The main thread keeps a breadcrumb here: the page in front, the timeline's size and follow state,
@@ -62,26 +63,23 @@ final class StallRecorder: Sendable {
     let heartbeatInterval: Duration
     /// The first line of a stall.
     let firstReport: Duration
-    /// The second line; after it, one line every `repeatReport`.
-    let secondReport: Duration
-    let repeatReport: Duration
+    private let reportTimes: [Duration]
     let keptLines: Int
 
     private let capturesSessionOpen: Bool
     private let state: OSAllocatedUnfairLock<State>
     private let clock = SuspendingClock()
 
-    init(directory: URL, tick: Duration = .milliseconds(250), heartbeatInterval: Duration = .seconds(1), firstReport: Duration = .seconds(5),
-         secondReport: Duration = .seconds(30), repeatReport: Duration = .seconds(60), keptLines: Int = 200, capturesSessionOpen: Bool = false) {
+    init(directory: URL, tick: Duration = .milliseconds(250), heartbeatInterval: Duration = .seconds(1),
+         reportTimes: [Duration] = StallRecorder.reportSchedule(), keptLines: Int = 200, capturesSessionOpen: Bool = false) {
         self.directory = directory
         self.tick = tick
         self.heartbeatInterval = heartbeatInterval
-        self.firstReport = firstReport
-        self.secondReport = secondReport
-        self.repeatReport = repeatReport
+        self.firstReport = reportTimes[0]
+        self.reportTimes = reportTimes
         self.keptLines = keptLines
         self.capturesSessionOpen = capturesSessionOpen
-        state = OSAllocatedUnfairLock(initialState: State(lastHeartbeat: SuspendingClock.now, nextReport: firstReport))
+        state = OSAllocatedUnfairLock(initialState: State(lastHeartbeat: SuspendingClock.now))
     }
 
     // MARK: Breadcrumb, written by the main thread
@@ -143,12 +141,12 @@ final class StallRecorder: Sendable {
         }
     }
 
-    /// The session view's latest pass: its session, how many display items it laid out, and whether
-    /// it follows the bottom.
-    func noteTimeline(session: String, displayItems: Int, followingBottom: Bool) {
+    /// The session view's latest display item count, mounted slice and follow flag.
+    func noteTimeline(session: String, displayItems: Int, mountedRange: Range<Int>, followingBottom: Bool) {
         state.withLock {
             $0.crumb.timelineSession = session
             $0.crumb.displayItems = displayItems
+            $0.crumb.mountedRange = mountedRange
             $0.crumb.followingBottom = followingBottom
         }
     }
@@ -222,7 +220,6 @@ final class StallRecorder: Sendable {
             $0.lastHeartbeat = now
             $0.heartbeatPending = false
             $0.heartbeats += 1
-            $0.nextReport = firstReport
             $0.crumb.counts = StallCounts()
         }
     }
@@ -231,21 +228,31 @@ final class StallRecorder: Sendable {
     /// the next report, and asks the main queue for a heartbeat a second after the last one, when none
     /// is waiting.
     private func watch(sampler: MainThreadSampler) {
+        var answeredHeartbeats = 0
+        var cpuBaseline = sampler.cpuMicroseconds()
+        var stallSerial: UUID?
+        var nextReport = 0
+
         while true {
             Thread.sleep(forTimeInterval: tick / .seconds(1))
             let now = clock.now
-            let due: Due = state.withLock {
+            let due: Due = state.withLock { [answeredHeartbeats, nextReport, cpuBaseline] in
                 var due = Due(running: $0.running)
                 guard $0.running else { return due }
-                due.recovery = $0.recovery
-                $0.recovery = nil
+                if $0.heartbeats != answeredHeartbeats {
+                    due.answeredHeartbeat = $0.heartbeats
+                    due.recovery = $0.recovery
+                    $0.recovery = nil
+                }
                 let gap = $0.lastHeartbeat.duration(to: now)
-                if $0.heartbeatPending, gap >= $0.nextReport {
+                if due.answeredHeartbeat == nil, $0.heartbeatPending, nextReport < reportTimes.count, gap >= reportTimes[nextReport] {
                     // The queued heartbeat cannot update the recorder until the sample is taken.
+                    let cpu = sampler.cpuMicroseconds()
                     let frameCount = sampler.capture()
                     due.stall = Stall(length: gap, crumb: $0.crumb,
-                                      open: capturesSessionOpen ? SessionOpenPhases.snapshot() : nil, frameCount: frameCount)
-                    $0.nextReport = nextReport(after: $0.nextReport)
+                                      open: capturesSessionOpen ? SessionOpenPhases.snapshot() : nil,
+                                      cpuMilliseconds: Self.cpuMilliseconds(from: cpuBaseline, to: cpu),
+                                      frameCount: frameCount)
                 }
                 if !$0.heartbeatPending, gap >= heartbeatInterval {
                     $0.heartbeatPending = true
@@ -254,6 +261,15 @@ final class StallRecorder: Sendable {
                 return due
             }
             guard due.running else { return }
+
+            // Sample once per answered heartbeat, off the main thread and outside the lock.
+            // The first tick that sees the answer also supplies the recovery's CPU endpoint.
+            let previousBaseline = cpuBaseline
+            if let heartbeat = due.answeredHeartbeat {
+                answeredHeartbeats = heartbeat
+                cpuBaseline = sampler.cpuMicroseconds()
+                nextReport = 0
+            }
             if due.askForHeartbeat {
                 DispatchQueue.main.async { [self] in heartbeat() }
             }
@@ -261,26 +277,38 @@ final class StallRecorder: Sendable {
             // Lines are built and written here, off the main thread.
             var lines: [StallLine] = []
             if let recovery = due.recovery {
-                lines.append(line(.recovered, length: recovery.length, crumb: recovery.crumb, open: recovery.open, at: recovery.at, wallTime: recovery.wallTime))
+                lines.append(line(.recovered, length: recovery.length, crumb: recovery.crumb, open: recovery.open,
+                                  at: recovery.at, wallTime: recovery.wallTime, stallSerial: stallSerial ?? UUID(),
+                                  cpuMilliseconds: Self.cpuMilliseconds(from: previousBaseline, to: cpuBaseline)))
             }
+            if due.answeredHeartbeat != nil { stallSerial = nil }
             if let stall = due.stall {
+                let serial = stallSerial ?? UUID()
+                stallSerial = serial
                 lines.append(line(.stall, length: stall.length, crumb: stall.crumb, open: stall.open, at: now,
-                                  wallTime: Date(), mainThreadStack: sampler.resolve(stall.frameCount)))
+                                  wallTime: Date(), stallSerial: serial, cpuMilliseconds: stall.cpuMilliseconds,
+                                  mainThreadStack: sampler.resolve(stall.frameCount)))
+                // If the watchdog ran late, one stack describes this moment.
+                repeat { nextReport += 1 } while nextReport < reportTimes.count && stall.length >= reportTimes[nextReport]
             }
             if !lines.isEmpty { write(lines) }
         }
     }
 
-    /// The stall length at which the line after the one at `report` is written: first, second, then
-    /// one every `repeatReport`.
-    func nextReport(after report: Duration) -> Duration {
-        report < secondReport ? secondReport : report + repeatReport
+    static func reportSchedule() -> [Duration] {
+        ([5, 10, 15, 20] + Array(stride(from: 30, through: 300, by: 30))).map { .seconds($0) }
+    }
+
+    private static func cpuMilliseconds(from baseline: UInt64?, to sample: UInt64?) -> Int? {
+        guard let baseline, let sample, sample >= baseline else { return nil }
+        return Int((sample - baseline) / 1_000)
     }
 
     // MARK: Lines
 
     private func line(_ kind: StallLine.Kind, length: Duration, crumb: Breadcrumb, open: SessionOpenPhases.Snapshot?, at now: SuspendingClock.Instant,
-                      wallTime: Date, mainThreadStack: StallMainThreadStack? = nil) -> StallLine {
+                      wallTime: Date, stallSerial: UUID, cpuMilliseconds: Int?,
+                      mainThreadStack: StallMainThreadStack? = nil) -> StallLine {
         StallLine(
             kind: kind, seconds: Self.seconds(length), wallTime: wallTime.formatted(.iso8601),
             app: AppBuild.applicationIdentifier, version: AppBuild.version, build: AppBuild.buildNumber,
@@ -291,7 +319,10 @@ final class StallRecorder: Sendable {
             lastActionAgeSeconds: crumb.lastActionAt.map { Self.seconds($0.duration(to: now)) },
             footprintMB: SessionOpenPhases.footprintMB(),
             counts: crumb.counts, viewportHeights: crumb.viewportHeights,
-            launch: crumb.launch?.line(at: now), open: open?.line(at: now), mainThreadStack: mainThreadStack)
+            launch: crumb.launch?.line(at: now), open: open?.line(at: now), mainThreadStack: mainThreadStack,
+            stallSerial: stallSerial, wallMilliseconds: Int((length / .milliseconds(1)).rounded()),
+            mainThreadCPUMilliseconds: cpuMilliseconds, mountedFirstDisplayIndex: crumb.mountedRange?.first,
+            mountedLastDisplayIndex: crumb.mountedRange?.last)
     }
 
     private static let logger = Logger(subsystem: Bundle.main.bundleIdentifier ?? "Paseo", category: "stalls")
@@ -376,6 +407,14 @@ struct StallLine: Codable, Equatable, Sendable {
     /// Phase, request kind, wire bytes/entries/pages, milestone milliseconds and footprints.
     var open: String?
     var mainThreadStack: StallMainThreadStack?
+    /// One identifier shared by the stall's samples and its recovery, even in a log spanning app launches.
+    var stallSerial: UUID?
+    var wallMilliseconds: Int?
+    /// User plus system CPU time since the watchdog observed the last answered heartbeat.
+    var mainThreadCPUMilliseconds: Int?
+    /// Inclusive zero-based display indices in the timeline's slice. An empty slice has no bounds.
+    var mountedFirstDisplayIndex: Int?
+    var mountedLastDisplayIndex: Int?
 }
 
 private struct Breadcrumb: Sendable {
@@ -384,6 +423,7 @@ private struct Breadcrumb: Sendable {
     var session: String?
     var timelineSession: String?
     var displayItems: Int?
+    var mountedRange: Range<Int>?
     var followingBottom: Bool?
     var textSelected = false
     var lastAction: StallRecorder.Action?
@@ -415,6 +455,7 @@ private struct Breadcrumb: Sendable {
 private struct Due: Sendable {
     var running: Bool
     var askForHeartbeat = false
+    var answeredHeartbeat: Int?
     var recovery: Recovery?
     var stall: Stall?
 }
@@ -423,6 +464,7 @@ private struct Stall: Sendable {
     var length: Duration
     var crumb: Breadcrumb
     var open: SessionOpenPhases.Snapshot?
+    var cpuMilliseconds: Int?
     var frameCount: Int
 }
 
@@ -441,8 +483,6 @@ private struct State: Sendable {
     /// A heartbeat is queued on the main thread and has not run yet; at most one is.
     var heartbeatPending = false
     var heartbeats = 0
-    /// The gap since the last heartbeat at which the next stall line is written.
-    var nextReport: Duration
     /// A stall the main thread came back from, for the background thread to write.
     var recovery: Recovery?
 }

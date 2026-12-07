@@ -9,7 +9,7 @@ import Testing
     private func recorder(capturesSessionOpen: Bool = false) -> StallRecorder {
         let directory = FileManager.default.temporaryDirectory.appending(path: "stall-phase-\(UUID().uuidString)")
         return StallRecorder(directory: directory, tick: .milliseconds(10), heartbeatInterval: .milliseconds(20),
-                             firstReport: .milliseconds(100), capturesSessionOpen: capturesSessionOpen)
+                             reportTimes: [.milliseconds(100)], capturesSessionOpen: capturesSessionOpen)
     }
 
     /// Poll the written file synchronously so the recorder has to work with the main queue blocked.
@@ -145,7 +145,7 @@ import Testing
     @Test func aSeatsWheelStallKeepsThePreviousTimelineBreadcrumb() throws {
         let line = try stall { recorder in
             recorder.noteDestination(.agent(AgentRef(serverId: "fixture", agentId: "session")))
-            recorder.noteTimeline(session: "session", displayItems: 26, followingBottom: true)
+            recorder.noteTimeline(session: "session", displayItems: 26, mountedRange: 0..<26, followingBottom: true)
             recorder.noteDestination(.seats)
             recorder.action(.wheel)
         }

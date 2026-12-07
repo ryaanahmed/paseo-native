@@ -549,11 +549,12 @@ struct AgentView: View {
             nil
         }
         let all = allDisplayItems
-        StallRecorder.shared.noteTimeline(session: agentId, displayItems: all.count, followingBottom: atBottom)
         // The live route mounts the window's slice; the frozen history window is bounded already.
         let items = live ? displayCache.mounted(reading.window) : all
         if let openDisplay { SessionOpenPhases.displayed(openDisplay) }
-        let mountedRange = displayCache.mountedRange
+        let mountedRange = live ? displayCache.mountedRange : items.indices
+        StallRecorder.shared.noteTimeline(session: agentId, displayItems: all.count,
+                                         mountedRange: mountedRange, followingBottom: atBottom)
         let attached = live && reading.window.attached
         let reader = env?.fileReader
         let detail = TimelineDetail(rawValue: timelineDetail) ?? .collapseTurns
@@ -564,7 +565,7 @@ struct AgentView: View {
             revision: displayedTimeline?.revision, latestID: items.last?.id, pendingHold: $pendingHold, keyScrolls: keyScrolls)
         return VStack(spacing: 0) {
             TimelineScroller(initialPosition: initialScrollPosition, requests: scrollRequests, viewport: viewport,
-                             mountedRange: live ? mountedRange : items.indices) {
+                             mountedRange: mountedRange) {
                 LazyVStack(alignment: .leading, spacing: 14) {
                     // The scroll target layout must start at (0, 0) and span the full width: SwiftUI resolves scroll
                     // targets from its left / bottom edge, so an outer padding of 16 showed up as a sideways offset of 16

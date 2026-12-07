@@ -12,7 +12,7 @@ import subprocess
 import sys
 
 
-def read_stack(selector):
+def read_record(selector):
     if selector == "-":
         with os.fdopen(3) as source:
             line = source.readline()
@@ -25,10 +25,9 @@ def read_stack(selector):
     if not line.strip():
         raise ValueError("no JSON line at the requested input")
     record = json.loads(line)
-    stack = record.get("mainThreadStack")
-    if record.get("kind") != "stall" or stack is None:
+    if record.get("kind") != "stall" or record.get("mainThreadStack") is None:
         raise ValueError("line has no main-thread stack")
-    return stack
+    return record
 
 
 def dwarf_files(bundle):
@@ -111,8 +110,12 @@ def print_stack(stack, symbols):
 if len(sys.argv) != 3:
     sys.exit("usage: symbolicate-stall.sh <stalls.jsonl line number or -> <path to .app or .dSYM>")
 try:
-    stack = read_stack(sys.argv[1])
-    print_stack(stack, symbol_images(symbol_files(Path(sys.argv[2]))))
+    record = read_record(sys.argv[1])
+    symbols = symbol_images(symbol_files(Path(sys.argv[2])))
+    for key in ("stallSerial", "wallMilliseconds", "mainThreadCPUMilliseconds"):
+        if record.get(key) is not None:
+            print(f"{key}: {record[key]}")
+    print_stack(record["mainThreadStack"], symbols)
 except (OSError, ValueError, KeyError, TypeError, subprocess.CalledProcessError) as error:
     sys.exit(f"symbolicate-stall: {error}")
 PY

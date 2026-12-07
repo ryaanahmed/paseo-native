@@ -36,6 +36,20 @@ stall_thread_t stall_main_thread(void) {
     return (stall_thread_t){pthread_mach_thread_np(main), top - size, top};
 }
 
+bool stall_thread_cpu_microseconds(stall_thread_t target, uint64_t *microseconds) {
+    thread_basic_info_data_t info;
+    mach_msg_type_number_t words = THREAD_BASIC_INFO_COUNT;
+    if (target.thread == MACH_PORT_NULL
+        || thread_info(target.thread, THREAD_BASIC_INFO, (thread_info_t)&info, &words) != KERN_SUCCESS
+        || words != THREAD_BASIC_INFO_COUNT) {
+        return false;
+    }
+
+    *microseconds = ((uint64_t)info.user_time.seconds + info.system_time.seconds) * 1000000
+        + info.user_time.microseconds + info.system_time.microseconds;
+    return true;
+}
+
 unsigned stall_walk_frames(uintptr_t bottom, uintptr_t top, uintptr_t fp,
                            uintptr_t addresses[stall_max_frames], unsigned count) {
     struct {

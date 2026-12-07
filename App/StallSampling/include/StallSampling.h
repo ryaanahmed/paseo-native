@@ -22,6 +22,7 @@ typedef struct {
 } stall_image_t;
 
 stall_thread_t stall_main_thread(void);
+bool stall_thread_cpu_microseconds(stall_thread_t target, uint64_t *microseconds);
 unsigned stall_sample_thread(stall_thread_t target, uintptr_t addresses[stall_max_frames]);
 unsigned stall_walk_frames(uintptr_t bottom, uintptr_t top, uintptr_t fp,
                            uintptr_t addresses[stall_max_frames], unsigned count);
