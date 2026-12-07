@@ -17,6 +17,18 @@ import Testing
         #expect(viewport.isBlank(in: 1_050..<1_550))
     }
 
+    @Test func aViewportFrameWithoutADocumentTopNeedsMatchingNativeBounds() {
+        let viewport = TimelineViewport()
+        viewport.height = 556
+        viewport.offset = 20_209
+        viewport.record(CGRect(x: 0, y: -717, width: 820, height: 1_258), for: "latest")
+
+        #expect(viewport.isItemVisible("latest", in: 20_209..<20_765))
+        #expect(!viewport.isBlank(in: 20_209..<20_765))
+        #expect(!viewport.isItemVisible("latest", in: 20_750..<21_306))
+        #expect(!viewport.isItemVisible("latest", in: 20_209..<20_500))
+    }
+
     /// Recording frames on scroll steps computes no anchor; saving one finds the top visible row, and
     /// after the rows drop their frames the anchor they last gave is still there to save.
     @Test func anchorIsComputedWhenSavedNotPerRecord() {
