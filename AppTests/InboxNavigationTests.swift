@@ -252,7 +252,7 @@ actor IndexInboxPlugin: InboxTransport {
         #expect(await InboxKeyboardTests.until { model.inbox.open?.id == "d" })
     }
 
-    @Test func slashGoesToTheFilterAndDSwitchesToDoneAndBack() async {
+    @Test func slashGoesToTheFilterAndDSwitchesToArchiveAndBack() async {
         let model = await Self.model(Self.plugin())
         let filter = Self.notifications(.focusInboxFilter)
         defer { filter.stop() }

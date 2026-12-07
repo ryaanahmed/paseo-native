@@ -12212,6 +12212,22 @@
         }
       }
     },
+    "Archive": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Archive"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "归档"
+          }
+        }
+      }
+    },
     "Inbox": {
       "localizations": {
         "en": {
@@ -14132,34 +14148,34 @@
         }
       }
     },
-    "Show the open conversations (d)": {
+    "Open conversations (d)": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Show the open conversations (d)"
+            "value": "Open conversations (d)"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "显示未关闭的对话（d）"
+            "value": "未关闭的对话（d）"
           }
         }
       }
     },
-    "Show the closed conversations (d)": {
+    "Closed conversations (d)": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Show the closed conversations (d)"
+            "value": "Closed conversations (d)"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "显示已关闭的对话（d）"
+            "value": "已关闭的对话（d）"
           }
         }
       }
@@ -14180,18 +14196,18 @@
         }
       }
     },
-    "No closed conversations": {
+    "No conversations in Archive": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "No closed conversations"
+            "value": "No conversations in Archive"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "没有已关闭的对话"
+            "value": "归档中没有对话"
           }
         }
       }
@@ -14276,18 +14292,18 @@
         }
       }
     },
-    "Close the conversation and return to the list (e)": {
+    "Archive the conversation and return to the list (e)": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Close the conversation and return to the list (e)"
+            "value": "Archive the conversation and return to the list (e)"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "关闭对话并返回列表（e）"
+            "value": "归档对话并返回列表（e）"
           }
         }
       }
@@ -14372,18 +14388,18 @@
         }
       }
     },
-    "Switch between the open conversations and Done": {
+    "Switch between Inbox and Archive": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Switch between the open conversations and Done"
+            "value": "Switch between Inbox and Archive"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "在未关闭的对话和「完成」之间切换"
+            "value": "在收件箱和归档之间切换"
           }
         }
       }
@@ -14420,18 +14436,18 @@
         }
       }
     },
-    "Close the conversation into Done": {
+    "Archive the conversation and return to the list": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Close the conversation into Done"
+            "value": "Archive the conversation and return to the list"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "关闭对话，移入「完成」"
+            "value": "归档对话并返回列表"
           }
         }
       }
