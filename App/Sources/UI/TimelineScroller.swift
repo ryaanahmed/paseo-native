@@ -127,7 +127,7 @@ extension TimelineScroller {
         let alignment: UnitPoint = latest ? .bottom : .top
         countScroll("land \(anchor.id)")
         position.scrollTo(id: anchor.id, anchor: alignment)
-        var landing = TimelineLanding(top: anchor.top)
+        var landing = TimelineLanding(top: anchor.top, landingLatest: latest)
         var visible = false
         for _ in 0..<TimelineLanding.maxTicks {
             guard !landing.finished else { break }

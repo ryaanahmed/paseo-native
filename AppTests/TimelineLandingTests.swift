@@ -119,6 +119,27 @@ import Testing
         #expect(landing.step(seen(2_947, 16)) == .init(action: .done))
     }
 
+    @Test func aJumpToAnOlderRowUsesTheFullEstimateFromTheDocumentEnd() {
+        // After both ID scrolls, the short document still puts only later rows on screen.
+        let atEnd = Seen(offset: 3_183, contentHeight: 3_715, viewport: 532, minY: nil, targetAway: -2_359)
+        var jump = TimelineLanding(top: 16)
+        #expect(jump.step(atEnd) == .init(action: .wait))
+        #expect(jump.step(atEnd) == .init(action: .reissue))
+        #expect(jump.step(atEnd) == .init(action: .wait))
+        #expect(jump.step(atEnd) == .init(action: .scroll(824)))
+        let laidOut = Seen(offset: 824, contentHeight: 13_983, viewport: 532, minY: nil, targetAway: -380)
+        #expect(jump.step(laidOut) == .init(action: .scroll(292)))
+        #expect(jump.step(seen(292, 168)) == .init(action: .scroll(444)))
+        #expect(jump.step(seen(444, 16)) == .init(action: .wait))
+        #expect(jump.step(seen(444, 16)) == .init(action: .done))
+
+        var latest = TimelineLanding(top: 16, landingLatest: true)
+        #expect(latest.step(atEnd) == .init(action: .wait))
+        #expect(latest.step(atEnd) == .init(action: .reissue))
+        #expect(latest.step(atEnd) == .init(action: .wait))
+        #expect(latest.step(atEnd) == .init(action: .scroll(1_356)))
+    }
+
     @Test func aWalkStopsAtTheDocumentsEnds() {
         var up = TimelineLanding(top: 16)
         let top = Seen(offset: 300, contentHeight: 7_100, viewport: 532, minY: nil, targetAway: -900)
