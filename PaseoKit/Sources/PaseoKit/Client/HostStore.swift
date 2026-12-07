@@ -281,7 +281,7 @@ public final class HostStore: Identifiable {
     @ObservationIgnored private var runTask: Task<Void, Never>?
     @ObservationIgnored private var connectionRun = UUID()
     @ObservationIgnored var reconnectDate: () -> Date = Date.init
-    @ObservationIgnored private var skipNextReconnectWait = false
+    @ObservationIgnored private var waitingToRetry = false
     @ObservationIgnored var openConnection: @Sendable (PairingOffer, HelloOptions) async throws -> DaemonConnection = {
         try await DaemonConnection.connect(offer: $0, hello: $1)
     }
@@ -342,16 +342,20 @@ public final class HostStore: Identifiable {
     // MARK: Lifecycle
 
     public func start() {
+        start(preserveOutageBudget: false)
+    }
+
+    private func start(preserveOutageBudget: Bool) {
         guard runTask == nil, !automaticConnectionPaused else { return }
         if case .failed = state { return }
         let run = UUID()
         connectionRun = run
-        runTask = Task { await runLoop(run: run) }
+        runTask = Task { await runLoop(run: run, preserveOutageBudgetOnFirstAttempt: preserveOutageBudget) }
     }
 
     public func stop() {
         connectionRun = UUID()
-        skipNextReconnectWait = false
+        waitingToRetry = false
         timelineSyncTask?.cancel()
         timelineSyncTask = nil
         runTask?.cancel()
@@ -422,12 +426,24 @@ public final class HostStore: Identifiable {
         switch state {
         case .idle: start(); return
         case .waiting(_, let retryAt), .offline(_, let retryAt):
-            guard force || retryAt.timeIntervalSince(reconnectDate()) > 30 else { return }
+            guard waitingToRetry, force || retryAt.timeIntervalSince(reconnectDate()) > 30 else { return }
         default: return
         }
-        stop()
-        skipNextReconnectWait = true
-        start()
+        restartRetryWait(preserveOutageBudget: false)
+    }
+
+    /// A usable path can lift a pending wait, but does not interrupt a handshake or the expiry attempt.
+    public func networkPathBecameUsable() {
+        guard waitingToRetry, !automaticConnectionPaused,
+              let progress = reconnectProgress, reconnectDate() < progress.expiresAt else { return }
+        restartRetryWait(preserveOutageBudget: true)
+    }
+
+    private func restartRetryWait(preserveOutageBudget: Bool) {
+        waitingToRetry = false
+        runTask?.cancel()
+        runTask = nil
+        start(preserveOutageBudget: preserveOutageBudget)
     }
 
     private func showReconnectWait(_ progress: HostReconnectProgress, message: String) {
@@ -480,22 +496,31 @@ public final class HostStore: Identifiable {
         return value.domain == NSURLErrorDomain || value.domain == NSPOSIXErrorDomain
     }
 
-    private func runLoop(run: UUID) async {
+    private static let unobservedOutageThreshold: TimeInterval = 30 * 60
+
+    private func runLoop(run: UUID, preserveOutageBudgetOnFirstAttempt: Bool) async {
         defer { if connectionRun == run { runTask = nil } }
         var lastFailure = String(localized: "连接断开，正在重连", bundle: .module)
+        // Launch and other explicit starts probe immediately, even with a saved retry date.
+        var firstAttempt = true
         while !Task.isCancelled, connectionRun == run {
+            let preserveOutageBudget = firstAttempt && preserveOutageBudgetOnFirstAttempt
             if let progress = reconnectProgress {
                 showReconnectWait(progress, message: lastFailure)
                 // Cap a single wait so a clock moved backwards cannot stall retries for hours.
                 let delay = min(min(progress.retryAt, progress.expiresAt).timeIntervalSince(reconnectDate()),
                                 HostReconnectProgress.slowRetryInterval)
-                if skipNextReconnectWait {
-                    skipNextReconnectWait = false
-                } else if delay > 0 {
-                    do { try await waitToReconnect(delay) } catch { return }
+                if !firstAttempt, delay > 0 {
+                    waitingToRetry = true
+                    do { try await waitToReconnect(delay) } catch {
+                        if connectionRun == run { waitingToRetry = false }
+                        return
+                    }
+                    guard !Task.isCancelled, connectionRun == run else { return }
+                    waitingToRetry = false
                 }
-                guard !Task.isCancelled, connectionRun == run else { return }
             }
+            firstAttempt = false
             let failures = reconnectProgress?.failures ?? 0
             // Three consecutive failures establish a sustained outage. Do not
             // flash a spinner/yellow status for each later background probe.
@@ -573,8 +598,8 @@ public final class HostStore: Identifiable {
             var failureCount = (reconnectProgress?.failures ?? 0) + 1
             // A retry far later than scheduled means this client was not running (sleep,
             // suspension, quit). That gap is not an observed outage: restart the budget.
-            if let previous = reconnectProgress,
-               now.timeIntervalSince(previous.retryAt) > HostReconnectProgress.slowRetryInterval {
+            if !preserveOutageBudget, let previous = reconnectProgress,
+               now.timeIntervalSince(previous.retryAt) > Self.unobservedOutageThreshold {
                 startedAt = failureStartedAt ?? now
                 failureCount = 1
             }
