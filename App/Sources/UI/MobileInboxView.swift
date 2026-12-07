@@ -6,10 +6,27 @@ struct MobileInboxView: View {
     @Environment(AppModel.self) private var model
     @State private var writing = false
 
+    // The page sits in the split view's detail column, which has no navigation stack of its own on a phone, so a
+    // pushed destination never appears there. The open conversation replaces the index instead.
     var body: some View {
+        if case .conversation(let id) = model.inbox.selection {
+            MobileInboxConversationView(id: id, model: model)
+                .navigationBarBackButtonHidden(true)
+                .toolbar {
+                    ToolbarItem(placement: .topBarLeading) {
+                        Button("Inbox", systemImage: "chevron.left") { model.inbox.showIndex() }
+                            .disabled(model.inbox.busy)
+                    }
+                }
+        } else {
+            index
+        }
+    }
+
+    private var index: some View {
         @Bindable var inbox = model.inbox
         let index = model.inboxGroups.index
-        List {
+        return List {
             if !inbox.showDone && !index.waiting.isEmpty {
                 Section("Waiting on you") {
                     rows(index.waiting)
@@ -52,19 +69,7 @@ struct MobileInboxView: View {
             }
         }
         .sheet(isPresented: $writing) { MobileInboxWriteView() }
-        .navigationDestination(item: conversationRoute) { id in
-            MobileInboxConversationView(id: id, model: model)
-        }
         .task { await model.followInboxGroups() }
-    }
-
-    private var conversationRoute: Binding<String?> {
-        Binding(get: {
-            if case .conversation(let id) = model.inbox.selection { return id }
-            return nil
-        }, set: { id in
-            if id == nil { model.inbox.showIndex() }
-        })
     }
 
     private func rows(_ rows: [InboxIndexRow], dimmed: Bool = false) -> some View {
@@ -145,7 +150,6 @@ struct MobileInboxConversationView: View {
             }
         }
         .navigationBarTitleDisplayMode(.inline)
-        .navigationBarBackButtonHidden(model.inbox.busy)
         .environment(\.openURL, links.action)
     }
 
