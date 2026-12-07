@@ -66,8 +66,9 @@ struct SessionOverview: View {
                     }
                     Picker("提供商", selection: $provider) {
                         Text("全部提供商").tag(String?.none)
+                        let entries = model.hosts.flatMap(\.providers)
                         ForEach(Array(Set(model.hosts.flatMap { $0.agents.values.map(\.provider) })).sorted(), id: \.self) {
-                            Text($0).tag(Optional($0))
+                            Text(verbatim: ProviderName.display($0, entries: entries)).tag(Optional($0))
                         }
                     }
                 } label: { Label("筛选", systemImage: "line.3.horizontal.decrease").fixedSize().mobileTouchTarget() }
@@ -137,7 +138,7 @@ private struct OverviewCard: View {
             }
             Text(model.projectName(of: agent, in: host) + " · " + host.label)
                 .font(.ui(.caption)).foregroundStyle(Theme.muted).lineLimit(2)
-            Text([agent.provider, agent.model].compactMap { $0 }.joined(separator: " · "))
+            Text(verbatim: ProviderName.withModel(agent.model, provider: agent.provider, entries: host.providers))
                 .font(.ui(.caption)).foregroundStyle(Theme.muted).lineLimit(1)
             if host.state != .connected { Label("离线", systemImage: "wifi.slash").font(.ui(.caption)) }
             if let start = agent.activeTurnStartedAt, agent.status == .running {

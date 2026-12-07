@@ -124,7 +124,8 @@ struct DaemonSettingsView: View {
                     HStack {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(p["name"]?.stringValue ?? "")
-                            Text([p["provider"]?.stringValue, p["model"]?.stringValue, p["modeId"]?.stringValue].compactMap { $0 }.joined(separator: " · "))
+                            Text(verbatim: [p["provider"]?.stringValue.map { ProviderName.display($0, entries: host.providers) },
+                                            p["model"]?.stringValue, p["modeId"]?.stringValue].compactMap { $0 }.joined(separator: " · "))
                                 .font(.ui(.caption)).foregroundStyle(Theme.muted)
                         }
                         Spacer()

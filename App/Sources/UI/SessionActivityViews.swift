@@ -164,7 +164,7 @@ struct SessionWorkersList: View {
                         }
                     }
                     ForEach(rows.providerSubagents) { row in
-                        SubagentRowButton(label: row.sub.label, detail: row.sub.detail) {
+                        SubagentRowButton(label: row.sub.label, detail: row.detail) {
                             ProviderSubagentStatusIcon(status: row.sub.status)
                         } action: {
                             dismiss()

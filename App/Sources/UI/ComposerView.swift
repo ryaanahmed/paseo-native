@@ -105,7 +105,7 @@ struct ComposerView: View {
                           menuOptions: menuOptions, onMenuAction: performMenuAction) {
                 chips
             } controls: {
-                ComposerControls(summary: composerSummary(host, agent?.provider ?? "", agent?.model,
+                ComposerControls(summary: composerSummary(host.providers, agent?.provider ?? "", agent?.model,
                                                           agent?.thinkingOptionId ?? agent?.effectiveThinkingOptionId)) { controls }
             } trailing: {
                 if !compact { ComposerWorkerPill(host: host, agentId: agentId) }
@@ -750,7 +750,7 @@ struct DraftComposerView: View {
                       menuOptions: menuOptions, onMenuAction: performMenuAction) {
             EmptyView()
         } controls: {
-            ComposerControls(summary: composerSummary(host, provider, model.isEmpty ? nil : model, thinking.isEmpty ? nil : thinking)) {
+            ComposerControls(summary: composerSummary(host.providers, provider, model.isEmpty ? nil : model, thinking.isEmpty ? nil : thinking)) {
             ModelMenu(host: host, provider: provider, cwd: workspace.directory, selection: model.isEmpty ? nil : model) { model = $0 ?? ""; thinking = "" }
             ThinkingMenu(host: host, provider: provider, model: model.isEmpty ? nil : model, selection: thinking.isEmpty ? nil : thinking) { thinking = $0 ?? "" }
             let modes = providerEntry?["modes"]?.arrayValue ?? []
@@ -792,7 +792,7 @@ struct DraftComposerView: View {
     private var menuOptions: ComposerMenuOptions {
         let providers = host.providers.filter { $0["enabled"]?.boolValue != false }.map { p in
             let id = p["provider"]?.stringValue ?? ""
-            return ComposerMenuOptions.Choice(id: id, label: p["label"]?.stringValue ?? id)
+            return ComposerMenuOptions.Choice(id: id, label: ProviderName.display(id, entries: host.providers))
         }
         return ComposerMenuOptions(provider: .init(selectedId: provider, choices: providers),
                                    profiles: host.agentProfiles.enumerated().map { index, profile in
@@ -828,7 +828,7 @@ struct DraftComposerView: View {
     /// （列模型）准备好才能开会话，实测要多等约 2 秒；带上模型只要零点几秒。快照还没拿到就照旧交给 daemon。
     private var effectiveModel: String? {
         if !model.isEmpty { return model }
-        return models(host, provider).first { $0["isDefault"]?.boolValue == true }?["id"]?.stringValue
+        return models(host.providers, provider).first { $0["isDefault"]?.boolValue == true }?["id"]?.stringValue
     }
 
     private func loadRemembered() {
@@ -907,18 +907,35 @@ struct DraftComposerView: View {
     }
 }
 
-@MainActor private func models(_ host: HostStore, _ provider: String) -> [JSONValue] {
-    host.providers.first { $0["provider"]?.stringValue == provider }?["models"]?.arrayValue ?? []
+/// The models of one provider in the host's provider list.
+private func models(_ providers: [JSONValue], _ provider: String) -> [JSONValue] {
+    providers.first { $0["provider"]?.stringValue == provider }?["models"]?.arrayValue ?? []
 }
 
-/// "Opus 5.5 · Medium": the model and thinking level, for the single settings button on narrow screens.
-@MainActor func composerSummary(_ host: HostStore, _ provider: String, _ model: String?, _ thinking: String?) -> String {
-    let list = models(host, provider)
+/// "Claude · Opus 5.5 · Medium": the provider, model and thinking level, for the single settings button on narrow
+/// screens.
+func composerSummary(_ providers: [JSONValue], _ provider: String, _ model: String?, _ thinking: String?) -> String {
+    let list = models(providers, provider)
     let entry = list.first { $0["id"]?.stringValue == model } ?? list.first { $0["isDefault"]?.boolValue == true }
     let modelLabel = entry?["label"]?.stringValue ?? model ?? String(localized: "默认模型", bundle: AppBuild.resources)
     let current = thinking ?? entry?["defaultThinkingOptionId"]?.stringValue
     let thinkingLabel = (entry?["thinkingOptions"]?.arrayValue ?? []).first { $0["id"]?.stringValue == current }?["label"]?.stringValue
-    return [modelLabel, thinkingLabel].compactMap { $0 }.joined(separator: " · ")
+    return [ProviderName.withModel(modelLabel, provider: provider, entries: providers), thinkingLabel].compactMap { $0 }.joined(separator: " · ")
+}
+
+/// "Copilot · GPT-5": the model picker's title, the provider's name before the selected model's label, or before
+/// the provider's default model when none is selected.
+func modelPickerTitle(_ providers: [JSONValue], provider: String, selection: String?) -> String {
+    let list = models(providers, provider)
+    let modelLabel: String
+    if let selection, let m = list.first(where: { $0["id"]?.stringValue == selection }) {
+        modelLabel = m["label"]?.stringValue ?? selection
+    } else if selection == nil, let m = list.first(where: { $0["isDefault"]?.boolValue == true }) {
+        modelLabel = m["label"]?.stringValue ?? String(localized: "默认模型", bundle: AppBuild.resources)
+    } else {
+        modelLabel = selection ?? String(localized: "默认模型", bundle: AppBuild.resources)
+    }
+    return ProviderName.withModel(modelLabel, provider: provider, entries: providers)
 }
 
 /// Composer settings (provider, model, thinking, mode, toggles): inline where there is room; on an iPhone one
@@ -995,10 +1012,10 @@ struct ModelMenu: View {
     @State private var query = ""
 
     var body: some View {
-        let list = models(host, provider)
+        let list = models(host.providers, provider)
         Group {
             if list.count > 8 {
-                Button { browsing = true } label: { ControlLabel(systemImage: "sparkle", title: label(list), rowTitle: String(localized: "模型", bundle: AppBuild.resources)) }
+                Button { browsing = true } label: { ControlLabel(systemImage: "sparkle", title: title, rowTitle: String(localized: "模型", bundle: AppBuild.resources)) }
                     .buttonStyle(.plain)
                     .popover(isPresented: $browsing, arrowEdge: .bottom) { browser(list) }
             } else {
@@ -1018,6 +1035,7 @@ struct ModelMenu: View {
             HStack {
                 Image(systemName: "magnifyingglass").foregroundStyle(Theme.muted)
                 TextField("搜索模型", text: $query).textFieldStyle(.plain)
+                Text(verbatim: providerName).font(.ui(size: 11)).foregroundStyle(Theme.muted).lineLimit(1).fixedSize()
             }
             .padding(10)
             Divider()
@@ -1050,23 +1068,23 @@ struct ModelMenu: View {
     private func menu(_ list: [JSONValue]) -> some View {
         Menu {
             if list.isEmpty { Text("加载中…") }
-            ForEach(list, id: \.self) { m in
-                let id = m["id"]?.stringValue ?? ""
-                Button { onSelect(id) } label: {
-                    if id == selection { Label(m["label"]?.stringValue ?? id, systemImage: "checkmark") } else { Text(m["label"]?.stringValue ?? id) }
+            // The provider's models under its name.
+            Section(providerName) {
+                ForEach(list, id: \.self) { m in
+                    let id = m["id"]?.stringValue ?? ""
+                    Button { onSelect(id) } label: {
+                        if id == selection { Label(m["label"]?.stringValue ?? id, systemImage: "checkmark") } else { Text(m["label"]?.stringValue ?? id) }
+                    }
                 }
             }
         } label: {
-            ControlLabel(systemImage: "sparkle", title: label(list), rowTitle: String(localized: "模型", bundle: AppBuild.resources))
+            ControlLabel(systemImage: "sparkle", title: title, rowTitle: String(localized: "模型", bundle: AppBuild.resources))
         }
         .controlMenuStyle()
     }
 
-    private func label(_ list: [JSONValue]) -> String {
-        if let selection, let m = list.first(where: { $0["id"]?.stringValue == selection }) { return m["label"]?.stringValue ?? selection }
-        if selection == nil, let m = list.first(where: { $0["isDefault"]?.boolValue == true }) { return m["label"]?.stringValue ?? String(localized: "默认模型", bundle: AppBuild.resources) }
-        return selection ?? String(localized: "默认模型", bundle: AppBuild.resources)
-    }
+    private var providerName: String { ProviderName.display(provider, entries: host.providers) }
+    private var title: String { modelPickerTitle(host.providers, provider: provider, selection: selection) }
 }
 
 /// Thinking level options come from the model entry in the providers snapshot.
@@ -1078,7 +1096,7 @@ struct ThinkingMenu: View {
     let onSelect: (String?) -> Void
 
     var body: some View {
-        let list = models(host, provider)
+        let list = models(host.providers, provider)
         let entry = list.first { $0["id"]?.stringValue == model } ?? list.first { $0["isDefault"]?.boolValue == true }
         let options = entry?["thinkingOptions"]?.arrayValue ?? []
         if !options.isEmpty {

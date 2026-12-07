@@ -23,6 +23,8 @@ import PaseoKit
     struct ProviderRow: Equatable, Identifiable {
         let parentId: String
         let sub: ProviderSubagent
+        /// The subagent's context line with the parent session's provider first: "Claude · Explore · Opus 5.5".
+        let detail: String?
         var id: String { parentId + "/" + sub.id }
     }
 
@@ -75,10 +77,15 @@ import PaseoKit
             }
         }
 
-        // Provider subagents of the sessions themselves.
+        // Provider subagents of the sessions themselves, named by the provider their parent session runs on.
         if let host = model.host(serverId) {
             for parentId in parentIds {
-                rows.providerSubagents += host.providerSubagents(of: parentId).map { ProviderRow(parentId: parentId, sub: $0) }
+                let provider = host.agents[parentId]?.provider
+                rows.providerSubagents += host.providerSubagents(of: parentId).map { sub in
+                    var detail = sub.detail
+                    if let provider { detail = ProviderName.subagentDetail(sub, provider: provider, entries: host.providers) }
+                    return ProviderRow(parentId: parentId, sub: sub, detail: detail)
+                }
             }
         }
         return rows
