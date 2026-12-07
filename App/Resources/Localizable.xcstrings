@@ -14500,6 +14500,38 @@
         }
       }
     },
+    "Return or Command-Return to send. Shift-Return for a new line.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Return or Command-Return to send. Shift-Return for a new line."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "按回车键或 Command-回车键发送。按 Shift-回车键换行。"
+          }
+        }
+      }
+    },
+    "Send from the reply or message body": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Send from the reply or message body"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在回复框或消息正文中发送"
+          }
+        }
+      }
+    },
     "In a conversation, scroll a few lines": {
       "localizations": {
         "en": {

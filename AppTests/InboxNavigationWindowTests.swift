@@ -367,10 +367,15 @@ import Testing
         defer { window.contentView = nil }
         let editor = try await Self.replying("a", "ok", model: model, monitor: monitor, window: window, view: view)
 
-        // ⌘↵ sends; the keyboard is back in nav mode with the draft empty.
-        await Self.commandReturn(monitor, window)
+        await Self.press(monitor, window, "\r", keyCode: NavKeyPress.returnKeyCode, shift: true)
+        #expect(await InboxKeyboardTests.until { editor.string == "ok\n" })
+        #expect(await plugin.calls.allSatisfy { $0.method != "send" })
+        await Self.type(monitor, window, "go")
+
+        // Return sends and gives the keyboard back to the reader.
+        await Self.press(monitor, window, "\r", keyCode: NavKeyPress.returnKeyCode)
         #expect(await InboxKeyboardTests.until { model.inbox.sends == 1 })
-        #expect(await plugin.calls.contains { $0.method == "send" && $0.input["id"] == "a" && $0.input["text"] == "ok" })
+        #expect(await plugin.calls.contains { $0.method == "send" && $0.input["id"] == "a" && $0.input["text"] == "ok\ngo" })
         #expect(await InboxKeyboardTests.until { Self.readerHoldsTheKeys(model, monitor, window) })
         #expect(window.firstResponder !== editor)
         #expect(model.inbox.drafts.reply("a") == "")
@@ -388,6 +393,41 @@ import Testing
         // r starts the next reply.
         await Self.press(monitor, window, "r", keyCode: 15)
         #expect(await InboxKeyboardTests.until { window.firstResponder is NSTextView })
+    }
+
+    @Test func writeBodySendsOnReturnAndKeepsShiftReturnAsANewline() async throws {
+        let conversation = InboxNavigationTests.conversation("new", "waiting_on_seat", "12:00")
+        let plugin = FakeInboxPlugin([
+            "list": InboxModelTests.listJSON([]),
+            "send": IndexInboxPlugin.json(conversation, messages: true),
+        ])
+        let (model, monitor, window, view) = await Self.inbox(plugin)
+        defer {
+            model.inbox.drafts.setNewMessage(InboxNewMessageDraft())
+            window.contentView = nil
+        }
+        model.inbox.drafts.setNewMessage(InboxNewMessageDraft(seat: "Engine", subject: "Subject", text: "Ready"))
+        model.inbox.newMessage()
+        try #require(await InboxKeyboardTests.until { InboxKeyboardTests.find(NSTextView.self, in: view) != nil })
+        let editor = try #require(InboxKeyboardTests.find(NSTextView.self, in: view))
+        await Self.tab(monitor, window)
+        try #require(await InboxKeyboardTests.until { (window.firstResponder as? NSTextView)?.isFieldEditor == true })
+        await Self.press(monitor, window, "\r", keyCode: NavKeyPress.returnKeyCode)
+        #expect(await plugin.calls.allSatisfy { $0.method != "send" })
+
+        window.makeFirstResponder(editor)
+        editor.setSelectedRange(NSRange(location: 0, length: 5))
+        await Self.press(monitor, window, "\r", keyCode: NavKeyPress.returnKeyCode, shift: true)
+        #expect(await InboxKeyboardTests.until { editor.string == "\n" })
+        await Self.press(monitor, window, "\r", keyCode: NavKeyPress.returnKeyCode)
+        #expect(editor.string == "\n")
+        #expect(await plugin.calls.allSatisfy { $0.method != "send" })
+
+        editor.setSelectedRange(NSRange(location: 0, length: 1))
+        await Self.type(monitor, window, "ok")
+        await Self.press(monitor, window, "\r", keyCode: NavKeyPress.returnKeyCode)
+        #expect(await InboxKeyboardTests.until { model.inbox.open?.id == "new" && Self.readerHoldsTheKeys(model, monitor, window) })
+        #expect(await plugin.calls.contains { $0.method == "send" && $0.input["subject"] == "Subject" && $0.input["text"] == "ok" })
     }
 
     @Test func aReplySentWithTheSendButtonLeavesTheReaderHoldingTheKeys() async throws {
