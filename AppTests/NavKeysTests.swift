@@ -155,7 +155,7 @@ import Testing
         model.projectAliases = [:]; model.workspaceOrder = [:]; model.projectOrder = ["project:A", "project:B", "project:C"]
         model.search = ""
         model.expandedSessionRows = []
-        AppDefaults.store.removeObject(forKey: "sidebar.collapsed")
+        model.setCollapsedGroups([])
         return (model, host)
     }
 
@@ -240,6 +240,34 @@ import Testing
         model.performNav(.activate)
         #expect(model.destination == .agent(b.ref))
         #expect(model.keyboard.pane == .main)
+    }
+
+    /// The sidebar's collapsed groups have one owner: a group the sidebar collapses is what j and k skip, and a new
+    /// store reads the same set from what the last one stored.
+    @Test func collapsedGroupsHaveOneOwnerThatSurvivesANewStore() throws {
+        let (model, host) = try Self.model(unread: [])
+        let groups = model.sidebar.groups
+        let row = { (group: Int) in "row:" + AppModel.rowKey(serverId: host.id, agent: groups[group].rows[0].agent) }
+        #expect(model.navSidebarRows.map(\.id) == [row(0), row(1), row(2)])
+
+        // A header's tap and its menu go through these.
+        model.toggleGroupCollapsed("project:B")
+        #expect(model.collapsedGroups == ["project:B"])
+        #expect(model.navSidebarRows.map(\.id) == [row(0), row(2)])
+        model.setCollapsedGroups(["project:A", "project:B"])
+        #expect(model.navSidebarRows.map(\.id) == [row(2)])
+        // The unread count's button opens its group.
+        model.expandGroup("project:A")
+        model.expandGroup("project:C")
+        #expect(model.collapsedGroups == ["project:B"])
+
+        // The next launch's store starts with the same set and the same rows.
+        let next = AppModel(testHosts: [host])
+        next.hostFilter = nil; next.grouping = .project; next.sort = .manual; next.search = ""
+        #expect(next.collapsedGroups == ["project:B"])
+        #expect(next.navSidebarRows.map(\.id) == [row(0), row(2)])
+        next.toggleGroupCollapsed("project:B")
+        #expect(AppModel(testHosts: [host]).collapsedGroups.isEmpty)
     }
 
     @Test func listsDrawTheirHighlightOnlyWhereTheKeysAre() {

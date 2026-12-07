@@ -261,7 +261,7 @@ import Testing
         model.sort = .updated
         model.hostFilter = nil
         AppDefaults.store.set(false, forKey: "explorer.visible")
-        AppDefaults.store.set([], forKey: "sidebar.collapsed")
+        model.setCollapsedGroups([])
         AppDefaults.store.set(TimelineDetail.collapseTurns.rawValue, forKey: "timelineDetail")
         AppDefaults.store.set(true, forKey: "autoExpandReasoning")
         return model
