@@ -48,4 +48,18 @@ import Testing
         #expect(viewport.estimatedTop(of: "row-99", in: mounted) == nil)
         #expect(viewport.estimatedTop(of: "gone", in: mounted) == nil)
     }
+
+    @Test func aMissingLatestItemLandsPastTheMeasuredEndOfATallReply() {
+        let viewport = TimelineViewport()
+        viewport.height = 556
+        viewport.offset = 7_560
+        viewport.contentHeight = 15_171
+        viewport.itemIndex = { id in Int(id.dropFirst(4)) }
+        viewport.record(CGRect(x: 0, y: -5_027, width: 820, height: 6_896), for: "row-1")
+
+        #expect(viewport.estimatedTop(of: "row-3", in: 0..<4, landingLatest: true) == 1_869)
+
+        viewport.forget("row-1")
+        #expect(viewport.estimatedTop(of: "row-3", in: 0..<4, landingLatest: true) == -1_668)
+    }
 }

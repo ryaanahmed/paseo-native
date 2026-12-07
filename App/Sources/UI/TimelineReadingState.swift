@@ -132,9 +132,19 @@ struct TimelineHold: Equatable {
 
     /// Estimate a missing row's position from the visible rows. At a document edge, use the
     /// available space in the mounted window after the lazy stack has laid out that end.
-    func estimatedTop(of id: String, in mounted: Range<Int>) -> CGFloat? {
-        guard let itemIndex, let target = itemIndex(id), let shown = anchor, let index = itemIndex(shown.id),
-              target != index, mounted.contains(target), mounted.contains(index) else { return nil }
+    func estimatedTop(of id: String, in mounted: Range<Int>, landingLatest: Bool = false) -> CGFloat? {
+        guard let itemIndex, let target = itemIndex(id), mounted.contains(target) else { return nil }
+        guard let shown = anchor else {
+            // The last item can stay unmounted through an id reissue in blank space. Start
+            // two viewports back, then let the landing walk from whatever rows come into view.
+            return landingLatest && offset > 1 ? -3 * height : nil
+        }
+        guard let index = itemIndex(shown.id), target != index, mounted.contains(index) else { return nil }
+        // A tall reply can be the only row on screen after an id scroll. Its height says nothing
+        // about the rows below it. Approach its measured end before estimating those rows.
+        if landingLatest, target > index, let frame = frames[shown.id], frame.maxY > height {
+            return frame.maxY
+        }
         let lastOffset = max(0, contentHeight - height)
         if offset > 1, offset < lastOffset - 1 {
             var count = 0

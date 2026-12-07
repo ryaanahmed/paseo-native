@@ -625,6 +625,10 @@ import Testing
         NotificationCenter.default.post(name: .scrollToMessage, object: id)
     }
 
+    func returnToLatest() {
+        model.keyboard.timeline(AgentRef(serverId: host.id, agentId: agent.id))?.bottom.request()
+    }
+
     func move(to offset: CGFloat) {
         guard let scroll else { return }
         scroll.contentView.scroll(to: CGPoint(x: 0, y: offset))

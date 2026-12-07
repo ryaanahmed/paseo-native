@@ -23,6 +23,12 @@ import Testing
         #expect(still.step(seen(800, 16)) == .init(action: .done))
     }
 
+    @Test func aBottomLandingCanPlaceATallRowsEndInView() {
+        var landing = TimelineLanding(top: 16)
+        let seen = Seen(offset: 1_000, contentHeight: 3_000, viewport: 600, minY: 700, targetTop: -316)
+        #expect(landing.step(seen) == .init(action: .scroll(2_016)))
+    }
+
     /// Traced: offset 12,961 plus minY 915 is 13,876 in a 13,493-point document. The old hold
     /// scrolled to the end of the list from it.
     @Test func aFrameOutsideTheDocumentIsRejectedAndTheScrollReissued() {

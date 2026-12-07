@@ -77,6 +77,17 @@ struct TimelineFollowGeometry: Equatable {
         #endif
     }
 
+    var visibleDocumentY: Range<CGFloat>? {
+        #if os(macOS)
+        guard let scrollView else { return nil }
+        let bounds = scrollView.contentView.bounds
+        let top = bounds.minY + scrollView.contentInsets.top
+        return top..<max(top, bounds.maxY - scrollView.contentInsets.bottom)
+        #else
+        return nil
+        #endif
+    }
+
     /// Moves the clip view to the end of the document. Used only when SwiftUI's geometry already
     /// reads the bottom: a SwiftUI scroll to where SwiftUI believes the list is changes nothing, and
     /// this puts AppKit where SwiftUI believes it is, so the two agree again.
@@ -176,6 +187,11 @@ private struct TimelineBottomKey: Equatable {
 /// event (a jump, new content while following, following resumed short of the bottom), at most a
 /// fixed number of times, and never from a geometry or phase callback, so no layout pass starts another.
 struct TimelineBottomFollow: ViewModifier {
+    struct Latest {
+        let isVisible: @MainActor () -> Bool
+        let land: @MainActor (_ canScroll: @MainActor () -> Bool) async -> Void
+    }
+
     @Binding var following: Bool
     @Binding var position: ScrollPosition
     var enabled: Bool
@@ -186,6 +202,7 @@ struct TimelineBottomFollow: ViewModifier {
     var revision: Int? = nil
     /// AppKit's distance from the bottom, which the check prefers to SwiftUI's geometry.
     var clip: TimelineClipReader? = nil
+    var latest: Latest? = nil
 
     @State private var tracker = TimelineFollowTracker()
     @State private var selectingText = false
@@ -270,6 +287,7 @@ struct TimelineBottomFollow: ViewModifier {
                     scrollToBottom("jump")
                 }
                 var held = 0
+                var hidden = 0
                 for check in 0..<12 {
                     do { try await Task.sleep(for: .milliseconds(16)) } catch { return }
                     // A scroll the person made decides follow first; the decision restarts this task.
@@ -277,6 +295,23 @@ struct TimelineBottomFollow: ViewModifier {
                     let reported = tracker.geometry.distanceFromBottom
                     let appKit = clip?.distanceFromBottom
                     let decision = TimelineFollowCheck.decide(reported: reported, appKit: appKit)
+                    if decision == .held, let latest, !latest.isVisible() {
+                        held = 0
+                        hidden += 1
+                        #if DEBUG
+                        TimelineFollowCounters.note("check \(check) last item outside viewport")
+                        #endif
+                        // Give a newly mounted row a tick to report its frame. At a blank end,
+                        // another scroll to the bottom marker would use the same height estimate.
+                        if hidden == 2 {
+                            await latest.land {
+                                following && enabled && !tracker.userScrolling && tracker.userScrollStart == nil
+                            }
+                            return
+                        }
+                        continue
+                    }
+                    hidden = 0
                     #if DEBUG
                     TimelineFollowCounters.note("check \(check) distance=\(appKit.map { Int($0) } ?? -1) reported=\(Int(reported)) \(decision)")
                     #endif

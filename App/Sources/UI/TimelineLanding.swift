@@ -37,6 +37,8 @@ struct TimelineLanding: Equatable {
         /// Where the target's top lies from the top of the viewport, estimated from the rows on
         /// screen (negative above); nil when that is unknown. Read only when `minY` is nil.
         var targetAway: CGFloat? = nil
+        /// A bottom landing derives its target top from the row and viewport heights.
+        var targetTop: CGFloat? = nil
     }
 
     enum Action: Equatable {
@@ -169,7 +171,7 @@ struct TimelineLanding: Equatable {
            abs(seen.offset - offset) <= 1, abs(y - correctedFrom) < 0.5 {
             return Step(action: .done)
         }
-        let corrected = max(0, seen.offset + y - top)
+        let corrected = max(0, seen.offset + y - (seen.targetTop ?? top))
         if abs(corrected - seen.offset) > 1 {
             settled = 0
             correctionOffset = seen.offset
