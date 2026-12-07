@@ -6645,6 +6645,16 @@
         }
       }
     },
+    "本 App 经本机连接这台机器。经中继连接的设备会断开。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This app uses a local connection. Devices using the relay will disconnect."
+          }
+        }
+      }
+    },
     "本 App 就是经中继连的这台机器，关闭后会立刻断开，要回到那台机器上才能重新打开。": {
       "localizations": {
         "en": {
@@ -11498,6 +11508,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Paused schedule"
+          }
+        }
+      }
+    },
+    "本机连接": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "local"
           }
         }
       }

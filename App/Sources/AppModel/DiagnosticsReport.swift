@@ -28,6 +28,10 @@ enum DiagnosticsReport {
     private static func hostSection(_ host: HostStore) async -> [String] {
         var out = ["## 机器：" + host.label]
         out.append("连接：" + String(describing: host.state))
+        if host.state == .connected {
+            let transport = host.isLocalConnection ? "local" : (host.offer.isDirect ? "direct" : "relay")
+            out.append("传输：" + transport)
+        }
         if let s = host.serverInfo {
             out.append("daemon：v" + (s.version ?? "?") + " · " + (s.hostname ?? "?") + " · " + s.serverId)
             out.append("特性：" + s.features.filter { $0.value.boolValue == true }.keys.sorted().joined(separator: " "))

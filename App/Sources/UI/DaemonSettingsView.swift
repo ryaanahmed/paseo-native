@@ -163,7 +163,11 @@ struct DaemonSettingsView: View {
         .confirmationDialog("关闭中继？", isPresented: $confirmRelayOff) {
             Button("关闭", role: .destructive) { patch(["relay": ["enabled": false]]) }
         } message: {
-            Text("本 App 就是经中继连的这台机器，关闭后会立刻断开，要回到那台机器上才能重新打开。")
+            if host.isLocalConnection {
+                Text("本 App 经本机连接这台机器。经中继连接的设备会断开。")
+            } else {
+                Text("本 App 就是经中继连的这台机器，关闭后会立刻断开，要回到那台机器上才能重新打开。")
+            }
         }
     }
 

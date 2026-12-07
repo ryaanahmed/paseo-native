@@ -3,6 +3,24 @@ import Testing
 @testable import PaseoKit
 
 @Suite(.timeLimit(.minutes(1))) @MainActor struct HostReconnectTests {
+    @Test func hostShowsLocalTransportWhileConnected() async throws {
+        let offer = PairingOffer(serverId: "test", daemonPublicKeyB64: "", relayEndpoint: "relay.example:443",
+                                 useTls: true, requireProtected: false, password: nil)
+        let host = HostStore(offer: offer, label: "test", clientId: "test-client", appVersion: "test")
+        host.openConnection = { _, hello in
+            let connection = DaemonConnection(channel: RetryTransport(), isLocal: true)
+            try await connection.handshake(hello: hello, expectedServerId: offer.serverId)
+            return connection
+        }
+        defer { host.stop() }
+        #expect(!host.isLocalConnection)
+        host.start()
+        try await eventually { host.state == .connected }
+        #expect(host.isLocalConnection)
+        host.setAutomaticConnectionPaused(true)
+        #expect(!host.isLocalConnection)
+    }
+
     @Test func retriesForFifteenMinutesThenEveryMinuteForOneDayBeforePausing() async throws {
         let driver = RetryDriver()
         let began = driver.clock.now
