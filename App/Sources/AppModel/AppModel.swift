@@ -497,7 +497,8 @@ final class AppModel {
     private let launch: StallRecorder
     private static let hostKeychainQueue = DispatchQueue(label: "paseo.host-keychain", qos: .userInitiated)
     @ObservationIgnored private var savedHostsLoad: Task<Void, Never>?
-    @ObservationIgnored private var savedHostsApplied = false
+    /// The saved hosts have been read. Until then an empty host list means nothing, so no page offers to add one.
+    private(set) var savedHostsApplied = false
     @ObservationIgnored private var networkPathRecovery: NetworkPathRecovery?
 
     private struct StoredHost: Codable, Sendable {
@@ -543,7 +544,10 @@ final class AppModel {
             AppDefaults.store.set(clientId, forKey: "clientId")
         }
         let d = AppDefaults.store
-        if let data = d.data(forKey: "destination") { destination = try? JSONDecoder().decode(Destination.self, from: data) }
+        // Every launch opens on the inbox. The page in front is still written as it changes; a session left open
+        // keeps its tabs and is a click away in the sidebar.
+        destination = .inbox
+        inbox.remember(hostId: d.string(forKey: Self.inboxHostKey))
         if let data = d.data(forKey: "workspaceTabs"), let t = try? JSONDecoder().decode([String: WorkspaceTabState].self, from: data) {
             tabState = t
         }
@@ -757,6 +761,8 @@ final class AppModel {
 
     /// `groups`, with the projectKey merge table already made.
     func groups(auto: [String: String]) -> [SessionGroup] {
+        // Until the inbox's first answer, no group: the seats' sessions would show ungrouped and then move.
+        guard !inbox.awaitingFirstList else { return [] }
         let query = search.trimmingCharacters(in: .whitespaces).lowercased()
         let hosts = visibleHosts
         let seatFilter = seatSidebarFilter()
@@ -1527,6 +1533,7 @@ final class AppModel {
         #endif
         NotificationManager.shared.setUp()
         NotificationManager.shared.onOpen = { [weak self] ref in self?.open(ref) }
+        NotificationManager.shared.onOpenInbox = { [weak self] id in self?.openInboxNotification(id) }
         NotificationManager.shared.onAction = { [weak self] ref, action in await self?.handleNotification(action, ref: ref) }
         await loadSavedHosts()
         hosts.forEach {

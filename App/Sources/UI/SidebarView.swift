@@ -94,7 +94,8 @@ struct SidebarView: View {
                     seatsRow
                 }
 
-                if model.hosts.isEmpty {
+                // An empty list before the saved hosts are read is not "no machines yet".
+                if model.hosts.isEmpty && model.savedHostsApplied {
                     emptyState
                 }
                 let auto = content.autoAliases
@@ -120,7 +121,8 @@ struct SidebarView: View {
                                     content: content, isCollapsed: isCollapsed)
                     }
                 }
-                if groups.isEmpty && !model.hosts.isEmpty && (!model.search.isEmpty || !model.labelFilter.isEmpty || model.hostFilter != nil) {
+                if groups.isEmpty && !model.hosts.isEmpty && !model.inbox.awaitingFirstList
+                    && (!model.search.isEmpty || !model.labelFilter.isEmpty || model.hostFilter != nil) {
                     VStack(alignment: .leading, spacing: 8) {
                         Text("没有匹配的会话").font(.ui(size: 13)).foregroundStyle(Theme.muted)
                         Button("清除搜索和筛选") { model.search = ""; model.labelFilter = []; model.hostFilter = nil }

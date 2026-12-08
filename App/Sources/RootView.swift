@@ -10,8 +10,9 @@ struct RootView: View {
 
     @Environment(AppModel.self) private var model
     @State private var columns: NavigationSplitViewVisibility = .all
-    /// iPhone: the split view collapses to one column; choosing something shows the content column.
-    @State private var compactColumn: NavigationSplitViewColumn = .sidebar
+    /// iPhone: the split view collapses to one column; choosing something shows the content column. A launch opens
+    /// on the inbox, so the first screen is the content column.
+    @State private var compactColumn: NavigationSplitViewColumn = .detail
     @State private var showSettings = false
     @State private var showAddHost = false
     @State private var showPalette = false
@@ -264,13 +265,16 @@ struct RootView: View {
         case .overview:
             SessionOverview()
         case .inbox:
-            if model.inbox.isShown {
+            switch model.inboxPage {
+            case .inbox:
                 #if os(macOS)
                 InboxView(model: model).navigationTitle("Inbox")
                 #else
                 MobileInboxView()
                 #endif
-            } else {
+            case .waiting:
+                InboxWaitingPage()
+            case .startPage:
                 missing
             }
         case .seats:
@@ -335,6 +339,26 @@ private struct MacPanes<Sidebar: View, Main: View>: View {
     }
 }
 #endif
+
+/// The inbox page before the inbox's first list: empty, so nothing drawn here gives way to another layout when it
+/// arrives. One muted line says why when its host is not connected or the last call failed.
+private struct InboxWaitingPage: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        VStack {
+            if let note = model.inboxWaitingNote {
+                Text(verbatim: note).font(.ui(size: 13)).foregroundStyle(Theme.muted).lineLimit(2).padding(24)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .navigationTitle("Inbox")
+        #if os(iOS)
+        // The phone's inbox draws its title inline; the same bar keeps its height when the list replaces this.
+        .navigationBarTitleDisplayMode(.inline)
+        #endif
+    }
+}
 
 /// iPhone: show the content column whenever something is chosen in the sidebar.
 private struct CompactColumnFollower: ViewModifier {

@@ -22,6 +22,17 @@ func inboxAbsolutePath(_ path: String, base: String?) -> String {
     return (base.hasSuffix("/") ? base : base + "/") + (path.hasPrefix("./") ? String(path.dropFirst(2)) : path)
 }
 
+/// What the inbox page draws.
+enum InboxPage: Equatable {
+    /// The inbox itself.
+    case inbox
+    /// An empty page: the saved hosts are still being read, or this device has read the inbox before and its host
+    /// has not answered yet.
+    case waiting
+    /// No host this device knows has an inbox: the start page.
+    case startPage
+}
+
 /// What ⌘N does: a new message while the inbox is in front, else a new chat as before.
 enum NewItemAction: Equatable {
     case newChat
@@ -39,6 +50,26 @@ extension AppModel {
     }
 
     var inboxHost: HostStore? { inbox.hostId.flatMap { host($0) } }
+
+    /// The inbox page waits quietly while the inbox may still come, so a launch never shows the start page first.
+    var inboxPage: InboxPage {
+        if inbox.isShown { return .inbox }
+        if !savedHostsApplied || inbox.rememberedHostId != nil { return .waiting }
+        return .startPage
+    }
+
+    /// The one line the waiting inbox page shows, when it is not simply waiting: its host is not connected, or the
+    /// last call failed. Nil draws an empty page.
+    var inboxWaitingNote: String? {
+        if let id = inbox.rememberedHostId, let remembered = host(id) {
+            switch remembered.state {
+            case .idle, .connecting, .connected: break
+            case .waiting, .offline, .paused, .failed:
+                return remembered.label + " · " + String(localized: "未连接", bundle: AppBuild.resources)
+            }
+        }
+        return inbox.lastError
+    }
 
     func inboxClient() -> InboxClient? { inboxClientForTests ?? (try? inboxHost?.inboxClient()) }
 
@@ -123,16 +154,67 @@ extension AppModel {
         }
     }
 
+    /// The defaults key of the host the inbox was last read from.
+    static let inboxHostKey = "inboxHost"
+
     /// Reads the list when a poll is due: every few seconds while the inbox is in front, every half minute for
-    /// the sidebar count. A host without the plugin is never called.
+    /// the sidebar count. A host without the plugin is never called, except the remembered one at launch.
     func pollInbox(force: Bool = false) async {
+        endInboxWaitIfUnanswerable()
         guard force || inbox.isDue(now: Date(), frontmost: destination == .inbox) else { return }
         let target = InboxModel.pollTarget(hosts.map { ($0.id, $0.listsInboxPlugin) }, current: inbox.hostId)
+            ?? rememberedInboxHostToTry
         let client = target.flatMap { host($0) }.flatMap { try? $0.inboxClient() }
         let previousHost = inbox.hostId
+        let remembered = inbox.rememberedHostId
+        #if os(iOS)
+        // The first list from a host is what he has already seen; later ones can bring something new.
+        let previousList = previousHost != nil && previousHost == target ? inbox.list : nil
+        #endif
         await inbox.refresh(target: target, client: client)
         // The seats read from the inbox's host: a host found or lost starts or clears them now.
         if inbox.hostId != previousHost { seats.wake.wake() }
+        if inbox.rememberedHostId != remembered { AppDefaults.store.set(inbox.rememberedHostId, forKey: Self.inboxHostKey) }
+        #if os(iOS)
+        if let previousList { notifyNewInboxMessages(InboxModel.newlyWaiting(inbox.list, since: previousList)) }
+        #endif
+    }
+
+    /// At launch, the remembered host once it is connected, read without waiting a round trip for its plugin
+    /// catalog. A failed call ends the launch wait, and the host is not read again until its catalog lists the plugin.
+    private var rememberedInboxHostToTry: String? {
+        guard inbox.awaitingFirstList, let id = inbox.rememberedHostId, host(id)?.state == .connected else { return nil }
+        return id
+    }
+
+    /// Ends the launch wait once the remembered host is not among the saved hosts, or has stopped trying to connect
+    /// for now. The poll loop runs this whenever a host's connection changes while no host lists the plugin.
+    private func endInboxWaitIfUnanswerable() {
+        guard inbox.awaitingFirstList, savedHostsApplied, let id = inbox.rememberedHostId else { return }
+        guard let host = host(id) else {
+            inbox.stopAwaitingFirstList()
+            return
+        }
+        switch host.state {
+        case .idle, .connecting, .connected: break
+        case .waiting, .offline, .paused, .failed: inbox.stopAwaitingFirstList()
+        }
+    }
+
+    #if os(iOS)
+    /// The phone's only notifications: a new message or card for him. None while he is looking at the inbox.
+    private func notifyNewInboxMessages(_ conversations: [InboxConversation]) {
+        guard !conversations.isEmpty, !(appActive && destination == .inbox) else { return }
+        for conversation in conversations { NotificationManager.shared.postInbox(conversation) }
+    }
+    #endif
+
+    /// A tap on an inbox notification: the inbox in front with that conversation open.
+    func openInboxNotification(_ id: String) {
+        destination = .inbox
+        revealDetail += 1
+        let client = inboxClient()
+        Task { await inbox.select(id, client: client) }
     }
 
     /// The main window's `.task` holds this for the window's life. Every main window shares one loop.
@@ -141,7 +223,7 @@ extension AppModel {
     }
 
     /// Sleeps until the next poll is due, or until the inbox comes to the front or leaves it; while no host lists
-    /// the plugin, until one does.
+    /// the plugin, until one does or a host's connection changes.
     private func pollInboxUntilCancelled() async {
         while !Task.isCancelled {
             await pollInbox()
@@ -151,8 +233,8 @@ extension AppModel {
         }
     }
 
-    /// Wakes the inbox loop once any host's connection or plugin list changes. Armed only while no host lists the
-    /// plugin, and once until it fires, so registrations do not pile up.
+    /// Wakes the inbox loop once the hosts are loaded or any host's connection or plugin list changes. Armed only
+    /// while no host lists the plugin, and once until it fires, so registrations do not pile up.
     private func wakeInboxWhenAHostListsThePlugin() {
         guard !watchingInboxPlugins else { return }
         watchingInboxPlugins = true
