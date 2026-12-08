@@ -782,6 +782,22 @@
           }
         }
       }
+    },
+    "ZeroSub gave an answer this app cannot read (%@).": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ZeroSub gave an answer this app cannot read (%@)."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ZeroSub 返回了本 App 无法读取的结果（%@）。"
+          }
+        }
+      }
     }
   },
   "version": "1.0"
