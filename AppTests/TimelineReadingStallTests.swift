@@ -49,11 +49,21 @@ import Testing
             fixture.resetHold()
             await fixture.pump(.milliseconds(10))
             let initialHeight = TimelineFollowCounters.geometry.viewport
-            for _ in 0..<4 {
+            // The wheel's movement is read from the clip view's offset. The distance from the bottom
+            // also counts the rows below the viewport, which the lazy stack measures again or
+            // replaces with estimates as they leave view, so it differs between runs of the same
+            // steps by more than the steps themselves.
+            TimelineFollowCounters.scrolls = 0
+            let startOffset = try #require(fixture.scroll?.contentView.bounds.minY)
+            print("READINGWHEEL start \(fixture.geometrySummary)")
+            for step in 0..<4 {
                 fixture.wheel(500)
                 await fixture.pump()
+                print("READINGWHEEL step \(step) \(fixture.geometrySummary)")
             }
-            try #require(fixture.distanceFromBottom > 700 && fixture.distanceFromBottom.isFinite)
+            let moved = startOffset - (fixture.scroll?.contentView.bounds.minY ?? startOffset)
+            try #require(moved >= 1_900 && TimelineFollowCounters.scrolls == 0 && fixture.distanceFromBottom > 2 * TimelineFollowGeometry.tolerance,
+                         "moved=\(Int(moved)) scrolls=\(TimelineFollowCounters.scrolls) \(fixture.geometrySummary) log=\(TimelineFollowCounters.log)")
             // SwiftUI can end the wheel phase after the last pump. Wait for the follow task
             // to make its rest decision before measuring the viewport and streaming again.
             try #require(await fixture.settle {
