@@ -122,23 +122,8 @@ import Testing
         print("INTERACTION nativeReentry7 cold=\(cold) reused=\(warm)")
     }
 
-    @Test func scrollAnchorAndSessionReuse() {
+    @Test func sessionReuse() {
         let timeline = history(1500)
-        let cache = DisplayItemCache()
-        let items = cache.items(timeline, lastTurnActive: false, collapse: false, separateReasoning: true)
-        var old = Duration.zero, new = Duration.zero
-        for i in 0..<300 {
-            let ids = Array(items.suffix(16 + i % 100).prefix(16).map(\.id).reversed()) + ["not-visible"]
-            let start = ContinuousClock.now
-            let visible = Set(ids)
-            let expected = items.first { visible.contains($0.id) }?.id
-            old += start.duration(to: .now)
-            let next = ContinuousClock.now
-            let actual = cache.firstVisibleID(in: ids)
-            new += next.duration(to: .now)
-            #expect(actual == expected)
-        }
-        #expect(cache.firstVisibleID(in: []) == nil)
         let pool = SessionDisplayCaches()
         let a = AgentRef(serverId: "host", agentId: "a"), b = AgentRef(serverId: "host", agentId: "b")
         let retained = pool.cache(for: a)
@@ -157,11 +142,10 @@ import Testing
         let replaced = history(2, label: "替换后的内容")
         let refreshed = retained.items(replaced, lastTurnActive: true, collapse: true, separateReasoning: false)
         #expect(String(reflecting: refreshed) == String(reflecting: DisplayItem.build(replaced.rows, lastTurnActive: true, collapse: true, separateReasoning: false)))
-        #expect(retained.firstVisibleID(in: [items.last!.id]) == nil)
         #expect(pool.cache(for: a) === retained)
-        for i in 0..<9 { _ = pool.cache(for: AgentRef(serverId: "host", agentId: "other\(i)")) }
+        for i in 0..<SessionDisplayCaches.limitPerHost { _ = pool.cache(for: AgentRef(serverId: "host", agentId: "other\(i)")) }
         #expect(pool.cache(for: a) !== retained)
-        print("INTERACTION scroll300 old=\(old) newIncludingIndex=\(new); switch30 cold=\(cold) reused=\(warm)")
+        print("INTERACTION switch30 cold=\(cold) reused=\(warm)")
     }
 }
 
