@@ -80,7 +80,10 @@ import UIKit
         let plan = try #require(build.plans.first)
         #expect(plan.name == "release.md")
         #expect((plan.progress?.total.bar.onMain ?? 0) > 0)
+        #expect((plan.progress?.total.bar.built ?? 0) > 0)
         #expect((plan.progress?.total.bar.running ?? 0) > 0)
+        #expect(plan.progress?.total.text == SeatsPage.progressText(SeatProgressCounts(onMain: 1, built: 4, running: 2, notStarted: 3)))
+        #expect(plan.progress?.total.text.contains(String(localized: "\(4) built", bundle: AppBuild.resources)) == true)
         try await withWindow(NavigationStack { MobileSeatsView() }.environment(model)) { view in
             try await waitForLayout(view) { model.seatsPage == page && self.containsScrollView(view) }
         }
@@ -152,7 +155,7 @@ private actor MobileInboxPlugin: InboxTransport {
             { "seat": "Design", "plans": [] },
             { "seat": "Build", "agentId": "build", "plans": [{
                 "root": "docs/release.md", "kind": "file", "progress": [
-                  { "file": "docs/release.md", "onMain": 1, "atGate": 0, "running": 2, "notStarted": 3 }
+                  { "file": "docs/release.md", "onMain": 1, "atGate": 0, "built": 4, "running": 2, "notStarted": 3 }
                 ]
             }] }
         ] }

@@ -40,12 +40,16 @@ public struct SeatStaleRow: Sendable, Equatable {
 public struct SeatProgressCounts: Sendable, Equatable {
     public var onMain: Int
     public var atGate: Int
+    /// Done and reviewed, not yet on the main branch. A readout that predates the count reads as 0.
+    public var built: Int
+    /// Being worked on now.
     public var running: Int
     public var notStarted: Int
 
-    public init(onMain: Int = 0, atGate: Int = 0, running: Int = 0, notStarted: Int = 0) {
+    public init(onMain: Int = 0, atGate: Int = 0, built: Int = 0, running: Int = 0, notStarted: Int = 0) {
         self.onMain = onMain
         self.atGate = atGate
+        self.built = built
         self.running = running
         self.notStarted = notStarted
     }
@@ -55,14 +59,15 @@ public struct SeatProgressCounts: Sendable, Equatable {
         guard let v, v.objectValue != nil else { return nil }
         onMain = wholeCount(v["onMain"])
         atGate = wholeCount(v["atGate"])
+        built = wholeCount(v["built"])
         running = wholeCount(v["running"])
         notStarted = wholeCount(v["notStarted"])
     }
 
-    public var total: Int { onMain + atGate + running + notStarted }
+    public var total: Int { onMain + atGate + built + running + notStarted }
 
     public static func + (a: SeatProgressCounts, b: SeatProgressCounts) -> SeatProgressCounts {
-        SeatProgressCounts(onMain: a.onMain + b.onMain, atGate: a.atGate + b.atGate,
+        SeatProgressCounts(onMain: a.onMain + b.onMain, atGate: a.atGate + b.atGate, built: a.built + b.built,
                            running: a.running + b.running, notStarted: a.notStarted + b.notStarted)
     }
 }

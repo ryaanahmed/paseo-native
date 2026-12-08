@@ -94,16 +94,17 @@ struct SeatPlanProgress: Equatable, Sendable {
 /// One count line: the bar's widths and the counts in words.
 struct SeatProgressLine: Equatable, Sendable {
     let bar: SeatProgressBar
-    /// "108 of 169 on main · 2 at the gate · 8 running"; a state with no rows is left out, and not started is
-    /// what remains.
+    /// "108 of 169 on main · 2 at the gate · 40 built · 8 running"; a state with no rows is left out, and not
+    /// started is what remains.
     let text: String
 }
 
-/// The bar's four segments in points, left to right. A state with rows is at least `SeatsPage.barMinimum` wide so
-/// two rows at the gate show; the four add up to `SeatsPage.barWidth`.
+/// The bar's five segments in points, left to right. A state with rows is at least `SeatsPage.barMinimum` wide so
+/// two rows at the gate show; the five add up to `SeatsPage.barWidth`.
 struct SeatProgressBar: Equatable, Sendable {
     var onMain: CGFloat = 0
     var atGate: CGFloat = 0
+    var built: CGFloat = 0
     var running: CGFloat = 0
     var notStarted: CGFloat = 0
 }
@@ -383,24 +384,28 @@ enum SeatsPage {
         SeatProgressLine(bar: progressBar(counts), text: progressText(counts))
     }
 
-    /// "108 of 169 on main · 2 at the gate · 8 running". At the gate and running appear only when they have rows.
+    /// "108 of 169 on main · 2 at the gate · 40 built · 8 running". At the gate, built and running appear only when
+    /// they have rows.
     static func progressText(_ counts: SeatProgressCounts) -> String {
         var parts = [String(localized: "\(counts.onMain) of \(counts.total) on main", bundle: AppBuild.resources)]
         if counts.atGate > 0 { parts.append(String(localized: "\(counts.atGate) at the gate", bundle: AppBuild.resources)) }
+        if counts.built > 0 { parts.append(String(localized: "\(counts.built) built", bundle: AppBuild.resources)) }
         if counts.running > 0 { parts.append(String(localized: "\(counts.running) running", bundle: AppBuild.resources)) }
         return parts.joined(separator: " · ")
     }
 
     /// Each state's share of `barWidth`, a state with rows at least `barMinimum`. What the minimum adds comes off
-    /// the widest segment, so the four always fill the bar exactly.
+    /// the widest segment, so the five always fill the bar exactly.
     static func progressBar(_ counts: SeatProgressCounts) -> SeatProgressBar {
         let total = counts.total
         guard total > 0 else { return SeatProgressBar() }
         func share(_ n: Int) -> CGFloat { n == 0 ? 0 : max(barMinimum, barWidth * CGFloat(n) / CGFloat(total)) }
-        var widths = [share(counts.onMain), share(counts.atGate), share(counts.running), share(counts.notStarted)]
+        var widths = [share(counts.onMain), share(counts.atGate), share(counts.built), share(counts.running),
+                      share(counts.notStarted)]
         let excess = widths.reduce(0, +) - barWidth
         if let widest = widths.indices.max(by: { widths[$0] < widths[$1] }) { widths[widest] -= excess }
-        return SeatProgressBar(onMain: widths[0], atGate: widths[1], running: widths[2], notStarted: widths[3])
+        return SeatProgressBar(onMain: widths[0], atGate: widths[1], built: widths[2], running: widths[3],
+                               notStarted: widths[4])
     }
 
     /// "3 rows landed, plan not updated"; nil for none.

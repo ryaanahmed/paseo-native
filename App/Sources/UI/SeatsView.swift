@@ -297,7 +297,7 @@ struct SeatPlanProgressView: View {
     }
 }
 
-/// A bar in four segments (on main, at the gate, running, not started) and the counts in words.
+/// A bar in five segments (on main, at the gate, built, running, not started) and the counts in words.
 private struct SeatProgressLineView: View {
     let line: SeatProgressLine
 
