@@ -145,7 +145,9 @@ import Testing
     let recorder: StallRecorder
     private let page: RootResizeTests.Page
     private let watchdog = MainThreadWatchdog(limit: .seconds(1))
-    private let limit: Duration = .seconds(1)
+    /// The longest a step may hold the main thread. The inbox reader measures each message's text once per width,
+    /// across the cores, and draws only the lines on screen, so its steps hold it about as long as the session's.
+    private let limit: Duration
     private let clock = SuspendingClock()
     private var longestHold: Duration = .zero
     private var longestHoldCPU: Double = 0
@@ -156,6 +158,7 @@ import Testing
 
     init(model: AppModel, page: RootResizeTests.Page) {
         self.page = page
+        limit = page == .inboxReader ? .milliseconds(300) : .seconds(1)
         let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         recorder = StallRecorder(directory: directory, tick: .milliseconds(25), heartbeatInterval: .milliseconds(25),
                                  reportTimes: [.seconds(1), .seconds(5), .seconds(10), .seconds(20), .seconds(30)])
