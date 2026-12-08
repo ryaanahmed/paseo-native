@@ -285,6 +285,12 @@ enum InboxSelection: Hashable {
 final class InboxModel {
     /// The host whose `list` call has succeeded and still lists the plugin; nil hides the inbox.
     private(set) var hostId: String?
+    /// The host the inbox was last read from, kept between launches. While it is set and no list has arrived, the
+    /// inbox page waits quietly instead of offering the start page.
+    private(set) var rememberedHostId: String?
+    /// From launch until the remembered host's first `list` call ends, or that host cannot answer. The sidebar draws
+    /// no sessions meanwhile: the seat list in that answer decides which sessions it groups and leaves out.
+    private(set) var awaitingFirstList = false
     private(set) var list = InboxList()
     private(set) var lastError: String?
     var selection: InboxSelection?
@@ -325,6 +331,17 @@ final class InboxModel {
 
     var isShown: Bool { hostId != nil }
 
+    /// At launch: the host the inbox was read from before, which the window waits for. Nil waits for nothing.
+    func remember(hostId: String?) {
+        rememberedHostId = hostId
+        awaitingFirstList = hostId != nil
+    }
+
+    /// The remembered host is gone or cannot connect, so its answer will not come soon: the sidebar draws as it is.
+    func stopAwaitingFirstList() {
+        awaitingFirstList = false
+    }
+
     /// Conversations waiting on him, for the sidebar row; the same rule as `InboxGroups.waitingCount`.
     var waitingCount: Int { list.conversations.count(where: \.isWaitingOnOwner) }
 
@@ -363,13 +380,17 @@ final class InboxModel {
         do {
             let fresh = try await client.list()
             // Each value is Equatable, so assigning an equal one notifies no view: a quiet poll redraws nothing.
+            // The wait ends in the same change as the list arrives, so the sidebar derives once, with the seats.
             if hostId != target { hide() }
             hostId = target
             list = fresh
+            rememberedHostId = target
+            awaitingFirstList = false
             lastError = nil
             await reloadOpenIfChanged(client: client)
         } catch {
             if hostId != target { clear() }
+            if target == rememberedHostId { awaitingFirstList = false }
             lastError = "\(error)"
         }
     }
