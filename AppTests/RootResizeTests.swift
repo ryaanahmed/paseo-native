@@ -52,6 +52,7 @@ import Testing
         let mount = ResizeWindow(model: model, page: page)
         defer { mount.close() }
         try #require(await mount.until { mount.sidebarShown && mount.window.toolbar != nil })
+        var mounted: (display: DisplayItemCache, range: Range<Int>)?
         switch page {
         case .session, .workspaceSession:
             try #require(await mount.until { !tableViews(in: mount.host).isEmpty })
@@ -64,8 +65,6 @@ import Testing
                         ]]])
                     #expect(result == .applied)
                 }
-            } else {
-                try await moveAwayFromBottom(mount, model: model, ref: ref)
             }
             let display = model.sessionDisplayCaches.cache(for: ref)
             let count = page == .session ? 80 : 79
@@ -74,6 +73,13 @@ import Testing
             let first = page == .session ? 0 : 13
             reading.window = TimelineWindow(firstID: display.list().id(first), count: nil)
             try #require(await mount.until { display.mountedRange == first..<count })
+            if page == .workspaceSession {
+                // Leave the bottom after the window is set: a key scroll schedules the window's edge check,
+                // which would extend a window set after it.
+                try await moveAwayFromBottom(mount, model: model, ref: ref)
+                try #require(display.mountedRange == first..<count)
+            }
+            mounted = (display, first..<count)
             mount.recorder.noteTimeline(session: session.id, displayItems: display.list().count,
                                         mountedRange: display.mountedRange, followingBottom: false)
         case .inboxIndex:
@@ -84,6 +90,8 @@ import Testing
             try #require(model.inbox.open?.messages.count == 19)
         }
         try await mount.sweep()
+        // The sweep resized the window that was set; nothing replaced it while it ran.
+        if let mounted { #expect(mounted.display.mountedRange == mounted.range) }
     }
 
     private func seedTimeline(for id: String, in host: HostStore, reply: String, prose: String) {
@@ -118,8 +126,11 @@ import Testing
         })
         let keys = try #require(model.keyboard.timeline(ref)?.scrolls)
         let previousScrolls = TimelineFollowCounters.scrolls
-        // Use the app's keyboard scroll path so the offscreen window does not need wheel focus.
-        keys.request(.top)
+        // Use the app's keyboard scroll path so the offscreen window does not need wheel focus. One page up
+        // from the newest item: the edge check the key schedules 64 ms later finds the top row far from the
+        // window's first item and the window already at the newest, so it leaves the window as it is. A move
+        // to the top would put the window's first item on screen, and the check would extend the window.
+        keys.request(.pages(-1))
         try #require(await mount.until {
             TimelineFollowCounters.scrolls > previousScrolls
                 && !TimelineFollowCounters.geometry.nearBottom
