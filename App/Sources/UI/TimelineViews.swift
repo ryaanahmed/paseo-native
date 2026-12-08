@@ -212,36 +212,45 @@ extension DisplayItem {
     }
 }
 
-/// One session view's display items, kept up to date by turn. The timeline says which row a change
-/// first touched (`AgentTimeline.firstChangedRow`); the turn holding it and the turns after it are
-/// rebuilt, and an active last turn rebuilds only from its last group boundary, so a streamed chunk
-/// or an appended row costs the rows of its group, not the session. A settings change, or a timeline
-/// whose change record no longer reaches the last revision built, rebuilds everything.
+/// One session view's display items, kept up to date by turn. A turn's items are a function of its
+/// rows, the two display settings, whether it is the first turn with older history above it, and
+/// whether it is the last turn of a running session, so a change rebuilds only the turns whose rows
+/// changed. When the timeline's change record (`AgentTimeline.firstChangedRow`) places the change in
+/// the last turn, the last turn rebuilds from its last group boundary, so a streamed chunk or an
+/// appended row costs the rows of its group, not the session. Any other change (a catch-up page, an
+/// older page, a tool call finishing in an earlier turn, or more changes than the record keeps) is
+/// found by comparing row revisions with the ones the items were built from, and only the turns
+/// around it rebuild. A settings change rebuilds everything.
 @MainActor final class DisplayItemCache {
     private struct Settings: Equatable {
         var collapse: Bool
         var separateReasoning: Bool
-        var hasOlder: Bool
     }
 
     /// A row that feeds `foldedCompletions` or `peerServers`, by its row index.
     private struct CompletionEvent {
-        let row: Int
+        var row: Int
         let rowID: String
         let source: String
         let event: String
     }
     private struct PeerEvent {
-        let row: Int
+        var row: Int
         let machine: String
         let server: String
     }
 
     private var revision: Int?
     private var settings: Settings?
+    /// Whether older history sits above the first row; it changes how the first turn is drawn.
+    private var hasOlder = false
     private var lastTurnActive = false
     private var rowCount = 0
     private var items: [DisplayItem] = []
+    /// The revision of each row the items were built from, in row order. `TimelineRow.revision` is
+    /// unique across the process and changes with the row's content, so an equal revision at the
+    /// same place is the same row.
+    private var rowRevisions: [Int] = []
     /// Each turn's first row index and first item index, in order.
     private var turnRows: [Int] = []
     private var turnItems: [Int] = []
@@ -256,27 +265,39 @@ extension DisplayItem {
     /// What the session's reply rows computed to draw themselves; lives as long as this cache.
     let renders = TimelineRenderCache()
 
+    /// A build or an alignment that walks more rows than this writes a line to the diagnostics log.
+    private static let loggedRowWalk = 2_000
+
     func items(_ timeline: AgentTimeline?, lastTurnActive: Bool, collapse: Bool, separateReasoning: Bool) -> [DisplayItem] {
         let revision = timeline?.revision ?? -1
-        let settings = Settings(collapse: collapse, separateReasoning: separateReasoning,
-                                hasOlder: timeline?.hasOlder == true)
-        if revision == self.revision, settings == self.settings, lastTurnActive == self.lastTurnActive { return items }
+        let settings = Settings(collapse: collapse, separateReasoning: separateReasoning)
+        let hasOlder = timeline?.hasOlder == true
+        if revision == self.revision, settings == self.settings, hasOlder == self.hasOlder,
+           lastTurnActive == self.lastTurnActive { return items }
         let rows = timeline?.rows ?? []
 
-        var first: Int?
-        if settings == self.settings, let previous = self.revision, let timeline {
-            first = timeline.firstChangedRow(since: previous)
-        }
-        if var first {
-            // Whether the last turn is running changes how that turn is drawn.
-            if lastTurnActive != self.lastTurnActive, let lastTurn = turnRows.last { first = min(first, lastTurn) }
-            update(rows, from: first, lastTurnActive: lastTurnActive, settings: settings)
+        if self.settings == nil || turnRows.isEmpty {
+            fullBuild(rows, reason: "first build", lastTurnActive: lastTurnActive, settings: settings, hasOlder: hasOlder)
+        } else if settings != self.settings {
+            fullBuild(rows, reason: "setting", lastTurnActive: lastTurnActive, settings: settings, hasOlder: hasOlder)
         } else {
-            rebuild(rows, fromTurn: nil, lastTurnActive: lastTurnActive, settings: settings)
-            updateEvents(rows, from: 0)
+            // The record's answer, when the revision the items were built from is still in it.
+            let recorded = self.revision.flatMap { timeline?.firstChangedRow(since: $0) }
+            let lastTurn = turnRows[turnRows.count - 1]
+            if hasOlder == self.hasOlder, var first = recorded, first >= lastTurn {
+                // A change inside the last turn: every streamed chunk and appended row. No revision is compared.
+                if lastTurnActive != self.lastTurnActive { first = lastTurn }
+                update(rows, from: first, lastTurnActive: lastTurnActive, settings: settings)
+                let kept = min(first, rowRevisions.count, rows.count)
+                rowRevisions.replaceSubrange(kept..., with: rows[kept...].lazy.map(\.revision))
+            } else if !realign(rows, knownPrefix: hasOlder == self.hasOlder ? recorded : 0,
+                               lastTurnActive: lastTurnActive, settings: settings, hasOlder: hasOlder) {
+                fullBuild(rows, reason: "no aligned row", lastTurnActive: lastTurnActive, settings: settings, hasOlder: hasOlder)
+            }
         }
         self.revision = revision
         self.settings = settings
+        self.hasOlder = hasOlder
         self.lastTurnActive = lastTurnActive
         rowCount = rows.count
         generation += 1
@@ -402,24 +423,121 @@ extension DisplayItem {
         return mountedItems
     }
 
-    /// Rows from `first` on changed, arrived or went.
+    /// Builds every turn and reads every row for events.
+    private func fullBuild(_ rows: [TimelineRow], reason: String, lastTurnActive: Bool, settings: Settings, hasOlder: Bool) {
+        let start = rows.count > Self.loggedRowWalk ? ContinuousClock.now : nil
+        rebuild(rows, fromTurn: nil, lastTurnActive: lastTurnActive, settings: settings, hasOlder: hasOlder)
+        spliceEvents(rows, replacing: 0..<Int.max, with: 0..<rows.count)
+        rowRevisions = rows.map(\.revision)
+        if let start { Self.logWalk(reason: reason, rowsBuilt: rows.count, revisionsCompared: 0, since: start) }
+    }
+
+    /// Rows from `first` on changed, arrived or went, and `first` is inside the last turn.
     private func update(_ rows: [TimelineRow], from changed: Int, lastTurnActive: Bool, settings: Settings) {
         let first = min(changed, rows.count)
         if first >= rows.count, rows.count == rowCount, lastTurnActive == self.lastTurnActive { return }
-        guard !turnRows.isEmpty else {
-            rebuild(rows, fromTurn: nil, lastTurnActive: lastTurnActive, settings: settings)
-            updateEvents(rows, from: 0)
-            return
-        }
         // The turn holding `first`; when its first row changed and no longer starts a turn, its rows
         // join the turn before.
         var turn = lastTurn(startingAtOrBefore: first)
         if first == turnRows[turn], turn > 0, !(first < rows.count && rows[first].item.startsTurn) { turn -= 1 }
         let activeTurn = turn == turnRows.count - 1 && lastTurnActive && self.lastTurnActive
         if !(activeTurn && updateActiveTurn(rows, turn: turn, from: first, settings: settings)) {
-            rebuild(rows, fromTurn: turn, lastTurnActive: lastTurnActive, settings: settings)
+            rebuild(rows, fromTurn: turn, lastTurnActive: lastTurnActive, settings: settings, hasOlder: hasOlder)
         }
-        updateEvents(rows, from: first)
+        spliceEvents(rows, replacing: first..<max(first, rowCount), with: first..<rows.count)
+    }
+
+    /// Finds the rows that changed by comparing revisions with `rowRevisions`, and rebuilds only the
+    /// turns around them. `knownPrefix` is how many leading rows are known to be unchanged (from the
+    /// change record); without it the leading revisions are compared. false when no row lines up,
+    /// for a full build.
+    ///
+    /// This reads up to every live row's revision on the main thread: one integer comparison per row,
+    /// at a catch-up page, an older page or a change in an earlier turn, never per appended row or per
+    /// scrolled frame, in place of a build of every row that costs about a thousand times more.
+    private func realign(_ rows: [TimelineRow], knownPrefix: Int?, lastTurnActive: Bool, settings: Settings,
+                         hasOlder: Bool) -> Bool {
+        let start = ContinuousClock.now
+        let oldCount = rowRevisions.count, newCount = rows.count
+        let shorter = min(oldCount, newCount)
+        var compared = 0
+
+        // The rows both ends share: the same revision at the same distance from the start, then from the end.
+        var prefix: Int
+        if let knownPrefix {
+            prefix = min(knownPrefix, shorter)
+        } else {
+            prefix = 0
+            while prefix < shorter {
+                compared += 1
+                if rows[prefix].revision != rowRevisions[prefix] { break }
+                prefix += 1
+            }
+        }
+        var suffix = 0
+        while suffix < shorter - prefix {
+            compared += 1
+            if rows[newCount - 1 - suffix].revision != rowRevisions[oldCount - 1 - suffix] { break }
+            suffix += 1
+        }
+        #if DEBUG
+        TimelineScrollMetrics.active?.count("revisionsCompared", compared)
+        #endif
+        if prefix == 0, suffix == 0 { return false }
+        let oldChanged = prefix..<(oldCount - suffix)
+        let newChanged = prefix..<(newCount - suffix)
+        let shift = newCount - oldCount
+
+        // Whole turns around the change. The first holds the row before it, which a changed row may
+        // join or leave. The kept turns after it start inside the shared suffix, keep their rows and
+        // do not start the timeline, so they draw as they did; a change of the running flag reaches
+        // the last turn, so then the range runs to the end.
+        let firstTurn = prefix == 0 ? 0 : lastTurn(startingAtOrBefore: prefix - 1)
+        var endTurn: Int?
+        if lastTurnActive == self.lastTurnActive {
+            var turn = firstTurn + 1
+            while turn < turnRows.count, turnRows[turn] < oldChanged.upperBound || turnRows[turn] + shift == 0 { turn += 1 }
+            if turn < turnRows.count { endTurn = turn }
+        }
+        let rowStart = turnRows[firstTurn]
+        let newRowEnd = endTurn.map { turnRows[$0] + shift } ?? newCount
+        let itemStart = turnItems[firstTurn]
+        let itemEnd = endTurn.map { turnItems[$0] } ?? items.count
+        let turnEnd = endTurn ?? turnRows.count
+
+        // Build the turns between and put them in place of the old ones; the later turns move by the
+        // change in rows and in items.
+        let built = buildTurns(rows, rowStart..<newRowEnd, firstItem: itemStart, lastTurnActive: lastTurnActive,
+                               settings: settings, hasOlder: hasOlder)
+        let itemShift = built.items.count - (itemEnd - itemStart)
+        let sameIDs = items[itemStart..<itemEnd].lazy.map(\.id).elementsEqual(built.items.lazy.map(\.id))
+        items.replaceSubrange(itemStart..<itemEnd, with: built.items)
+        turnRows.replaceSubrange(firstTurn..<turnEnd, with: built.turnRows)
+        turnItems.replaceSubrange(firstTurn..<turnEnd, with: built.turnItems)
+        if shift != 0 || itemShift != 0 {
+            for turn in (firstTurn + built.turnRows.count)..<turnRows.count {
+                turnRows[turn] += shift
+                turnItems[turn] += itemShift
+            }
+        }
+        if !sameIDs || itemShift != 0 { invalidatePositions() }
+        #if DEBUG
+        TimelineScrollMetrics.active?.count("displayRows", newRowEnd - rowStart)
+        #endif
+
+        spliceEvents(rows, replacing: oldChanged, with: newChanged)
+        rowRevisions.replaceSubrange(oldChanged, with: rows[newChanged].lazy.map(\.revision))
+        if compared + (newRowEnd - rowStart) > Self.loggedRowWalk {
+            Self.logWalk(reason: "aligned", rowsBuilt: newRowEnd - rowStart, revisionsCompared: compared, since: start)
+        }
+        return true
+    }
+
+    private static func logWalk(reason: String, rowsBuilt: Int, revisionsCompared: Int, since start: ContinuousClock.Instant) {
+        let elapsed = start.duration(to: .now)
+        let milliseconds = Double(elapsed.components.seconds) * 1e3 + Double(elapsed.components.attoseconds) / 1e15
+        AppLog.shared.record("timeline", "Display items (\(reason)): built \(rowsBuilt) rows, compared \(revisionsCompared) "
+                             + "revisions in " + String(format: "%.1f", milliseconds) + " ms")
     }
 
     /// The index of the last turn whose first row is at or before `row`, by binary search (0 when none is).
@@ -433,7 +551,7 @@ extension DisplayItem {
     }
 
     /// Rebuilds the turns from `fromTurn` (all of them when nil) to the end.
-    private func rebuild(_ rows: [TimelineRow], fromTurn: Int?, lastTurnActive: Bool, settings: Settings) {
+    private func rebuild(_ rows: [TimelineRow], fromTurn: Int?, lastTurnActive: Bool, settings: Settings, hasOlder: Bool) {
         let turn = fromTurn ?? 0
         let rowStart = turn < turnRows.count ? turnRows[turn] : 0
         let itemStart = turn < turnItems.count ? turnItems[turn] : 0
@@ -445,18 +563,31 @@ extension DisplayItem {
         TimelineScrollMetrics.active?.count("displayRows", rows.count - rowStart)
         #endif
 
-        var start = rowStart
-        while start < rows.count {
+        let built = buildTurns(rows, rowStart..<rows.count, firstItem: itemStart, lastTurnActive: lastTurnActive,
+                               settings: settings, hasOlder: hasOlder)
+        turnRows += built.turnRows
+        turnItems += built.turnItems
+        items += built.items
+        if !oldIDs.elementsEqual(items[itemStart...].lazy.map(\.id)) { invalidatePositions() }
+    }
+
+    /// The items of the turns in `range`, which starts a turn and ends where one starts or at the end
+    /// of the rows, with each turn's first row and first item (counting from `firstItem`).
+    private func buildTurns(_ rows: [TimelineRow], _ range: Range<Int>, firstItem: Int, lastTurnActive: Bool,
+                            settings: Settings, hasOlder: Bool) -> (items: [DisplayItem], turnRows: [Int], turnItems: [Int]) {
+        var items: [DisplayItem] = [], starts: [Int] = [], itemStarts: [Int] = []
+        var start = range.lowerBound
+        while start < range.upperBound {
             var end = start + 1
-            while end < rows.count, !rows[end].item.startsTurn { end += 1 }
-            turnRows.append(start)
-            turnItems.append(items.count)
+            while end < range.upperBound, !rows[end].item.startsTurn { end += 1 }
+            starts.append(start)
+            itemStarts.append(firstItem + items.count)
             items += DisplayItem.build(Array(rows[start..<end]), lastTurnActive: end == rows.count && lastTurnActive,
                                        collapse: settings.collapse, separateReasoning: settings.separateReasoning,
-                                       hasOlder: start == 0 && settings.hasOlder)
+                                       hasOlder: start == 0 && hasOlder)
             start = end
         }
-        if !oldIDs.elementsEqual(items[itemStart...].lazy.map(\.id)) { invalidatePositions() }
+        return (items, starts, itemStarts)
     }
 
     /// An active last turn whose first row is unchanged rebuilds from the latest row at or before
@@ -498,32 +629,43 @@ extension DisplayItem {
         return true
     }
 
-    /// Drops the events of rows from `first` on, reads those rows again, and refolds the two derived
-    /// values only when an event went or came.
-    private func updateEvents(_ rows: [TimelineRow], from first: Int) {
-        let completionsBefore = completionEvents.count, peersBefore = peerEvents.count
-        while let last = completionEvents.last, last.row >= first { completionEvents.removeLast() }
-        while let last = peerEvents.last, last.row >= first { peerEvents.removeLast() }
-        var changed = completionEvents.count != completionsBefore || peerEvents.count != peersBefore
+    /// The events of the rows in `old` go, the rows in `new` are read for events in their place, and
+    /// the events of later rows move by the change in row count. The two derived values are refolded
+    /// only when an event went or came. Walks the rows in `new` and the events after `old`.
+    private func spliceEvents(_ rows: [TimelineRow], replacing old: Range<Int>, with new: Range<Int>) {
+        let shift = new.upperBound - old.upperBound
+        let completionRange = Self.eventPositions(of: old, in: completionEvents.lazy.map(\.row))
+        let peerRange = Self.eventPositions(of: old, in: peerEvents.lazy.map(\.row))
+        if shift != 0 {
+            for index in completionRange.upperBound..<completionEvents.count { completionEvents[index].row += shift }
+            for index in peerRange.upperBound..<peerEvents.count { peerEvents[index].row += shift }
+        }
+
+        // Read the new rows.
+        var completions: [CompletionEvent] = [], peers: [PeerEvent] = []
+        let read = new.clamped(to: 0..<rows.count)
         #if DEBUG
-        TimelineScrollMetrics.active?.count("displayRows", max(0, rows.count - first))
+        TimelineScrollMetrics.active?.count("displayRows", read.count)
         #endif
-        for index in min(first, rows.count)..<rows.count {
+        for index in read {
             let row = rows[index]
             guard case .toolCall(_, _, _, let detail, _, let message) = row.item else { continue }
             if let message, let id = message["sender"]?["id"]?.stringValue, !id.isEmpty {
                 let source = (message["sender"]?["serverId"]?.stringValue ?? "") + ":" + id
-                completionEvents.append(CompletionEvent(row: index, rowID: row.id, source: source,
-                                                        event: message["event"]?.stringValue ?? "message"))
-                changed = true
+                completions.append(CompletionEvent(row: index, rowID: row.id, source: source,
+                                                   event: message["event"]?.stringValue ?? "message"))
             }
             if message == nil, case .shell(_, _, let output?, _) = detail, output.contains("serverId"),
                let outgoing = row.item.outgoingMessage, let machine = outgoing.machine, let server = outgoing.serverId {
-                peerEvents.append(PeerEvent(row: index, machine: machine, server: server))
-                changed = true
+                peers.append(PeerEvent(row: index, machine: machine, server: server))
             }
         }
+        let changed = !completionRange.isEmpty || !peerRange.isEmpty || !completions.isEmpty || !peers.isEmpty
+        completionEvents.replaceSubrange(completionRange, with: completions)
+        peerEvents.replaceSubrange(peerRange, with: peers)
         guard changed else { return }
+
+        // Refold the derived values from the events, in row order.
         var messaged: Set<String> = [], folded: Set<String> = []
         for event in completionEvents {
             switch event.event {
@@ -536,6 +678,22 @@ extension DisplayItem {
         var servers: [String: String] = [:]
         for event in peerEvents { servers[event.machine] = event.server }
         peerServers = servers
+    }
+
+    /// The positions of the events whose row is in `range`, by binary search over the events' rows,
+    /// which are in order.
+    private static func eventPositions<Rows: RandomAccessCollection>(of range: Range<Int>, in rows: Rows) -> Range<Int>
+        where Rows.Element == Int, Rows.Index == Int {
+        func firstPosition(atOrAfter row: Int) -> Int {
+            var low = 0, high = rows.count
+            while low < high {
+                let middle = (low + high) / 2
+                if rows[middle] < row { low = middle + 1 } else { high = middle }
+            }
+            return low
+        }
+        let lower = firstPosition(atOrAfter: range.lowerBound)
+        return lower..<max(lower, firstPosition(atOrAfter: range.upperBound))
     }
 
     private func invalidatePositions() {
