@@ -205,57 +205,64 @@ import Testing
     }
 }
 
-/// The reader's message text: drawn by a text view at the size and with the pixels SwiftUI's `Text` gave it, and
-/// measured once per width.
+/// The reader's message text: a reply's document, drawn by the reply's text view at the size measured once per width.
 @MainActor @Suite struct InboxTextSizesTests {
     static let report = "## Inspection\n\n" + String(repeating: "The reader checks each module and records its result in the report. ", count: 32)
         + "\n\n" + studyTable(columns: 6, rows: 24)
     static let styled = "Run **bin/check** first, then *read* the `App/Sources/UI/InboxView.swift:40` notes and ***both*** at once."
     static let linked = "See /tmp/reader/findings-3.md\nand [the plan](https://example.com/plan) with ~~old~~ text.\n"
     static let fallback = "一个中文段落，混合 English words 和 emoji 😀 以及 ’quotes’ — dashes… and   spaces.\n\n\nTrailing blank lines\n\n"
-    static let samples = [report, styled, linked, fallback, "short"]
+    static let listed = "Three things:\n\n- The reader measures each message once per width and keeps the layout for the next.\n"
+        + "  - A nested item that wraps onto a second line in a narrow column of the reader.\n"
+        + "1. A numbered item.\n\n> A quote that runs long enough to wrap over more than one line in the bubble."
+    static let coded = "The loop:\n\n```swift\nfor message in conversation.messages where !message.text.isEmpty {\n"
+        + "    sizes.layOut(message, width: column.width) // one layout per width, kept for the next pass\n}\n```\n\nThen it draws."
+    static let samples = [report, styled, linked, fallback, "short", listed, coded]
 
-    static func parsed(_ index: Int) -> (InboxMessage, AttributedString) {
-        let message = InboxMessage(.object(["id": .string("m-\(index)"), "from": "Tooling", "text": .string(samples[index])]))!
-        return (message, inboxMessageText([message])[message.id]!)
+    static var palette: ReplyPalette { ReplyPalette.current(for: EnvironmentValues()) }
+
+    static func key(_ index: Int) -> InboxTextSizes.Key {
+        InboxTextSizes.Key(id: "m-\(index)", appearance: palette.appearance)
     }
 
-    /// The `Text` as the reader draws it, measured by SwiftUI.
-    static func textSize(_ text: AttributedString, width: CGFloat) -> CGSize {
-        let view = Text(text).font(.ui(size: Theme.content)).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
-        return NSHostingController(rootView: view).sizeThatFits(in: CGSize(width: width, height: .greatestFiniteMagnitude))
+    static func size(_ sizes: InboxTextSizes, _ index: Int, _ width: CGFloat) -> CGSize {
+        sizes.size(of: samples[index], key: key(index), palette: palette, width: width)
     }
 
-    static func key(_ message: InboxMessage) -> InboxTextSizes.Key {
-        InboxTextSizes.Key(id: message.id, parsed: true, fontSize: Theme.content)
+    /// The height the reply's own layout gives the document at the width the text view is placed at.
+    static func drawnHeight(_ index: Int, width: CGFloat) -> CGFloat {
+        let layout = ReplyTextLayout()
+        layout.setText(inboxDocument(samples[index], palette: palette).text)
+        return layout.size(width: width).height
     }
 
-    /// The text takes the size `Text` gave it, so the bubbles and the conversation keep their layout. A line set
-    /// in a fallback font (the Chinese and emoji sample) is taller in TextKit than in `Text`, as in the session.
+    /// The text view is placed at the measured size and lays the text out at its width, so the height measured is the
+    /// height it draws: no line wraps again at the narrower width a bubble shrinks to, a list item's or a quote's
+    /// included. A message with a code block or a table takes the width offered, as a reply spans the column.
     @Test(arguments: [CGFloat(520), 523.5, 700, 820, 1200])
-    func everyMessageTakesTheSizeTextGaveIt(width: CGFloat) {
+    func everyMessageIsMeasuredAtTheHeightItDraws(width: CGFloat) {
         let sizes = InboxTextSizes()
-        for index in [0, 1, 2, 4] {
-            let (message, text) = Self.parsed(index)
-            _ = sizes.size(of: text, key: Self.key(message), width: 610)
-            #expect(sizes.size(of: text, key: Self.key(message), width: width) == Self.textSize(text, width: width),
-                    "sample \(index) at \(width)")
-            #expect(sizes.size(of: text, key: Self.key(message), width: .infinity)
-                    == Self.textSize(text, width: .greatestFiniteMagnitude), "sample \(index) ideal")
+        for index in Self.samples.indices {
+            _ = Self.size(sizes, index, 610)
+            let size = Self.size(sizes, index, width)
+            #expect(size.width <= ceil(width), "sample \(index) at \(width)")
+            #expect(size.height == Self.drawnHeight(index, width: size.width), "sample \(index) at \(width)")
+            #expect(size.height == Self.drawnHeight(index, width: width), "sample \(index) at \(width) offered")
+            if [0, 6].contains(index) { #expect(size.width == width, "sample \(index) fills") }
         }
     }
 
     @Test func aWidthMeasuredBeforeLaysOutNothing() {
         let sizes = InboxTextSizes()
-        let (message, text) = Self.parsed(0)
-        let first = sizes.size(of: text, key: Self.key(message), width: 600)
-        _ = sizes.size(of: text, key: Self.key(message), width: 700)
-        #expect(sizes.size(of: text, key: Self.key(message), width: 600) == first)
+        let first = Self.size(sizes, 0, 600)
+        _ = Self.size(sizes, 0, 700)
+        #expect(Self.size(sizes, 0, 600) == first)
         #expect(sizes.layouts == 2)
-        #expect(sizes.drawnText(of: text, key: Self.key(message)) === sizes.drawnText(of: text, key: Self.key(message)))
-        // The parsed text replaces the plain text it showed first: measured again.
-        let plain = InboxTextSizes.Key(id: message.id, parsed: false, fontSize: Theme.content)
-        _ = sizes.size(of: AttributedString(message.text), key: plain, width: 600)
+        let document = sizes.document(of: Self.samples[0], key: Self.key(0), palette: Self.palette)
+        #expect(document.text === sizes.document(of: Self.samples[0], key: Self.key(0), palette: Self.palette).text)
+        // Another appearance builds and measures its own document.
+        let dark = InboxTextSizes.Key(id: "m-0", appearance: "dark")
+        _ = sizes.size(of: Self.samples[0], key: dark, palette: Self.palette, width: 600)
         #expect(sizes.layouts == 3)
     }
 
@@ -267,10 +274,9 @@ import Testing
         var widths = Array(stride(from: CGFloat(900), through: 400, by: -0.5))
         widths += widths.reversed() + [.infinity]
         for index in Self.samples.indices {
-            let (message, text) = Self.parsed(index)
             for width in widths {
-                let fresh = InboxTextSizes().size(of: text, key: Self.key(message), width: width)
-                #expect(sizes.size(of: text, key: Self.key(message), width: width) == fresh, "sample \(index) at \(width)")
+                let fresh = Self.size(InboxTextSizes(), index, width)
+                #expect(Self.size(sizes, index, width) == fresh, "sample \(index) at \(width)")
             }
         }
     }
@@ -278,82 +284,36 @@ import Testing
     /// A new width lays out every message the store holds once, and the others then find their size kept.
     @Test func aNewWidthLaysOutEveryMessageOnce() {
         let sizes = InboxTextSizes()
-        let parsed = Self.samples.indices.map { Self.parsed($0) }
-        for (message, text) in parsed { _ = sizes.size(of: text, key: Self.key(message), width: 600) }
+        for index in Self.samples.indices { _ = Self.size(sizes, index, 600) }
         let before = sizes.layouts
-        for (message, text) in parsed {
-            let fresh = InboxTextSizes().size(of: text, key: Self.key(message), width: 640)
-            #expect(sizes.size(of: text, key: Self.key(message), width: 640) == fresh)
+        for index in Self.samples.indices {
+            #expect(Self.size(sizes, index, 640) == Self.size(InboxTextSizes(), index, 640))
         }
-        #expect(sizes.layouts - before == parsed.count)
+        #expect(sizes.layouts - before == Self.samples.count)
+    }
+
+    /// Each kind of bubble is offered its own width, so a new width lays out only the messages in the kind that
+    /// asked for it.
+    @Test func aNewWidthLaysOutOnlyTheBubblesOfferedIt() {
+        let sizes = InboxTextSizes()
+        let mine = InboxTextSizes.Key(id: "mine", appearance: Self.palette.appearance, bubble: .mine)
+        _ = sizes.size(of: Self.samples[1], key: mine, palette: Self.palette, width: 600)
+        for index in Self.samples.indices { _ = Self.size(sizes, index, 600) }
+        let before = sizes.layouts
+        _ = Self.size(sizes, 0, 640)
+        #expect(sizes.layouts - before == Self.samples.count)
+        _ = sizes.size(of: Self.samples[1], key: mine, palette: Self.palette, width: 640)
+        #expect(sizes.layouts - before == Self.samples.count + 1)
     }
 
     @Test func theIdealSizeAnswersItsOwnWidth() {
         let sizes = InboxTextSizes()
-        let (message, text) = Self.parsed(1)
-        let ideal = sizes.size(of: text, key: Self.key(message), width: .infinity)
-        #expect(sizes.size(of: text, key: Self.key(message), width: ideal.width) == ideal)
-        #expect(sizes.size(of: text, key: Self.key(message), width: ideal.width + 40) == ideal)
+        let ideal = Self.size(sizes, 1, .infinity)
+        #expect(Self.size(sizes, 1, ideal.width) == ideal)
+        #expect(Self.size(sizes, 1, ideal.width + 40) == ideal)
         #expect(sizes.layouts == 1)
-    }
-
-    /// The text view draws what `Text` drew: the two renderings of each message at 2x, light appearance, compared
-    /// pixel by pixel. The two draw glyphs through Core Text alike; a pixel that differs is a glyph or line placed
-    /// elsewhere, or another colour.
-    @Test(arguments: [CGFloat(520), 820])
-    func theTextViewDrawsWhatTextDrew(width: CGFloat) async throws {
-        let sizes = InboxTextSizes()
-        for index in [0, 1, 2, 4] {
-            let (message, text) = Self.parsed(index)
-            let size = sizes.size(of: text, key: Self.key(message), width: width)
-            let pixelsWide = Int(size.width * 2), pixelsHigh = Int(size.height * 2)
-
-            let renderer = ImageRenderer(content: Text(text).font(.ui(size: Theme.content))
-                .fixedSize(horizontal: false, vertical: true)
-                .frame(width: size.width, height: size.height, alignment: .topLeading)
-                .environment(\.colorScheme, .light))
-            renderer.scale = 2
-            let drawnByText = try #require(renderer.cgImage)
-
-            // The reader's text view, made after the turn that mounts it, at the measured size.
-            let window = offscreenWindow(contentRect: NSRect(origin: .zero, size: size), styleMask: [.borderless])
-            window.appearance = NSAppearance(named: .aqua)
-            let view = InboxMessageTextHost()
-            view.frame = NSRect(origin: .zero, size: size)
-            view.show(sizes.drawnText(of: text, key: Self.key(message)))
-            window.contentView = view
-            let deadline = Date().addingTimeInterval(2)
-            while view.textView == nil, Date() < deadline { try await Task.sleep(for: .milliseconds(10)) }
-            try #require(view.textView != nil)
-            #expect(view.textView!.frame.size == size)
-            let rep = try #require(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: pixelsWide, pixelsHigh: pixelsHigh,
-                                                    bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
-                                                    colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
-            rep.size = size
-            view.cacheDisplay(in: view.bounds, to: rep)
-            let drawnByView = try #require(rep.cgImage)
-
-            let a = InterfaceFontTests.bitmap(width: pixelsWide, height: pixelsHigh)
-            a.draw(drawnByText, in: CGRect(x: 0, y: 0, width: pixelsWide, height: pixelsHigh))
-            let b = InterfaceFontTests.bitmap(width: pixelsWide, height: pixelsHigh)
-            b.draw(drawnByView, in: CGRect(x: 0, y: 0, width: pixelsWide, height: pixelsHigh))
-            let pa = a.data!.assumingMemoryBound(to: UInt8.self), pb = b.data!.assumingMemoryBound(to: UInt8.self)
-            var differing = 0, inked = 0, largest = 0
-            for pixel in 0..<(pixelsWide * pixelsHigh) {
-                let i = pixel * 4
-                var difference = 0
-                for c in 0..<3 { difference = max(difference, abs(Int(pa[i + c]) - Int(pb[i + c]))) }
-                largest = max(largest, difference)
-                if difference > 48 { differing += 1 }
-                if pa[i] < 200 || pb[i] < 200 { inked += 1 }
-            }
-            print("INBOXDRAW sample \(index) at \(width): \(differing) of \(inked) inked pixels differ, largest \(largest)")
-            for (name, context) in [("text", a), ("view", b)] {
-                let url = FileManager.default.temporaryDirectory.appending(path: "inbox-draw-\(index)-\(Int(width))-\(name).png")
-                try? NSBitmapImageRep(cgImage: context.makeImage()!).representation(using: .png, properties: [:])?.write(to: url)
-            }
-            #expect(differing == 0, "sample \(index) at \(width): \(differing) of \(inked) inked pixels differ")
-        }
+        // A message that fills is as wide as the reading column at most.
+        #expect(Self.size(sizes, 6, .infinity).width == InboxTextSizes.fillWidth)
     }
 }
 #endif

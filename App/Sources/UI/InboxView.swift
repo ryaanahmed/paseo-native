@@ -260,6 +260,8 @@ private struct InboxConversationView: View {
     /// The measured size of each message's text, kept while the conversation is open so a row the lazy stack
     /// lets go of, or measures again for its estimates, lays out nothing it has laid out at that width before.
     @State private var textSizes = InboxTextSizes()
+    /// The appearance the messages are drawn in: their fonts and colours.
+    @Environment(\.self) private var environment
     private static let bottomID = "inbox-bottom"
     /// How many of the newest messages an opening lays out in full: enough to fill a tall window.
     private static let fullyLaidOut = 16
@@ -276,6 +278,7 @@ private struct InboxConversationView: View {
 
     var body: some View {
         let question = model.inbox.openQuestion
+        let palette = ReplyPalette.current(for: environment)
         // Read here so the view redraws when focus moves and its key handlers see where it is now.
         let focused = focus
         VStack(spacing: 0) {
@@ -307,10 +310,10 @@ private struct InboxConversationView: View {
                     Color.clear.frame(height: 6)
                     if firstFull > 0 {
                         LazyVStack(alignment: .leading, spacing: 14) {
-                            InboxMessageRows(messages: older, textSizes: textSizes).equatable()
+                            InboxMessageRows(messages: older, textSizes: textSizes, palette: palette).equatable()
                         }
                     }
-                    InboxMessageRows(messages: newer, textSizes: textSizes).equatable()
+                    InboxMessageRows(messages: newer, textSizes: textSizes, palette: palette).equatable()
                     Color.clear.frame(height: 6).id(Self.bottomID)
                 }
                 .scrollTargetLayout()
@@ -436,44 +439,70 @@ private struct InboxConversationView: View {
 }
 
 /// Each message's text as the reader draws it, and its size at each width, kept while the conversation is open.
-/// The text draws in an AppKit text view (`InboxMessageText`), which draws only the lines on screen and keeps its
-/// layout between frames. SwiftUI's `Text` drew the whole message into one layer at every new width and measured it
-/// by laying the whole string out again, so a resize across a long conversation spent most of a second there.
+/// A message is drawn as the session draws a reply: its Markdown blocks built into one reply document
+/// (`ReplyDocumentBuilder`), drawn by the reply's text view (`ReplyNativeTextView`), which draws code blocks, rules and
+/// tables, keeps one selection through all of them, and draws only the lines on screen.
 ///
-/// The sizes come from one TextKit layout kept per message, set up as the text view sets up its own (TextKit 1, no
-/// line fragment padding, no font leading), so a size is the one the view draws at. The lazy stack of older
-/// messages asks every row again for its estimates when the width changes, and the stacks around a row ask for its
-/// ideal width as well as its size at the width they offer. A width that breaks every line where a kept layout did
-/// costs a lookup; a new width is laid out for every message at once, across the cores.
+/// The sizes come from one TextKit layout kept per message, set up as the reply's text view sets up its own (TextKit
+/// 1, no line fragment padding), so a size is the one the view draws at. The lazy stack of older messages asks every
+/// row again for its estimates when the width changes, and the stacks around a row ask for its ideal width as well
+/// as its size at the width they offer. A width that breaks every line where a kept layout did costs a lookup; a new
+/// width is laid out at once, across the cores, for every message in the same kind of bubble.
 @MainActor final class InboxTextSizes {
-    /// Which text an entry holds: a message keeps its text once sent, and its parsed text replaces the plain text
-    /// it shows until the parse arrives.
+    /// Which document an entry holds: a message keeps its text once sent, and the palette's appearance sets its
+    /// fonts and colours. The bubble a message is drawn in sets the width it is offered.
     struct Key: Hashable {
         let id: String
-        let parsed: Bool
-        let fontSize: CGFloat
+        let appearance: String
+        let bubble: Bubble
+
+        init(id: String, appearance: String, bubble: Bubble = .seat) {
+            self.id = id
+            self.appearance = appearance
+            self.bubble = bubble
+        }
+
+        init(_ message: InboxMessage, appearance: String) {
+            let bubble: Bubble = !message.options.isEmpty ? .card : message.isFromOwner ? .mine : .seat
+            self.init(id: message.id, appearance: appearance, bubble: bubble)
+        }
     }
 
-    /// One message's TextKit stack and the layouts it made. A text storage and layout manager that no view uses
-    /// can run on any thread; an entry is used by one thread at a time, the main actor or one worker of
+    /// The kinds of bubble, each with its own padding: every message of one kind is offered the same width.
+    enum Bubble: Hashable {
+        case mine
+        case seat
+        case card
+    }
+
+    /// One message's document, its TextKit stack and the layouts it made. A text storage and layout manager that no
+    /// view uses can run on any thread; an entry is used by one thread at a time, the main actor or one worker of
     /// `layOut(_:width:)` while the main actor waits for it.
     private final class Entry: @unchecked Sendable {
-        let text: NSAttributedString
+        let document: ReplyDocument
+        /// A code block or a table spans the reading column, as in a reply, so the message takes every width it is
+        /// offered rather than the width of its widest line.
+        let fills: Bool
+        /// The width a message that fills is laid out at for its ideal size.
+        private let fillWidth: CGFloat
         private let storage = NSTextStorage()
         private let layout = NSLayoutManager()
         private let container = NSTextContainer(size: .zero)
         /// Layouts made, newest last; an infinite width holds the ideal size.
         private var measured: [Measured] = []
 
-        init(text: NSAttributedString) {
-            self.text = text
+        init(document: ReplyDocument, fillWidth: CGFloat) {
+            self.document = document
+            self.fillWidth = fillWidth
+            fills = !document.codes.isEmpty || !document.tables.isEmpty
             inboxTextKit(storage, layout, container)
-            storage.setAttributedString(text)
+            storage.setAttributedString(document.text)
         }
 
         /// The size at `width` if a kept layout breaks every line there.
         func held(at width: CGFloat) -> CGSize? {
-            measured.last(where: { $0.holds(at: width) })?.size
+            guard let size = measured.last(where: { $0.holds(at: width) })?.size else { return nil }
+            return fills && width.isFinite ? CGSize(width: width, height: size.height) : size
         }
 
         /// Lays the text out at `width` unless a kept layout holds there, and returns the layouts it made.
@@ -487,31 +516,55 @@ private struct InboxConversationView: View {
         }
 
         @discardableResult private func measure(width: CGFloat) -> Measured {
-            container.containerSize = CGSize(width: width.isFinite ? width : .greatestFiniteMagnitude,
-                                             height: .greatestFiniteMagnitude)
+            // A table takes the width of its line, so a message that fills has the reading column's width for its
+            // ideal size.
+            let laidOut = width.isFinite ? width : fills ? fillWidth : .greatestFiniteMagnitude
+            container.containerSize = CGSize(width: laidOut, height: .greatestFiniteMagnitude)
             layout.ensureLayout(for: container)
             let used = layout.usedRect(for: container)
-            let made = Measured(width: width, widestLine: used.width,
-                                size: CGSize(width: ceil(used.width), height: ceil(used.height)))
+            let widest = widestLine(used: used)
+            let made = Measured(offered: width, laidOut: laidOut, widestLine: widest,
+                                size: CGSize(width: fills ? laidOut : ceil(widest), height: ceil(used.height)))
             if measured.count >= InboxTextSizes.maximumLayouts { measured.removeFirst() }
             measured.append(made)
             return made
         }
+
+        /// The narrowest width that keeps every line: a list item's or a quote's line also needs the room its
+        /// paragraph keeps free at the trailing edge.
+        private func widestLine(used: CGRect) -> CGFloat {
+            var widest = used.width
+            let glyphs = layout.glyphRange(for: container)
+            layout.enumerateLineFragments(forGlyphRange: glyphs) { _, line, _, range, _ in
+                let character = self.layout.characterIndexForGlyph(at: range.location)
+                guard character < self.storage.length,
+                      let style = self.storage.attribute(.paragraphStyle, at: character, effectiveRange: nil) as? NSParagraphStyle,
+                      style.tailIndent < 0 else { return }
+                widest = max(widest, line.maxX - style.tailIndent)
+            }
+            return widest
+        }
     }
 
-    /// One layout: the width offered, the widest line it made, and the size it answered.
+    /// One layout: the width offered, the width it was laid out at, the widest line it made, and the size it
+    /// answered. Only the ideal size of a message that fills is laid out at another width than the one offered.
     struct Measured {
-        let width: CGFloat
+        let offered: CGFloat
+        let laidOut: CGFloat
         let widestLine: CGFloat
         let size: CGSize
 
         /// Whether a layout at `offered` breaks every line where this one did. TextKit fills each line in turn with
         /// what fits, so a width no wider than this one's, and no narrower than its widest line, still fits every
         /// line and still has no room for the word that went to the next.
-        func holds(at offered: CGFloat) -> Bool {
-            offered == width || (widestLine <= offered && offered <= width)
+        func holds(at width: CGFloat) -> Bool {
+            width == offered || (widestLine <= width && width <= laidOut)
         }
     }
+
+    /// The ideal width of a message with a code block or a table: the reading column's, or the column's default
+    /// when the column has no limit.
+    static var fillWidth: CGFloat { Theme.chatMaxWidth.isFinite ? Theme.chatMaxWidth : 820 }
 
     /// The most messages kept; a conversation with more starts over.
     static let maximumMessages = 400
@@ -521,31 +574,81 @@ private struct InboxConversationView: View {
     #if DEBUG
     /// Text layouts made, for tests.
     private(set) var layouts = 0
+    /// Documents built, and the main actor's time in building, measuring and laying out, for the cost tests.
+    static var built = 0
+    static var mainTime: Duration = .zero
+    /// The part of `mainTime` spent building documents, the new widths laid out, and the layouts they made.
+    static var buildTime: Duration = .zero
+    static var widths = 0
+    static var laidOut = 0
     #endif
 
-    private func entry(_ text: AttributedString, key: Key) -> Entry {
+    private func entry(_ text: String, key: Key, palette: ReplyPalette) -> Entry {
         if let held = entries[key] { return held }
         if entries.count >= Self.maximumMessages { entries.removeAll(keepingCapacity: true) }
-        let entry = Entry(text: inboxDrawnText(text, fontSize: key.fontSize))
+        #if DEBUG
+        Self.built += 1
+        #endif
+        let entry = Entry(document: inboxDocument(text, palette: palette), fillWidth: Self.fillWidth)
         entries[key] = entry
         return entry
     }
 
-    /// The message's text for the text view; the same object on every pass, so the view applies nothing again.
-    func drawnText(of text: AttributedString, key: Key) -> NSAttributedString {
-        entry(text, key: key).text
+    /// Builds the documents of the messages it does not hold yet, each on its own core, so a pass that asks every
+    /// row of a long conversation for its size builds none of them one after another on the main actor.
+    func prepare(_ messages: some Collection<InboxMessage>, palette: ReplyPalette) {
+        #if DEBUG
+        let start = ContinuousClock.now
+        defer { Self.mainTime += start.duration(to: .now) }
+        #endif
+        let missing = messages.filter { !$0.text.isEmpty && entries[Key($0, appearance: palette.appearance)] == nil }
+        guard !missing.isEmpty else { return }
+        if entries.count + missing.count > Self.maximumMessages { entries.removeAll(keepingCapacity: true) }
+        #if DEBUG
+        let buildStart = ContinuousClock.now
+        defer { Self.buildTime += buildStart.duration(to: .now) }
+        #endif
+        let built = Self.build(missing.map(\.text), palette: palette, fillWidth: Self.fillWidth)
+        for (message, entry) in zip(missing, built) {
+            entries[Key(message, appearance: palette.appearance)] = entry
+        }
+        #if DEBUG
+        Self.built += built.count
+        #endif
+    }
+
+    private nonisolated static func build(_ texts: [String], palette: ReplyPalette, fillWidth: CGFloat) -> [Entry] {
+        let built = UnsafeMutableBufferPointer<Entry?>.allocate(capacity: texts.count)
+        built.initialize(repeating: nil)
+        defer { built.deallocate() }
+        DispatchQueue.concurrentPerform(iterations: texts.count) { index in
+            built[index] = Entry(document: inboxDocument(texts[index], palette: palette), fillWidth: fillWidth)
+        }
+        return built.map { $0! }
+    }
+
+    /// The message's document for the text view; the same object on every pass, so the view applies nothing again.
+    func document(of text: String, key: Key, palette: ReplyPalette) -> ReplyDocument {
+        entry(text, key: key, palette: palette).document
     }
 
     /// The size of this message's text at `width`, or its ideal size for an infinite width.
-    func size(of text: AttributedString, key: Key, width: CGFloat) -> CGSize {
-        let entry = entry(text, key: key)
+    func size(of text: String, key: Key, palette: ReplyPalette, width: CGFloat) -> CGSize {
+        #if DEBUG
+        let start = ContinuousClock.now
+        defer { Self.mainTime += start.duration(to: .now) }
+        #endif
+        let entry = entry(text, key: key, palette: palette)
         if let held = entry.held(at: width) { return held }
-        // The lazy stack asks every message for a new width in the same pass, so every message the conversation
-        // holds is laid out at it now, each on its own core; the main actor waits for the slowest. This walks the
-        // conversation because the stack will.
-        let made = Self.layOut(Array(entries.values), width: width)
+        // The lazy stack asks every message for a new width in the same pass, so every message drawn in the same
+        // kind of bubble, and so offered the same width, is laid out at it now, each on its own core; the main
+        // actor waits for the slowest. This walks the conversation because the stack will.
+        let sameBubble = entries.filter { $0.key.bubble == key.bubble }.map(\.value)
+        let made = Self.layOut(sameBubble, width: width)
         #if DEBUG
         layouts += made
+        Self.widths += 1
+        Self.laidOut += made
         #endif
         return entry.held(at: width)!
     }
@@ -561,145 +664,85 @@ private struct InboxConversationView: View {
     }
 }
 
-/// Connects a TextKit 1 stack set up as `Text` sets its lines: no line fragment padding and no font leading.
+/// Connects a TextKit 1 stack set up as the reply's text view sets its lines: no line fragment padding.
 func inboxTextKit(_ storage: NSTextStorage, _ layout: NSLayoutManager, _ container: NSTextContainer) {
-    layout.usesFontLeading = false
     container.lineFragmentPadding = 0
     storage.addLayoutManager(layout)
     layout.addTextContainer(container)
 }
 
-/// The message text as the reader draws it, attribute for attribute what SwiftUI's `Text` drew from the parsed
-/// Markdown: the reader's face at its size in the primary label colour, bold and italic where the Markdown asks
-/// for them, links in the accent colour and struck-through text struck through. The reader's face is monospaced,
-/// so inline code keeps it, as it did in `Text`.
-func inboxDrawnText(_ text: AttributedString, fontSize: CGFloat) -> NSAttributedString {
-    let regular = AppFont.platform(size: fontSize)
-    let bold = AppFont.platform(size: fontSize, weight: .bold)
-    let label = NSColor.labelColor
-    let accent = NSColor(Color.accentColor)
-    let result = NSMutableAttributedString(string: String(text.characters),
-                                           attributes: [.font: regular, .foregroundColor: label])
-    var location = 0
-    for run in text.runs {
-        let length = text[run.range].characters.reduce(0) { $0 + $1.utf16.count }
-        let range = NSRange(location: location, length: length)
-        let intent = run.inlinePresentationIntent ?? []
-        let strong = intent.contains(.stronglyEmphasized)
-        let emphasized = intent.contains(.emphasized)
-        if strong || emphasized {
-            var font = strong ? bold : regular
-            if emphasized { font = NSFontManager.shared.convert(font, toHaveTrait: .italicFontMask) }
-            result.addAttribute(.font, value: font, range: range)
+/// A message's Markdown blocks as the reader draws them: every block a reply draws as text. The reader keeps one
+/// text view per message, so an image or a chart, which a reply draws in a view of its own, is drawn as text: an
+/// image as a link to it, a chart as its source in a code block.
+nonisolated func inboxBlocks(_ text: String) -> [MarkdownBlock] {
+    MarkdownBlock.parse(text).map { block in
+        switch block {
+        case .image(let alt, let url): .paragraph("[\(alt.isEmpty ? url : alt)](\(url))")
+        case .visualization(let reference): .code(nil, reference.marker)
+        default: block
         }
-        if intent.contains(.strikethrough) {
-            result.addAttribute(.strikethroughStyle, value: NSUnderlineStyle.single.rawValue, range: range)
-        }
-        if let link = run.link {
-            result.addAttributes([.link: link, .foregroundColor: accent], range: range)
-        }
-        location += length
     }
-    return result
 }
 
-/// A message's text in a read-only, selectable AppKit text view, placed at the size `InboxTextFrame` measured.
+/// A message's text built as a reply's document from its blocks, in the palette's fonts and colours. File paths are
+/// linked by the session's rules (`FileLink`). A palette lacking a font or colour the text needs, which the reply
+/// palette never does, gives the plain text.
+func inboxDocument(_ text: String, palette: ReplyPalette) -> ReplyDocument {
+    guard let document = ReplyDocumentBuilder.prepared(inboxBlocks(text), palette: palette) else {
+        return ReplyDocument(text: NSAttributedString(string: text, attributes: [
+            .font: AppFont.platform(size: Theme.content), .foregroundColor: NSColor.labelColor,
+        ]))
+    }
+    // A reply links a slash command in inline code to its session; the inbox has none, so it stays inline code.
+    var commands: [NSRange] = []
+    document.text.enumerateAttribute(.link, in: NSRange(location: 0, length: document.text.length)) { value, range, _ in
+        if (value as? URL)?.scheme == CommandLink.scheme { commands.append(range) }
+    }
+    guard !commands.isEmpty else { return document }
+    let text = NSMutableAttributedString(attributedString: document.text)
+    for range in commands {
+        text.removeAttribute(.link, range: range)
+        text.removeAttribute(.underlineStyle, range: range)
+        if let color = palette.color(Theme.foreground) { text.addAttribute(.foregroundColor, value: color, range: range) }
+    }
+    return ReplyDocument(text: NSAttributedString(attributedString: text), codes: document.codes, tables: document.tables)
+}
+
+/// A message's document in the reply's read-only, selectable text view, placed at the size `InboxTextFrame`
+/// measured. A table's grid gets the palette, as a reply's does.
 struct InboxMessageText: NSViewRepresentable {
-    let text: NSAttributedString
+    let document: ReplyDocument
+    let palette: ReplyPalette
     let openLink: (URL) -> Void
 
-    func makeNSView(context: Context) -> InboxMessageTextHost { InboxMessageTextHost() }
+    func makeCoordinator() -> ReplyTextCoordinator { ReplyTextCoordinator() }
 
-    func updateNSView(_ host: InboxMessageTextHost, context: Context) {
-        host.openLink = openLink
-        host.show(text)
+    func makeNSView(context: Context) -> ReplyTextHostView { ReplyTextHostView(coordinator: context.coordinator) }
+
+    func updateNSView(_ host: ReplyTextHostView, context: Context) {
+        context.coordinator.openLink = openLink
+        context.coordinator.tablePalette = document.tables.isEmpty ? nil : palette
+        host.update(document)
     }
 
-    func sizeThatFits(_ proposal: ProposedViewSize, nsView host: InboxMessageTextHost, context: Context) -> CGSize? {
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView host: ReplyTextHostView, context: Context) -> CGSize? {
         guard let width = proposal.width, let height = proposal.height else { return nil }
         return CGSize(width: width, height: height)
-    }
-}
-
-/// Holds the message's text view. Making a read-only text view activates the input method and runs a nested run
-/// loop, so the view is made after SwiftUI's update and layout pass returns, as the session's reply text is.
-final class InboxMessageTextHost: NSView, NSTextViewDelegate {
-    var openLink: (URL) -> Void = { _ in }
-    private var text: NSAttributedString?
-    private(set) var textView: NSTextView?
-
-    init() {
-        super.init(frame: .zero)
-        DispatchQueue.main.async { [weak self] in self?.installTextView() }
-    }
-    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
-
-    func show(_ text: NSAttributedString) {
-        guard text !== self.text else { return }
-        self.text = text
-        textView?.textStorage?.setAttributedString(text)
-    }
-
-    private func installTextView() {
-        let storage = NSTextStorage()
-        let layout = NSLayoutManager()
-        let container = NSTextContainer(size: CGSize(width: bounds.width, height: .greatestFiniteMagnitude))
-        inboxTextKit(storage, layout, container)
-        // The view's size comes from `InboxTextSizes`, so it lays out when it draws and not in idle time. Its layout
-        // stays contiguous: a text view that lays out part of its text corrects the enclosing scroll view's position
-        // as it refines its estimates, which moves the reader off the newest message.
-        layout.backgroundLayoutEnabled = false
-        let view = InboxMessageTextView(frame: bounds, textContainer: container)
-        view.isEditable = false
-        view.isSelectable = true
-        view.drawsBackground = false
-        view.linkTextAttributes = [.cursor: NSCursor.pointingHand]
-        view.selectedTextAttributes = [.backgroundColor: NSColor(Theme.textSelection)]
-        view.textContainerInset = .zero
-        view.isVerticallyResizable = false
-        view.isHorizontallyResizable = false
-        view.autoresizingMask = [.width, .height]
-        view.delegate = self
-        if let text { storage.setAttributedString(text) }
-        addSubview(view)
-        textView = view
-    }
-
-    func textView(_ textView: NSTextView, clickedOnLink link: Any, at charIndex: Int) -> Bool {
-        guard let url = link as? URL else { return false }
-        openLink(url)
-        return true
-    }
-}
-
-/// Clears its selection when it loses focus, as selected `Text` did. Takes its width from its frame when it is
-/// about to draw, so a message off screen lays out nothing while the window is resized.
-private final class InboxMessageTextView: NSTextView {
-    override func viewWillDraw() {
-        if let container = textContainer, container.size.width != bounds.width {
-            container.size = CGSize(width: bounds.width, height: .greatestFiniteMagnitude)
-        }
-        super.viewWillDraw()
-    }
-
-    override func resignFirstResponder() -> Bool {
-        let resigned = super.resignFirstResponder()
-        if resigned { setSelectedRange(NSRange(location: 0, length: 0)) }
-        return resigned
     }
 }
 
 /// Sizes the message text from the conversation's kept measurements and places its text view in that size.
 struct InboxTextFrame: Layout {
     let sizes: InboxTextSizes
-    let text: AttributedString
+    let text: String
     let key: InboxTextSizes.Key
+    let palette: ReplyPalette
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         // No width offered asks for the ideal size, kept under an infinite width.
         let width = proposal.width ?? .infinity
         guard width > 0 else { return .zero }
-        return MainActor.assumeIsolated { sizes.size(of: text, key: key, width: width) }
+        return MainActor.assumeIsolated { sizes.size(of: text, key: key, palette: palette, width: width) }
     }
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
@@ -715,27 +758,34 @@ struct InboxTextFrame: Layout {
 private struct InboxMessageRows: View, Equatable {
     let messages: ArraySlice<InboxMessage>
     let textSizes: InboxTextSizes
+    let palette: ReplyPalette
 
-    nonisolated static func == (a: Self, b: Self) -> Bool { a.messages == b.messages && a.textSizes === b.textSizes }
+    nonisolated static func == (a: Self, b: Self) -> Bool {
+        a.messages == b.messages && a.textSizes === b.textSizes && a.palette.appearance == b.palette.appearance
+    }
 
     var body: some View {
+        // The run's documents are built together, across the cores, before its rows ask for their sizes. The
+        // store is a cache no view observes, so filling it invalidates nothing.
+        let _ = textSizes.prepare(messages, palette: palette)
         ForEach(messages) { m in
-            InboxMessageRow(message: m, textSizes: textSizes)
+            InboxMessageRow(message: m, textSizes: textSizes, palette: palette)
         }
     }
 }
 
-/// One message row, with what the store derived for it: its parsed text, whether it is the open card question, and
-/// the option his answer chose.
+/// One message row, with what the store derived for it: whether it is the open card question, and the option his
+/// answer chose.
 private struct InboxMessageRow: View {
     let message: InboxMessage
     let textSizes: InboxTextSizes
+    let palette: ReplyPalette
     @Environment(AppModel.self) private var model
 
     var body: some View {
         let inbox = model.inbox
-        InboxMessageView(message: message, open: message.id == inbox.openQuestion?.id, text: inbox.openText[message.id],
-                         answered: inbox.openAnswers[message.id], textSizes: textSizes)
+        InboxMessageView(message: message, open: message.id == inbox.openQuestion?.id,
+                         answered: inbox.openAnswers[message.id], textSizes: textSizes, palette: palette)
             .modifier(InboxColumn(probe: .message(message.id)))
             .modifier(InboxRowProbe.Mark(id: message.id))
     }
@@ -938,12 +988,12 @@ private struct InboxMessageView: View {
     let message: InboxMessage
     /// The card question still waiting for his answer.
     let open: Bool
-    /// The message's text with its Markdown parsed and its file paths linked, from the store.
-    let text: AttributedString?
     /// The option this answer of his chose, from the store.
     let answered: InboxOption?
     /// The conversation's measured text sizes.
     let textSizes: InboxTextSizes
+    /// The fonts and colours of the appearance the conversation is drawn in.
+    let palette: ReplyPalette
     @Environment(AppModel.self) private var model
     @Environment(\.openURL) private var openURL
 
@@ -977,10 +1027,10 @@ private struct InboxMessageView: View {
                 if let at = message.at { InboxTime(date: at).font(.ui(size: 11)).foregroundStyle(Theme.muted) }
             }
             if !message.text.isEmpty {
-                let shown = text ?? AttributedString(message.text)
-                let key = InboxTextSizes.Key(id: message.id, parsed: text != nil, fontSize: Theme.content)
-                InboxTextFrame(sizes: textSizes, text: shown, key: key) {
-                    InboxMessageText(text: textSizes.drawnText(of: shown, key: key), openLink: { openURL($0) })
+                let key = InboxTextSizes.Key(message, appearance: palette.appearance)
+                InboxTextFrame(sizes: textSizes, text: message.text, key: key, palette: palette) {
+                    InboxMessageText(document: textSizes.document(of: message.text, key: key, palette: palette),
+                                     palette: palette, openLink: { openURL($0) })
                 }
                 .modifier(InboxColumnProbe(target: .messageText(message.id)))
             }
