@@ -95,8 +95,12 @@ public struct AgentTimeline: Sendable {
     /// 独立历史快照接上当前已加载的尾部，搜索仍能看到新回复；不写回同步状态。
     public func includingLiveTail(_ live: AgentTimeline?) -> AgentTimeline {
         guard let live, live.isLoaded else { return self }
-        guard epoch == live.epoch else { return live }
-        guard let first = live.rows.first, let start = rows.firstIndex(where: { $0.id == first.id }) else { return live }
+        guard epoch == live.epoch, let first = live.rows.first else { return live }
+        let start = rows.firstIndex(where: { $0.id == first.id })
+        #if DEBUG
+        Self.countMainThreadJoin(rows: (start ?? rows.count) + live.rows.count)
+        #endif
+        guard let start else { return live }
         var result = self
         // 跨回合后台工具的完成事件可能被追加到实时尾部，不能同时保留历史中的旧状态。
         let liveIDs = Set(live.rows.map(\.id))
@@ -416,6 +420,26 @@ public struct AgentTimeline: Sendable {
     }
 
     @TaskLocal static var rowSearchCount: RowSearchCount?
+
+    /// Counts the joins `includingLiveTail` makes on the main thread and the rows they read, so a
+    /// test can hold the history join off the main thread by rows instead of time. A test sets it
+    /// around the work it measures; unset, nothing is counted. Not a task local: the views that join
+    /// run in passes the test's task does not start.
+    final class MainThreadJoinCount: @unchecked Sendable {
+        private let lock = NSLock()
+        private var joinCount = 0
+        private var rowCount = 0
+        var joins: Int { lock.withLock { joinCount } }
+        var rows: Int { lock.withLock { rowCount } }
+        func add(rows: Int) { lock.withLock { joinCount += 1; rowCount += rows } }
+    }
+
+    static let mainThreadJoinCount = Mutex<MainThreadJoinCount?>(nil)
+
+    private static func countMainThreadJoin(rows: Int) {
+        guard Thread.isMainThread, let count = mainThreadJoinCount.withLock({ $0 }) else { return }
+        count.add(rows: rows)
+    }
     #endif
 
     private mutating func appendRow(_ row: TimelineRow) {
