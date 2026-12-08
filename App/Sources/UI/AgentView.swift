@@ -213,9 +213,14 @@ struct AgentView: View {
 
     // MARK: Find & outline
 
+    /// The whole conversation joined to the live tail, as the last finished join made it, for find and
+    /// the history window's edges; the live timeline when there is no history.
     private var searchableTimeline: AgentTimeline? {
-        historyCache.snapshot(history, live: timeline)
+        history == nil ? timeline : historyCache.joined ?? timeline
     }
+
+    /// Find, the outline and the history window read the joined history while they show.
+    private var readsJoinedHistory: Bool { finding || showOutline || reading.historyWindow != nil }
     private var displayedTimeline: AgentTimeline? { reading.historyWindow ?? timeline }
 
     /// The row whose reply may still be streaming, which preparation leaves to its view: the newest row
@@ -284,45 +289,11 @@ struct AgentView: View {
         showMessage(id)
     }
 
-    private var prompts: [TimelineRow] {
-        (searchableTimeline?.rows ?? []).filter { if case .userMessage = $0.item { true } else { false } }
-    }
-
     private var outline: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack {
-                Text("提问大纲").font(.ui(size: 13, weight: .medium))
-                Spacer()
-                if loadingAll { ProgressView().controlSize(.mini) }
-            }
-            .padding(12)
-            Divider()
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 2) {
-                    ForEach(prompts) { r in
-                        Button {
-                            showOutline = false
-                            showMessage(r.id)
-                        } label: {
-                            VStack(alignment: .leading, spacing: 2) {
-                                if case .userMessage(let t, _) = r.item { Text(t).lineLimit(2).font(.ui(size: 13)) }
-                                if let ts = r.timestamp { Text(formatTimestamp(ts)).font(.ui(size: 11)).foregroundStyle(Theme.extraMuted) }
-                            }
-                            .padding(.horizontal, 12).padding(.vertical, 6)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-                .padding(.vertical, 6)
-            }
+        SessionOutline(history: historyCache, loading: loadingAll) { id in
+            showOutline = false
+            showMessage(id)
         }
-        #if os(iOS)
-        .frame(width: 340, height: 460)
-        #else
-        .frame(width: 380, height: 460)
-        #endif
     }
 
     /// Find and the outline work on the whole history.
@@ -345,7 +316,13 @@ struct AgentView: View {
     }
 
     private func showMessage(_ id: String, snapshot: AgentTimeline? = nil, preferLatest: Bool = false) {
-        guard let source = snapshot ?? searchableTimeline, let window = source.window(around: id) else { return }
+        let found: (source: AgentTimeline, window: AgentTimeline)? = if let snapshot {
+            snapshot.window(around: id).map { (source: snapshot, window: $0) }
+        } else {
+            historyCache.window(around: id, history: history, live: timeline)
+        }
+        guard let found else { return }
+        let source = found.source, window = found.window
         if preferLatest, window.rows.last?.id == source.rows.last?.id {
             returnToLatest()
             return
@@ -792,6 +769,12 @@ struct AgentView: View {
             reading.window = window.afterArrival(in: list, following: atBottom, visible: viewport.anchor?.id)
         }
         .onChange(of: bottomRequests.count) { returnToLatest() }
+        // The joined history follows the history snapshot and the live tail while a reader shows; the
+        // join runs off the main actor.
+        .onChange(of: HistoryJoinKey(history: history?.revision, live: timeline?.revision, shown: readsJoinedHistory),
+                  initial: true) { _, key in
+            if key.shown { historyCache.update(history: history, live: timeline) } else { historyCache.stop() }
+        }
         .modifier(ToolDetailsPresenter(rows: displayedTimeline?.rows ?? [], selectedID: $toolDetailID))
         .environment(\.hostFileReader, env?.fileReader)
         .onChange(of: galleryInputs, initial: true) { [host, reading] _, _ in
@@ -835,6 +818,7 @@ struct AgentView: View {
                 reading.window = TimelineWindow(firstID: first, count: displayCache.mountedRange.count)
             }
             historyTask?.cancel()
+            historyCache.stop()
             restoreTask?.cancel()
             viewport.restCheck?.cancel()
             host.closeTimeline(agentId)
@@ -1185,6 +1169,61 @@ private struct ArrivalKey: Equatable {
     let collapse: Bool
     let separateReasoning: Bool
     let running: Bool
+}
+
+/// What the joined history is made from, and whether a reader shows it.
+private struct HistoryJoinKey: Equatable {
+    let history: Int?
+    let live: Int?
+    let shown: Bool
+}
+
+/// The sent messages of the whole conversation, for the outline popover. Drawn from the turn starts
+/// the history store keeps, so a pass reads that short list, not every row.
+struct SessionOutline: View {
+    let history: TimelineHistoryCache
+    let loading: Bool
+    let select: (String) -> Void
+
+    private var prompts: [TimelineRow] {
+        history.turnStarts.filter { if case .userMessage = $0.item { true } else { false } }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack {
+                Text("提问大纲").font(.ui(size: 13, weight: .medium))
+                Spacer()
+                if loading { ProgressView().controlSize(.mini) }
+            }
+            .padding(12)
+            Divider()
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 2) {
+                    ForEach(prompts) { r in
+                        Button {
+                            select(r.id)
+                        } label: {
+                            VStack(alignment: .leading, spacing: 2) {
+                                if case .userMessage(let t, _) = r.item { Text(t).lineLimit(2).font(.ui(size: 13)) }
+                                if let ts = r.timestamp { Text(formatTimestamp(ts)).font(.ui(size: 11)).foregroundStyle(Theme.extraMuted) }
+                            }
+                            .padding(.horizontal, 12).padding(.vertical, 6)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.vertical, 6)
+            }
+        }
+        #if os(iOS)
+        .frame(width: 340, height: 460)
+        #else
+        .frame(width: 380, height: 460)
+        #endif
+    }
 }
 
 private struct GalleryInputs: Equatable {

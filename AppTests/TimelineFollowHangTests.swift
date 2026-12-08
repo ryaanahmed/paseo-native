@@ -102,6 +102,17 @@ final class MainThreadWatchdog: @unchecked Sendable {
 @MainActor func longMixedSession(turns: Int, imageEvery: Int = 0) -> AgentTimeline {
     let key = "\(turns)-\(imageEvery)"
     if let cached = longSessions[key] { return cached }
+    let entries = longMixedEntries(turns: turns, imageEvery: imageEvery)
+    var timeline = AgentTimeline()
+    timeline.applyPage(["direction": "tail", "epoch": "fixture", "entries": .array(entries),
+                        "startCursor": ["seq": 0], "endCursor": ["seq": .number(Double(entries.count - 1))]])
+    longSessions[key] = timeline
+    return timeline
+}
+
+/// The page entries of `longMixedSession`, five per turn, with `seqStart` and `seqEnd` equal to the
+/// entry's index.
+func longMixedEntries(turns: Int, imageEvery: Int = 0) -> [JSONValue] {
     let image = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
         .appending(path: "App/Resources/Assets.xcassets/AppIcon.appiconset/icon-mac-512.png")
     var entries: [JSONValue] = []
@@ -129,11 +140,7 @@ final class MainThreadWatchdog: @unchecked Sendable {
         add(["type": "assistant_message", "text": .string(reply)])
         add(["type": "assistant_message", "text": "Checking the focused tests next."])
     }
-    var timeline = AgentTimeline()
-    timeline.applyPage(["direction": "tail", "epoch": "fixture", "entries": .array(entries),
-                        "startCursor": ["seq": 0], "endCursor": ["seq": .number(Double(entries.count - 1))]])
-    longSessions[key] = timeline
-    return timeline
+    return entries
 }
 
 /// Runs `body` with the timeline in full detail, then restores the setting. The test preferences

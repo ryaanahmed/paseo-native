@@ -34,13 +34,131 @@ enum TimelineSearch {
     }
 }
 
-@MainActor final class TimelineHistoryCache {
-    private var key: [Int] = []
-    private var value: AgentTimeline?
-    func snapshot(_ history: AgentTimeline?, live: AgentTimeline?) -> AgentTimeline? {
-        let next = [history?.revision ?? -1, live?.revision ?? -1]
-        if key != next { value = history?.includingLiveTail(live) ?? live; key = next }
-        return value
+/// The whole conversation joined to the live tail, and the rows of it that start a turn, for find,
+/// the outline and the history window. The join reads every row of the history, tens of thousands in
+/// a long session, so it runs off the main actor: the owner calls `update(history:live:)` from an
+/// event while a reader shows, and the readers draw the last finished join, which can trail the live
+/// tail by one join.
+@Observable @MainActor final class TimelineHistoryCache {
+    /// The history snapshot joined to the live tail, as of the inputs of the last finished join; the
+    /// live timeline itself when there is no history.
+    private(set) var joined: AgentTimeline?
+    /// The rows of `joined` that start a turn, for the outline. Assigned only when a row in it was
+    /// added, removed or changed, so the outline does not redraw for a reply's text.
+    private(set) var turnStarts: [TimelineRow] = []
+
+    typealias Join = @Sendable (_ history: AgentTimeline?, _ live: AgentTimeline?) -> AgentTimeline?
+
+    /// What a join is made from.
+    private struct Inputs: Sendable {
+        let history: AgentTimeline?
+        let live: AgentTimeline?
+        var key: Key { Key(history: history?.revision, live: live?.revision) }
+    }
+
+    /// The revisions of the inputs: a timeline's revision changes whenever its rows do.
+    private struct Key: Equatable, Sendable {
+        let history: Int?
+        let live: Int?
+    }
+
+    private struct Result: Sendable {
+        let key: Key
+        let joined: AgentTimeline?
+        /// nil when the turn starts are the ones the join began with.
+        let turnStarts: [TimelineRow]?
+    }
+
+    @ObservationIgnored private let join: Join
+    @ObservationIgnored private var joinedKey: Key?
+    /// The inputs of the join in flight; nil when none runs or the one that runs was stopped.
+    @ObservationIgnored private var running: Key?
+    /// The newest inputs that arrived while a join ran; each arrival replaces the one before.
+    @ObservationIgnored private var waiting: Inputs?
+    /// The join in flight. Kept until its detached work ends, even when stopped, so two never run.
+    @ObservationIgnored private var task: Task<Void, Never>?
+
+    init(join: @escaping Join = { history, live in history?.includingLiveTail(live) ?? live }) {
+        self.join = join
+    }
+
+    /// Joins `history` to `live` off the main actor, unless the stored join was made from them. While
+    /// a join runs, the inputs wait, and newer inputs replace them.
+    func update(history: AgentTimeline?, live: AgentTimeline?) {
+        let inputs = Inputs(history: history, live: live)
+        if task != nil {
+            waiting = inputs.key == running ? nil : inputs
+            return
+        }
+        guard inputs.key != joinedKey else { return }
+        start(inputs)
+    }
+
+    /// The last reader closed or the view went: the join in flight is not installed and nothing waits.
+    /// What the store holds stays for the next reader.
+    func stop() {
+        task?.cancel()
+        running = nil
+        waiting = nil
+    }
+
+    /// Another session: drops the join and stops the one in flight.
+    func reset() {
+        stop()
+        joinedKey = nil
+        joined = nil
+        if !turnStarts.isEmpty { turnStarts = [] }
+    }
+
+    /// The joined timeline for a jump to `id`, and the window around it. The stored join, when it
+    /// holds the row; otherwise one join made now, on the main actor, because the row arrived after
+    /// the last finished join. A jump is an event, and it already reads the rows to find its target.
+    func window(around id: String, history: AgentTimeline?, live: AgentTimeline?) -> (source: AgentTimeline, window: AgentTimeline)? {
+        guard let history else {
+            guard let live, let window = live.window(around: id) else { return nil }
+            return (live, window)
+        }
+        if let joined, let window = joined.window(around: id) { return (joined, window) }
+        guard let now = join(history, live), let window = now.window(around: id) else { return nil }
+        return (now, window)
+    }
+
+    private func start(_ inputs: Inputs) {
+        running = inputs.key
+        let join = join, previous = turnStarts
+        task = Task { [weak self] in
+            let result = await Task.detached(priority: .userInitiated) {
+                Self.make(inputs, join: join, previousTurnStarts: previous)
+            }.value
+            self?.finish(result, installing: !Task.isCancelled)
+        }
+    }
+
+    private func finish(_ result: Result, installing: Bool) {
+        task = nil
+        running = nil
+        if installing {
+            joined = result.joined
+            if let turnStarts = result.turnStarts { self.turnStarts = turnStarts }
+            joinedKey = result.key
+        }
+        if let next = waiting {
+            waiting = nil
+            if next.key != joinedKey { start(next) }
+        }
+    }
+
+    /// Runs off the main actor: the join, its turn starts, and whether they differ from `previous`,
+    /// each a walk of every joined row.
+    private nonisolated static func make(_ inputs: Inputs, join: Join, previousTurnStarts previous: [TimelineRow]) -> Result {
+        let joined = join(inputs.history, inputs.live)
+        let starts = (joined?.rows ?? []).filter { $0.item.startsTurn }
+        #if DEBUG
+        if Thread.isMainThread { MainActor.assumeIsolated { TimelineScrollMetrics.active?.count("turnStartRows", joined?.rows.count ?? 0) } }
+        #endif
+        let same = starts.count == previous.count
+            && zip(starts, previous).allSatisfy { $0.id == $1.id && $0.revision == $1.revision }
+        return Result(key: inputs.key, joined: joined, turnStarts: same ? nil : starts)
     }
 }
 

@@ -877,46 +877,38 @@ private struct PRPanel: View {
 }
 
 /// The selected agent's prompts; click scrolls the chat there (official outline sidebar).
-private struct OutlineColumn: View {
+struct OutlineColumn: View {
     let host: HostStore
     let agentId: String?
-    @State private var history: AgentTimeline?
+    /// Fetches the whole conversation: the daemon's, unless a test gives its own.
+    var fetchHistory: (@MainActor (String) async throws -> AgentTimeline)? = nil
+    /// The whole conversation, and the session it was fetched for.
+    @State private var history: (agentId: String, timeline: AgentTimeline)?
     @State private var historyCache = TimelineHistoryCache()
     @State private var error: String?
     @State private var loading = false
+
+    private var agentHistory: AgentTimeline? { history?.agentId == agentId ? history?.timeline : nil }
+    private var live: AgentTimeline? { agentId.flatMap { host.timelines[$0] } }
 
     var body: some View {
         VStack {
         if let error { Text(error).font(.ui(.caption)).foregroundStyle(Theme.destructive) }
         if loading { ProgressView() }
         if let agentId {
-            let snapshot = historyCache.snapshot(history, live: host.timelines[agentId])
-            let prompts = (snapshot?.rows ?? []).filter { $0.item.startsTurn }
-            if prompts.isEmpty {
-                ContentUnavailableView("还没有提问", systemImage: "list.bullet.indent")
-            } else {
-                List(prompts) { r in
-                    Button {
-                        if let snapshot {
-                            NotificationCenter.default.post(name: .scrollToMessage,
-                                object: TimelineNavigationTarget(serverId: host.id, agentId: agentId, rowId: r.id, snapshot: snapshot))
-                        }
-                    } label: {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(text(r)).lineLimit(3).font(.ui(size: 12))
-                            if let t = r.timestamp { Text(formatTimestamp(t)).font(.ui(size: 10)).foregroundStyle(Theme.extraMuted) }
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                }
-
-            }
+            OutlinePrompts(host: host, agentId: agentId, history: historyCache)
         } else {
             ContentUnavailableView("选中一个会话标签后显示它的提问", systemImage: "list.bullet.indent")
         }
         }
+        // The column shows while it is mounted, so the joined history follows the snapshot and the
+        // live tail until it goes; the join and its turn starts are made off the main actor.
+        .onChange(of: OutlineJoinKey(agentId: agentId, history: agentHistory?.revision, live: live?.revision),
+                  initial: true) { old, new in
+            if old.agentId != new.agentId { historyCache.reset() }
+            historyCache.update(history: agentHistory, live: live)
+        }
+        .onDisappear { historyCache.stop() }
         .task(id: agentId) {
             history = nil
             error = nil
@@ -924,11 +916,55 @@ private struct OutlineColumn: View {
             loading = true
             defer { loading = false }
             do {
-                let snapshot = try await host.fetchTimelineHistory(agentId)
+                let snapshot = try await (fetchHistory ?? { try await host.fetchTimelineHistory($0) })(agentId)
                 guard !Task.isCancelled else { return }
-                history = snapshot
+                history = (agentId, snapshot)
             } catch { if !Task.isCancelled { self.error = String(localized: "加载历史失败：\(error)", bundle: AppBuild.resources) } }
         }
+    }
+}
+
+/// What the outline column's joined history is made from.
+private struct OutlineJoinKey: Equatable {
+    let agentId: String?
+    let history: Int?
+    let live: Int?
+}
+
+/// The outline column's list, from the turn starts the history store keeps. Its own view, so the
+/// column's pass for each live revision does not walk the list; it redraws when a turn start changes.
+private struct OutlinePrompts: View {
+    let host: HostStore
+    let agentId: String
+    let history: TimelineHistoryCache
+
+    var body: some View {
+        let prompts = history.turnStarts
+        if prompts.isEmpty {
+            // Until the first join finishes the turns are unknown, not absent.
+            if history.joined != nil { ContentUnavailableView("还没有提问", systemImage: "list.bullet.indent") }
+        } else {
+            List(prompts) { r in
+                Button {
+                    show(r.id)
+                } label: {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(text(r)).lineLimit(3).font(.ui(size: 12))
+                        if let t = r.timestamp { Text(formatTimestamp(t)).font(.ui(size: 10)).foregroundStyle(Theme.extraMuted) }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+        }
+    }
+
+    /// Opens the row in the session view, with the joined history it was listed from.
+    private func show(_ rowId: String) {
+        guard let snapshot = history.joined else { return }
+        NotificationCenter.default.post(name: .scrollToMessage,
+            object: TimelineNavigationTarget(serverId: host.id, agentId: agentId, rowId: rowId, snapshot: snapshot))
     }
 
     private func text(_ r: TimelineRow) -> String {

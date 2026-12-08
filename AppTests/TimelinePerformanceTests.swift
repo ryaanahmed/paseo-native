@@ -144,19 +144,6 @@ import PaseoKit
         #expect(timeline.window(around: "missing") == nil)
     }
 
-    @Test func historyCacheReusesSnapshotAndFollowsLiveChanges() throws {
-        let history = history(turns: 20)
-        var live = history
-        let cache = TimelineHistoryCache()
-        let first = try #require(cache.snapshot(history, live: live))
-        #expect(cache.snapshot(history, live: live)?.revision == first.revision)
-        _ = live.applyStream(["epoch": "e1", "seq": 60,
-            "event": ["type": "timeline", "item": ["type": "assistant_message", "text": "后续输出"]]])
-        let next = try #require(cache.snapshot(history, live: live))
-        #expect(String(reflecting: next.rows.last?.item) == String(reflecting: live.rows.last?.item))
-        #expect(next.revision != first.revision)
-    }
-
     @Test func imageThumbnailAndOriginalRespectPhotoOrientation() async throws {
         let context = try #require(CGContext(data: nil, width: 80, height: 40, bitsPerComponent: 8,
             bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
