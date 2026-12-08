@@ -347,6 +347,25 @@ final class AppModel {
     var expandedSessionRows: Set<String> = Set(AppDefaults.store.stringArray(forKey: "expandedSessionRows") ?? []) {
         didSet { AppDefaults.store.set(Array(expandedSessionRows), forKey: "expandedSessionRows") }
     }
+    /// Sidebar groups (`SessionGroup.id`) shown collapsed, kept across launches. Read from the stored value once,
+    /// when the model is made; the sidebar draws it and keyboard navigation skips the rows it hides. Changed only
+    /// through the functions below, so an equal value writes nothing.
+    private(set) var collapsedGroups: Set<String> = Set(AppDefaults.store.stringArray(forKey: "sidebar.collapsed") ?? []) {
+        didSet { AppDefaults.store.set(collapsedGroups.sorted(), forKey: "sidebar.collapsed") }
+    }
+
+    func setCollapsedGroups(_ groups: Set<String>) {
+        if collapsedGroups != groups { collapsedGroups = groups }
+    }
+
+    func toggleGroupCollapsed(_ id: String) {
+        if collapsedGroups.contains(id) { collapsedGroups.remove(id) } else { collapsedGroups.insert(id) }
+    }
+
+    func expandGroup(_ id: String) {
+        if collapsedGroups.contains(id) { collapsedGroups.remove(id) }
+    }
+
     /// Project groups (`SessionGroup.id`) the sidebar leaves out; nothing in them is removed or archived, and every
     /// other list still shows them. Kept on this Mac only.
     var hiddenProjects: Set<String> = Set(AppDefaults.store.stringArray(forKey: "sidebar.hiddenProjects") ?? []) {

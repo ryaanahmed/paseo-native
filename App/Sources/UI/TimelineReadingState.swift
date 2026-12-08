@@ -91,6 +91,11 @@ struct TimelineHold: Equatable {
     private(set) var lastAnchor: TimelineReadingAnchor?
     /// A frame was recorded since `lastAnchor` was computed.
     private var anchorStale = false
+    /// The last reported frame and content top of rows that left the lazy stack, for `reappear(_:)`.
+    /// Emptied when they reach `departedLimit` entries, twice the most items a window mounts.
+    private var departedFrames: [String: CGRect] = [:]
+    private var departedTops: [String: CGFloat] = [:]
+    static let departedLimit = 2 * TimelineWindow.cap
     #if DEBUG
     private(set) var anchorComputations = 0
     #endif
@@ -110,12 +115,35 @@ struct TimelineHold: Equatable {
 
     /// A row left the list. Before the first removal after a change, the anchor of the rows as they
     /// stood is kept in `lastAnchor`; that is at most once per row that leaves, not per scroll step.
+    /// The row's last reported place is kept for `reappear(_:)`.
     func forget(_ id: String) {
         if anchorStale, let anchor { lastAnchor = anchor }
         anchorStale = false
+        if departedFrames.count >= Self.departedLimit {
+            departedFrames.removeAll()
+            departedTops.removeAll()
+        }
+        departedFrames[id] = frames[id]
+        departedTops[id] = documentTops[id]
         frames[id] = nil
         StallRecorder.shared.count(.rowDisappeared)
         documentTops[id] = nil
+    }
+
+    /// A row came back into the list. SwiftUI calls a row's geometry actions only when their value
+    /// changes, and keeps the last value while the row is out of the lazy stack, so a row that comes
+    /// back to the place it left reports nothing: a window extension lays out its new rows at the top
+    /// before the hold moves the list down, and a scroll to the top brings them back to that place.
+    /// Such a row takes its last reported place again; a row that comes back anywhere else reports
+    /// its new place, which replaces it. Once per row that appears, not per scroll step.
+    func reappear(_ id: String) {
+        if frames[id] == nil, let frame = departedFrames[id] {
+            frames[id] = frame
+            anchorStale = true
+        }
+        if documentTops[id] == nil, let top = departedTops[id] { documentTops[id] = top }
+        departedFrames[id] = nil
+        departedTops[id] = nil
     }
 
     /// The mounted row nearest the top of the viewport, computed when asked.
@@ -209,6 +237,8 @@ struct TimelineHold: Equatable {
     func reset() {
         frames.removeAll()
         documentTops.removeAll()
+        departedFrames.removeAll()
+        departedTops.removeAll()
         lastAnchor = nil
         anchorStale = false
     }

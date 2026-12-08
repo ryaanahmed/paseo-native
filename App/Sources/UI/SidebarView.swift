@@ -9,10 +9,6 @@ struct SidebarView: View {
     @Environment(AppModel.self) private var model
     @Binding var showSettings: Bool
     @Binding var showAddHost: Bool
-    /// Collapsed sidebar groups, kept across launches (official sidebar remembers them too).
-    @State private var collapsed: Set<String> = Set(AppDefaults.store.stringArray(forKey: "sidebar.collapsed") ?? []) {
-        didSet { AppDefaults.store.set(Array(collapsed).sorted(), forKey: "sidebar.collapsed") }
-    }
     @State private var expandedAll: Set<String> = []
     /// 仅 DEBUG 截图用（PASEO_HOVER_GROUP）：让这个分组标题显示成悬停状态。日常悬停状态在每个标题自己的 HoverReader 里。
     @State private var forcedHoverGroup: String?
@@ -110,7 +106,7 @@ struct SidebarView: View {
                 }, uniquingKeysWith: { first, _ in first }) : [:]
                 ForEach(groups) { group in
                     // Let the outer stack lay out individual workspace rows even when a project is large.
-                    let isCollapsed = collapsed.contains(group.id) && model.search.isEmpty
+                    let isCollapsed = model.collapsedGroups.contains(group.id) && model.search.isEmpty
                     Section {
                         // Shown even while the project is collapsed: they are how he reaches the seats.
                         if group.holdsSeats && model.inbox.isShown {
@@ -164,7 +160,7 @@ struct SidebarView: View {
             // PASEO_COLLAPSE_ALL=1 starts with every group collapsed.
             if ProcessInfo.processInfo.environment["PASEO_COLLAPSE_ALL"] == "1" {
                 try? await Task.sleep(for: .seconds(4))
-                collapsed = Set(model.sidebar.groups.map(\.id))
+                model.setCollapsedGroups(Set(model.sidebar.groups.map(\.id)))
             }
             // PASEO_DIAGNOSTICS_OUT=<path> writes the 「导出诊断信息」 report there once the machines have connected.
             if let path = ProcessInfo.processInfo.environment["PASEO_DIAGNOSTICS_OUT"] {
@@ -434,7 +430,7 @@ struct SidebarView: View {
                 Spacer(minLength: 4)
                 if let next = unread.first {
                     Button {
-                        collapsed.remove(group.id)
+                        model.expandGroup(group.id)
                         model.open(next)
                         model.revealDetail += 1
                     } label: {
@@ -498,7 +494,7 @@ struct SidebarView: View {
         }
         .onTapGesture {
             withAnimation(.snappy(duration: 0.2)) {
-                if collapsed.contains(group.id) { collapsed.remove(group.id) } else { collapsed.insert(group.id) }
+                model.toggleGroupCollapsed(group.id)
             }
         }
         .contextMenu { groupMenu(group, all: all, auto: auto, content: content) }
@@ -718,11 +714,9 @@ struct SidebarView: View {
             }
             Divider()
         }
-        Button(collapsed.contains(group.id) ? "展开" : "折叠") {
-            if collapsed.contains(group.id) { collapsed.remove(group.id) } else { collapsed.insert(group.id) }
-        }
-        Button("全部折叠") { collapsed = Set(all.map(\.id)) }
-        Button("全部展开") { collapsed = [] }
+        Button(model.collapsedGroups.contains(group.id) ? "展开" : "折叠") { model.toggleGroupCollapsed(group.id) }
+        Button("全部折叠") { model.setCollapsedGroups(Set(all.map(\.id))) }
+        Button("全部展开") { model.setCollapsedGroups([]) }
     }
 
     private var newWorkspaceLabel: some View {

@@ -629,6 +629,11 @@ import Testing
         model.keyboard.timeline(AgentRef(serverId: host.id, agentId: agent.id))?.bottom.request()
     }
 
+    /// A scroll the keyboard asks of the session's timeline, as `g`, Space and the paging keys do.
+    func keyScroll(_ move: TimelineKeyScrolls.Move) {
+        model.keyboard.timeline(AgentRef(serverId: host.id, agentId: agent.id))?.scrolls.request(move)
+    }
+
     func move(to offset: CGFloat) {
         guard let scroll else { return }
         scroll.contentView.scroll(to: CGPoint(x: 0, y: offset))

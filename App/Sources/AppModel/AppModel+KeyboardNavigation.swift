@@ -124,11 +124,10 @@ extension AppModel {
 
     // MARK: The lists
 
-    /// The sidebar's rows as j and k walk them. The collapsed groups are the sidebar's own remembered set.
+    /// The sidebar's rows as j and k walk them, skipping what the sidebar's collapsed groups hide.
     var navSidebarRows: [NavSidebarRow] {
         let content = sidebar
-        let collapsed = Set(AppDefaults.store.stringArray(forKey: "sidebar.collapsed") ?? [])
-        return KeyboardNavigation.sidebarRows(groups: content.groups, collapsed: collapsed, searching: !search.isEmpty,
+        return KeyboardNavigation.sidebarRows(groups: content.groups, collapsed: collapsedGroups, searching: !search.isEmpty,
                                               expandedSessionRows: expandedSessionRows,
                                               workspaceSessions: content.workspaceSessions) { serverId, agent in
             navIsSelected(serverId: serverId, agent: agent)

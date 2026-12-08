@@ -51,6 +51,38 @@ import Testing
         #expect(viewport.anchorComputations <= 4)
     }
 
+    /// SwiftUI reports nothing for a row that comes back to the place it left, so the row takes back
+    /// the frame it had; a row that reported a new place keeps that one, and a reset forgets both.
+    @Test func aRowThatReappearsTakesBackItsLastFrame() {
+        let viewport = TimelineViewport()
+        viewport.height = 532
+        let top = CGRect(x: 0, y: 54, width: 600, height: 26)
+        viewport.record(top, for: "first")
+        viewport.recordDocumentTop(54, for: "first")
+        viewport.forget("first")
+        #expect(viewport.anchor == nil)
+
+        viewport.reappear("first")
+        #expect(viewport.frames["first"] == top)
+        #expect(viewport.anchor == TimelineReadingAnchor(id: "first", top: 54))
+        #expect(viewport.isItemVisible("first", in: 0..<532))
+
+        // A new place recorded before the row's appearance is kept.
+        viewport.forget("first")
+        let moved = CGRect(x: 0, y: 300, width: 600, height: 26)
+        viewport.record(moved, for: "first")
+        viewport.reappear("first")
+        #expect(viewport.frames["first"] == moved)
+
+        // A row that never reported a place has nothing to take back, nor has one after a reset.
+        viewport.reappear("never")
+        #expect(viewport.frames["never"] == nil)
+        viewport.forget("first")
+        viewport.reset()
+        viewport.reappear("first")
+        #expect(viewport.frames.isEmpty)
+    }
+
     @Test func estimatesAMissingRowFromTheMountedWindowAtTheDocumentEdge() {
         let viewport = TimelineViewport()
         let mounted = 100..<181
