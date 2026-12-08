@@ -142,9 +142,17 @@ private extension NSAttributedString.Key {
 
 /// TextKit asks its attachment cell for the box during layout, including on the preparation thread.
 private final class ReplyTableCell: NSTextAttachmentCell {
+    /// What the cell keeps between layouts off the main actor: its size at the last few widths, and its cells'
+    /// shaped text and its last geometry, so a new width breaks the cells' lines again without shaping them again.
+    private struct Kept {
+        var sizes: [CGFloat: CGSize]
+        var shaped: [TableCellText.Key: TableCellText.Shaped] = [:]
+        var previous: TableGeometry?
+    }
+
     nonisolated let rows: [[String]]
     nonisolated let fontSize: CGFloat
-    nonisolated private let sizes: OSAllocatedUnfairLock<[CGFloat: CGSize]>
+    nonisolated private let kept: OSAllocatedUnfairLock<Kept>
     @MainActor weak var markdown: MarkdownRenderCache?
     nonisolated let blockIndex: Int
 
@@ -153,7 +161,7 @@ private final class ReplyTableCell: NSTextAttachmentCell {
         self.blockIndex = blockIndex
         self.fontSize = fontSize
         let initialSizes = prepared.map { [$0.width: TableView.size(of: $0)] } ?? [:]
-        self.sizes = OSAllocatedUnfairLock(initialState: initialSizes)
+        self.kept = OSAllocatedUnfairLock(initialState: Kept(sizes: initialSizes))
         super.init(imageCell: NSImage(size: CGSize(width: 1, height: 1)))
     }
 
@@ -163,7 +171,7 @@ private final class ReplyTableCell: NSTextAttachmentCell {
                                         glyphPosition position: NSPoint, characterIndex index: Int) -> NSRect {
         let width = line.width.rounded()
         guard width > 0, width.isFinite else { return .zero }
-        let size = sizes.withLock { $0[width] } ?? sizeAtWidth(width)
+        let size = kept.withLock { $0.sizes[width] } ?? sizeAtWidth(width)
         return CGRect(x: 0, y: 0, width: line.width, height: size.height)
     }
 
@@ -176,13 +184,20 @@ private final class ReplyTableCell: NSTextAttachmentCell {
         if let cached {
             geometry = cached
         } else {
-            var shaped: [TableCellText.Key: TableCellText.Shaped] = [:]
-            geometry = TableGeometry.build(rows: rows, width: width, fontSize: fontSize, shaped: &shaped)
+            // Shaped cells are immutable, so the kept ones serve any thread; the lock is not held while building.
+            let (heldShaped, previous) = kept.withLock { ($0.shaped, $0.previous) }
+            var shaped = heldShaped
+            geometry = TableGeometry.build(rows: rows, width: width, fontSize: fontSize, shaped: &shaped, reusing: previous)
+            let shapedNow = shaped
+            kept.withLock {
+                $0.shaped.merge(shapedNow) { held, _ in held }
+                $0.previous = geometry
+            }
         }
         let size = TableView.size(of: geometry)
-        sizes.withLock {
-            if $0.count >= 4 { $0.removeAll(keepingCapacity: true) }
-            $0[width] = size
+        kept.withLock {
+            if $0.sizes.count >= 4 { $0.sizes.removeAll(keepingCapacity: true) }
+            $0.sizes[width] = size
         }
         return size
     }
