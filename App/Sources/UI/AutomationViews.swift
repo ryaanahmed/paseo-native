@@ -318,7 +318,9 @@ struct ScheduleForm: View {
                         .disabled(editing != nil)
                         if let host {
                             Picker("Provider", selection: $provider) {
-                                ForEach(host.providers.compactMap { $0["provider"]?.stringValue }, id: \.self) { Text($0).tag($0) }
+                                ForEach(host.providers.compactMap { $0["provider"]?.stringValue }, id: \.self) {
+                                    Text(verbatim: ProviderName.display($0, entries: host.providers)).tag($0)
+                                }
                             }
                             Picker("模型", selection: $modelId) {
                                 Text("默认").tag("")

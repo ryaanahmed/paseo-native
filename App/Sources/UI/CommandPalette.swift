@@ -134,10 +134,11 @@ struct CommandPalette: View {
         var out: [Item] = []
         let models = host.providers.first { $0["provider"]?.stringValue == a.provider }?["models"]?.arrayValue ?? []
         if !models.isEmpty {
-            out.append(Item(id: "agModel", section: String(localized: "当前会话", bundle: AppBuild.resources), title: String(localized: "切换模型…", bundle: AppBuild.resources), subtitle: a.model ?? "", systemImage: "sparkle", page: {
-                Page(title: String(localized: "切换模型", bundle: AppBuild.resources), items: models.map { m in
+            out.append(Item(id: "agModel", section: String(localized: "当前会话", bundle: AppBuild.resources), title: String(localized: "切换模型…", bundle: AppBuild.resources), subtitle: ProviderName.withModel(a.model, provider: a.provider, entries: host.providers), systemImage: "sparkle", page: {
+                let providerName = ProviderName.display(a.provider, entries: host.providers)
+                return Page(title: String(localized: "切换模型", bundle: AppBuild.resources), items: models.map { m in
                     let id = m["id"]?.stringValue ?? ""
-                    return Item(id: "m" + id, section: String(localized: "模型", bundle: AppBuild.resources), title: m["label"]?.stringValue ?? id, subtitle: id == a.model ? String(localized: "当前", bundle: AppBuild.resources) : "",
+                    return Item(id: "m" + id, section: providerName, title: m["label"]?.stringValue ?? id, subtitle: id == a.model ? String(localized: "当前", bundle: AppBuild.resources) : "",
                                 systemImage: id == a.model ? "checkmark" : "sparkle") { Task { try? await host.setModel(a.id, modelId: id) } }
                 })
             }))

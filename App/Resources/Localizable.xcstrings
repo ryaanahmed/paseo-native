@@ -14483,6 +14483,22 @@
           }
         }
       }
+    },
+    "Unknown provider": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Unknown provider"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未知提供方"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

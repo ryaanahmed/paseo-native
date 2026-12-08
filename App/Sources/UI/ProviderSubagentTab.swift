@@ -30,6 +30,13 @@ struct ProviderSubagentTab: View {
     private var running: Bool { subagent?.status == "running" }
     private var supported: Bool { host.serverInfo.map { $0.hasFeature("projectedSubagentTimeline") } ?? true }
 
+    /// The subagent's context line with the parent session's provider first, else the parent's title.
+    private var subtitle: String {
+        guard let subagent else { return parent?.displayTitle ?? "" }
+        guard let parent else { return subagent.detail ?? "" }
+        return ProviderName.subagentDetail(subagent, provider: parent.provider, entries: host.providers) ?? parent.displayTitle
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             if !supported {
@@ -42,7 +49,7 @@ struct ProviderSubagentTab: View {
         }
         .navigationTitle(subagent?.label ?? String(localized: "子代理", bundle: AppBuild.resources))
         #if os(macOS)
-        .navigationSubtitle(subagent?.detail ?? parent?.displayTitle ?? "")
+        .navigationSubtitle(subtitle)
         #endif
         .onAppear {
             if env == nil { env = makeEnvironment() }
