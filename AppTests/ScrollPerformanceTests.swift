@@ -584,6 +584,8 @@ import Testing
     let reading = TimelineReadingState()
     /// The session's display items, kept across mounts as `SessionDisplayCaches` keeps them.
     let display = DisplayItemCache()
+    /// The session view's image gallery, read by the lightbox when it opens.
+    let gallery = LightboxGallery()
     let view = NSHostingView(rootView: AnyView(EmptyView()))
     private let window: NSWindow
     private let model: AppModel
@@ -711,7 +713,7 @@ import Testing
 
     func mount() {
         view.rootView = AnyView(AgentView(host: host, agentId: agent.id, workspace: nil, reading: reading,
-                                          displayCache: display).environment(model))
+                                          displayCache: display, lightboxGallery: gallery).environment(model))
     }
 
     func unmount() { view.rootView = AnyView(EmptyView()) }

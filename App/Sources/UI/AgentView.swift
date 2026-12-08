@@ -14,7 +14,7 @@ struct AgentView: View {
     private var collapseTurns: Bool { timelineDetail == TimelineDetail.collapseTurns.rawValue }
     private static let bottomID = TimelineScroller<EmptyView>.bottomID
     @State private var toolDetailID: String?
-    @State private var lightboxGallery = LightboxGallery()
+    @State private var lightboxGallery: LightboxGallery
     @State private var atBottom = true
     /// 聊天区可视高度（去掉工具栏等安全区）：内容至少撑满它，见下面 frame(minHeight:)
     @State private var viewportHeight: CGFloat = 0
@@ -50,8 +50,9 @@ struct AgentView: View {
     /// One older page at a time.
     @State private var loadingOlder = false
 
-    init(host: HostStore, agentId: String, workspace: Workspace?, reading: TimelineReadingState = TimelineReadingState(), displayCache: DisplayItemCache = DisplayItemCache(), messageNavigation: (@MainActor (AgentRef) -> Void)? = nil) {
+    init(host: HostStore, agentId: String, workspace: Workspace?, reading: TimelineReadingState = TimelineReadingState(), displayCache: DisplayItemCache = DisplayItemCache(), lightboxGallery: LightboxGallery = LightboxGallery(), messageNavigation: (@MainActor (AgentRef) -> Void)? = nil) {
         self.host = host; self.agentId = agentId; self.workspace = workspace
+        _lightboxGallery = State(initialValue: lightboxGallery)
         _links = State(initialValue: SessionLinks(host: host, agentId: agentId, workspace: workspace))
         self.messageNavigation = messageNavigation
         _reading = State(initialValue: reading)
@@ -96,14 +97,13 @@ struct AgentView: View {
         return { id in reading.historyWindow == nil ? live.index(of: id) : history.index(of: id) }
     }
 
-    /// The display items of the timeline on screen: the history window's, or the live timeline's.
-    private var allDisplayItems: [DisplayItem] {
-        guard let window = reading.historyWindow else { return liveItems() }
-        return historyDisplay.items(window, lastTurnActive: agent?.status == .running,
-                                    collapse: false, separateReasoning: autoExpandReasoning)
+    /// The history window's display items, up to date after this call.
+    @discardableResult private func historyItems(_ window: AgentTimeline) -> [DisplayItem] {
+        historyDisplay.items(window, lastTurnActive: agent?.status == .running,
+                             collapse: false, separateReasoning: autoExpandReasoning)
     }
 
-    /// The cache that built `allDisplayItems`, for what it derives beside the items. Rows read
+    /// The cache that built the items on screen, for what it derives beside the items. Rows read
     /// `displayCache.renders` on both routes: the ids are the same rows.
     private var shownDisplay: DisplayItemCache { reading.historyWindow == nil ? displayCache : historyDisplay }
 
@@ -526,18 +526,26 @@ struct AgentView: View {
         } else {
             nil
         }
-        let all = allDisplayItems
-        // The live route mounts the window's slice; the frozen history window is bounded already.
-        let items = live ? displayCache.mounted(reading.window) : all
+        // The live route mounts the window's slice; the frozen history window is bounded already. The
+        // body keeps only the count of all the items: a closure that held the array past this pass
+        // would make the cache's next update copy every item.
+        let itemCount: Int
+        let items: [DisplayItem]
+        if let window = reading.historyWindow {
+            items = historyItems(window)
+            itemCount = items.count
+        } else {
+            itemCount = liveItems().count
+            items = displayCache.mounted(reading.window)
+        }
         if let openDisplay { SessionOpenPhases.displayed(openDisplay) }
         let mountedRange = live ? displayCache.mountedRange : items.indices
-        StallRecorder.shared.noteTimeline(session: agentId, displayItems: all.count,
+        StallRecorder.shared.noteTimeline(session: agentId, displayItems: itemCount,
                                          mountedRange: mountedRange, followingBottom: atBottom)
         let attached = live && reading.window.attached
         let reader = env?.fileReader
         let detail = TimelineDetail(rawValue: timelineDetail) ?? .collapseTurns
-        let galleryInputs = GalleryInputs(revision: displayedTimeline?.revision, running: agent?.status == .running,
-                                          detail: detail, separateReasoning: autoExpandReasoning, scope: reader?.cacheScope)
+        let galleryInputs = GalleryInputs(detail: detail, scope: reader?.cacheScope)
         let scrollRequests = TimelineScrollRequests(
             following: $atBottom, followEnabled: followEnabled, bottomJumps: bottomJumps,
             revision: displayedTimeline?.revision, latestID: items.last?.id, pendingHold: $pendingHold, keyScrolls: keyScrolls,
@@ -610,7 +618,7 @@ struct AgentView: View {
                     // reader asks for it or returns to latest.
                     if live, !attached {
                         HStack {
-                            if mountedRange.upperBound < all.count { Button("加载更多") { extendFromButton(earlier: false) } }
+                            if mountedRange.upperBound < itemCount { Button("加载更多") { extendFromButton(earlier: false) } }
                             Spacer()
                             Button("返回最新消息") { returnToLatest() }
                         }
@@ -689,7 +697,7 @@ struct AgentView: View {
                     SessionOpenPhases.geometry(display)
                 }
                 if SessionSwitchTrace.enabled, displayedTimeline?.isLoaded == true, geometry.viewport > 0 {
-                    SessionSwitchTrace.mark(agentId, "contentGeometry", detail: "rows=\(displayedTimeline?.rows.count ?? 0) available=\(all.count)")
+                    SessionSwitchTrace.mark(agentId, "contentGeometry", detail: "rows=\(displayedTimeline?.rows.count ?? 0) available=\(itemCount)")
                     let generation = SessionSwitchTrace.generation(for: agentId)
                     DispatchQueue.main.async { SessionSwitchTrace.mark(agentId, "layoutYield", generation: generation) }
                 }
@@ -777,10 +785,13 @@ struct AgentView: View {
         }
         .modifier(ToolDetailsPresenter(rows: displayedTimeline?.rows ?? [], selectedID: $toolDetailID))
         .environment(\.hostFileReader, env?.fileReader)
-        .onChange(of: galleryInputs, initial: true) { [host, reading] _, _ in
+        // The gallery reads the items on screen when a lightbox opens, from the cache that holds them, so
+        // the closure changes only with what it captures.
+        .onChange(of: galleryInputs, initial: true) { [host, reading, displayCache, historyDisplay] _, _ in
             lightboxGallery.timelinePages = { received in
-                TimelineGalleryContent(reader: reader, detail: detail, expanded: reading.expanded,
-                                       sent: host.sentImages, received: received).pages(in: all)
+                let items = reading.historyWindow == nil ? displayCache.currentItems : historyDisplay.currentItems
+                return TimelineGalleryContent(reader: reader, detail: detail, expanded: reading.expanded,
+                                              sent: host.sentImages, received: received).pages(in: items)
             }
         }
         .onAppear {
@@ -1226,11 +1237,9 @@ struct SessionOutline: View {
     }
 }
 
+/// What the gallery's closure captures: the detail setting and the file reader's scope.
 private struct GalleryInputs: Equatable {
-    let revision: Int?
-    let running: Bool
     let detail: TimelineDetail
-    let separateReasoning: Bool
     let scope: String?
 }
 

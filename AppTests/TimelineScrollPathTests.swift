@@ -19,6 +19,8 @@ import Testing
         var textLayout = 0
         var displayRows = 0
         var rows = 0
+        /// Updates of the display items that moved them to another buffer: a whole copy.
+        var itemsCopied = 0
         /// The rest check changed the mounted window during the step.
         var extended = false
 
@@ -32,13 +34,14 @@ import Testing
             textLayout = metrics.count(of: "textLayout")
             displayRows = metrics.count(of: "displayRows")
             rows = metrics.rows
+            itemsCopied = metrics.count(of: "itemsCopied")
         }
 
         /// Parsing, attributed text and text layout done on the main thread.
         var textWork: Int { markdown + inline + document + highlight + textLayout }
 
         var description: String {
-            "\(extended ? "extended " : "")body=\(sessionBody) scroller=\(scrollerBody) md=\(markdown) inline=\(inline) doc=\(document) hl=\(highlight) layout=\(textLayout) display=\(displayRows) rowBodies=\(rows)"
+            "\(extended ? "extended " : "")body=\(sessionBody) scroller=\(scrollerBody) md=\(markdown) inline=\(inline) doc=\(document) hl=\(highlight) layout=\(textLayout) display=\(displayRows) copied=\(itemsCopied) rowBodies=\(rows)"
         }
     }
 
@@ -169,6 +172,9 @@ import Testing
             #expect(appends.allSatisfy { $0.textWork <= 3 }, "text work per append \(appends.map(\.textWork))")
             // The display items are updated from the appended row's group, not rebuilt from every row.
             #expect(appends.allSatisfy { $0.displayRows <= 20 }, "display rows walked per append \(appends.map(\.displayRows))")
+            // The session view holds no second reference to the display items, so an append updates
+            // them in place; the one copy allowed is the array outgrowing its capacity.
+            #expect(appends.map(\.itemsCopied).reduce(0, +) <= 1, "display item copies per append \(appends.map(\.itemsCopied))")
             // What `ForEach` compares per append is the mounted window, not the session.
             #expect(appendMounted.allSatisfy { $0 <= TimelineWindow.cap }, "items mounted per append \(appendMounted)")
         }

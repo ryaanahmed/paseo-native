@@ -281,6 +281,16 @@ extension DisplayItem {
         } else if settings != self.settings {
             fullBuild(rows, reason: "setting", lastTurnActive: lastTurnActive, settings: settings, hasOlder: hasOlder)
         } else {
+            #if DEBUG
+            // An update that moves the items to another buffer copied them whole: another holder kept the
+            // array, or it grew past its capacity.
+            let buffer = items.withUnsafeBufferPointer { $0.baseAddress }
+            defer {
+                if !items.isEmpty, buffer != nil, items.withUnsafeBufferPointer({ $0.baseAddress }) != buffer {
+                    TimelineScrollMetrics.active?.count("itemsCopied")
+                }
+            }
+            #endif
             // The record's answer, when the revision the items were built from is still in it.
             let recorded = self.revision.flatMap { timeline?.firstChangedRow(since: $0) }
             let lastTurn = turnRows[turnRows.count - 1]
@@ -303,6 +313,10 @@ extension DisplayItem {
         generation += 1
         return items
     }
+
+    /// The items as the last `items(...)` call left them, for a reader that must not keep the array
+    /// between passes: the lightbox gallery reads it when it opens.
+    var currentItems: [DisplayItem] { items }
 
     // MARK: The mounted window
 
