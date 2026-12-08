@@ -88,15 +88,12 @@ import Testing
         let clock = ContinuousClock()
         let initial = cache.items(timeline, lastTurnActive: true, collapse: true, separateReasoning: true)
         #expect(initial.count == 3000)
-        let visibleIDs = initial.suffix(10).map(\.id)
         var reduce = Duration.zero
         var derive = Duration.zero
-        var visibility = Duration.zero
         var items = initial
         for event in events {
             reduce += clock.measure { _ = timeline.applyStream(event) }
             derive += clock.measure { items = cache.items(timeline, lastTurnActive: true, collapse: true, separateReasoning: true) }
-            visibility += clock.measure { _ = cache.firstVisibleID(in: visibleIDs) }
         }
         #expect(timeline.endSeq == 3299)
         #expect(items.map(\.id) == initial.map(\.id))
@@ -106,8 +103,7 @@ import Testing
             return
         }
         #expect(text.hasSuffix(String(repeating: " More output.", count: 300)))
-        #expect(cache.firstVisibleID(in: visibleIDs) == visibleIDs.first)
-        print("SCROLL timeline rows=3000 chunks=300 reduce=\(reduce) derive=\(derive) visibility=\(visibility)")
+        print("SCROLL timeline rows=3000 chunks=300 reduce=\(reduce) derive=\(derive)")
     }
 
     @Test func readingTimelineWhileStreaming() async throws {
@@ -584,6 +580,8 @@ import Testing
     let reading = TimelineReadingState()
     /// The session's display items, kept across mounts as `SessionDisplayCaches` keeps them.
     let display = DisplayItemCache()
+    /// The session view's image gallery, read by the lightbox when it opens.
+    let gallery = LightboxGallery()
     let view = NSHostingView(rootView: AnyView(EmptyView()))
     private let window: NSWindow
     private let model: AppModel
@@ -711,7 +709,7 @@ import Testing
 
     func mount() {
         view.rootView = AnyView(AgentView(host: host, agentId: agent.id, workspace: nil, reading: reading,
-                                          displayCache: display).environment(model))
+                                          displayCache: display, lightboxGallery: gallery).environment(model))
     }
 
     func unmount() { view.rootView = AnyView(EmptyView()) }

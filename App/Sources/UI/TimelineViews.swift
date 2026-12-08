@@ -33,6 +33,9 @@ indirect enum DisplayItem: Identifiable {
     /// thought shows on its own, opened (official: presentation groups reasoning only while Expand thinking is off).
     static func build(_ rows: [TimelineRow], lastTurnActive: Bool, collapse: Bool = true,
                       separateReasoning: Bool = false, hasOlder: Bool = false) -> [DisplayItem] {
+        #if DEBUG
+        if Thread.isMainThread { MainActor.assumeIsolated { TimelineScrollMetrics.active?.count("buildRows", rows.count) } }
+        #endif
         let rows = dropReadImageEchoes(rows)
         // Split into turns: each user message starts one.
         var turns: [[TimelineRow]] = []
@@ -256,8 +259,6 @@ extension DisplayItem {
     private var turnItems: [Int] = []
     private var completionEvents: [CompletionEvent] = []
     private var peerEvents: [PeerEvent] = []
-    private var positions: [String: Int]?
-    private var visibilityReads = 0
     /// 要默认折叠的「来源会话已完成」卡片（行 id），随 items 一起算。
     private(set) var foldedCompletions: Set<String> = []
     /// paseo-peer tell 输出里的「机器名 → serverId」，让同一会话里的 who / logs / wait 也能找到对应的主机。
@@ -281,6 +282,16 @@ extension DisplayItem {
         } else if settings != self.settings {
             fullBuild(rows, reason: "setting", lastTurnActive: lastTurnActive, settings: settings, hasOlder: hasOlder)
         } else {
+            #if DEBUG
+            // An update that moves the items to another buffer copied them whole: another holder kept the
+            // array, or it grew past its capacity.
+            let buffer = items.withUnsafeBufferPointer { $0.baseAddress }
+            defer {
+                if !items.isEmpty, buffer != nil, items.withUnsafeBufferPointer({ $0.baseAddress }) != buffer {
+                    TimelineScrollMetrics.active?.count("itemsCopied")
+                }
+            }
+            #endif
             // The record's answer, when the revision the items were built from is still in it.
             let recorded = self.revision.flatMap { timeline?.firstChangedRow(since: $0) }
             let lastTurn = turnRows[turnRows.count - 1]
@@ -303,6 +314,10 @@ extension DisplayItem {
         generation += 1
         return items
     }
+
+    /// The items as the last `items(...)` call left them, for a reader that must not keep the array
+    /// between passes: the lightbox gallery reads it when it opens.
+    var currentItems: [DisplayItem] { items }
 
     // MARK: The mounted window
 
@@ -510,7 +525,6 @@ extension DisplayItem {
         let built = buildTurns(rows, rowStart..<newRowEnd, firstItem: itemStart, lastTurnActive: lastTurnActive,
                                settings: settings, hasOlder: hasOlder)
         let itemShift = built.items.count - (itemEnd - itemStart)
-        let sameIDs = items[itemStart..<itemEnd].lazy.map(\.id).elementsEqual(built.items.lazy.map(\.id))
         items.replaceSubrange(itemStart..<itemEnd, with: built.items)
         turnRows.replaceSubrange(firstTurn..<turnEnd, with: built.turnRows)
         turnItems.replaceSubrange(firstTurn..<turnEnd, with: built.turnItems)
@@ -520,7 +534,6 @@ extension DisplayItem {
                 turnItems[turn] += itemShift
             }
         }
-        if !sameIDs || itemShift != 0 { invalidatePositions() }
         #if DEBUG
         TimelineScrollMetrics.active?.count("displayRows", newRowEnd - rowStart)
         #endif
@@ -555,7 +568,6 @@ extension DisplayItem {
         let turn = fromTurn ?? 0
         let rowStart = turn < turnRows.count ? turnRows[turn] : 0
         let itemStart = turn < turnItems.count ? turnItems[turn] : 0
-        let oldIDs = items[itemStart...].map(\.id)
         turnRows.removeSubrange(min(turn, turnRows.count)...)
         turnItems.removeSubrange(min(turn, turnItems.count)...)
         items.removeSubrange(itemStart...)
@@ -568,7 +580,6 @@ extension DisplayItem {
         turnRows += built.turnRows
         turnItems += built.turnItems
         items += built.items
-        if !oldIDs.elementsEqual(items[itemStart...].lazy.map(\.id)) { invalidatePositions() }
     }
 
     /// The items of the turns in `range`, which starts a turn and ends where one starts or at the end
@@ -624,7 +635,6 @@ extension DisplayItem {
         #endif
         let tail = DisplayItem.activeTurnTail(Array(rows[restart...]), afterImageRead: afterImageRead,
                                               separateReasoning: settings.separateReasoning)
-        if !items[itemIndex...].lazy.map(\.id).elementsEqual(tail.lazy.map(\.id)) { invalidatePositions() }
         items.replaceSubrange(itemIndex..., with: tail)
         return true
     }
@@ -696,11 +706,6 @@ extension DisplayItem {
         return lower..<max(lower, firstPosition(atOrAfter: range.upperBound))
     }
 
-    private func invalidatePositions() {
-        positions = nil
-        visibilityReads = 0
-    }
-
     static func peerServers(_ rows: [TimelineRow]) -> [String: String] {
         var out: [String: String] = [:]
         for row in rows {
@@ -728,24 +733,6 @@ extension DisplayItem {
         }
         return folded
     }
-
-    /// 可见 ID 通常只有一屏；按已有显示顺序找锚点，不在每次滚动时扫描整段历史。
-    func firstVisibleID(in ids: [String]) -> String? {
-        guard !ids.isEmpty else { return nil }
-        visibilityReads += 1
-        // 流式输出通常每版只查询一次；此时不额外建立整份索引。
-        if positions == nil, visibilityReads < 3 {
-            let visible = Set(ids)
-            return items.first { visible.contains($0.id) }?.id
-        }
-        if positions == nil {
-            var indexed: [String: Int] = [:]
-            for (index, item) in items.enumerated() where indexed[item.id] == nil { indexed[item.id] = index }
-            positions = indexed
-        }
-        return ids.compactMap { id in positions?[id].map { (id, $0) } }.min { $0.1 < $1.1 }?.0
-    }
-
 }
 
 private func zip(_ a: Date?, _ b: Date?) -> (Date, Date)? {

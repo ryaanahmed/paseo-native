@@ -241,30 +241,52 @@ struct AppCommands: Commands {
 }
 
 #if os(macOS)
+/// The message window's session and the way back to the sessions it came from. Each session it showed
+/// keeps its reading position on the return path, and its display items in the window's own caches, so
+/// going back, or to a session it showed before, takes in what changed instead of building every
+/// display item again. The caches are the window's own: a session can be on screen here and in the
+/// main window at once, and a display cache serves one session view.
+@Observable @MainActor final class MessageWindowPath {
+    private(set) var current: AgentRef
+    private(set) var reading = TimelineReadingState()
+    private(set) var returnPath: [(ref: AgentRef, reading: TimelineReadingState)] = []
+    @ObservationIgnored let displayCaches = SessionDisplayCaches()
+
+    init(initial: AgentRef) { current = initial }
+
+    /// The display cache of the session on screen.
+    var displayCache: DisplayItemCache { displayCaches.cache(for: current) }
+
+    /// A message's sender, opened from the session on screen.
+    func open(_ target: AgentRef) {
+        guard target != current else { return }
+        returnPath.append((current, reading))
+        reading = TimelineReadingState()
+        current = target
+    }
+
+    /// Back to the session the one on screen was opened from, at the position it was read.
+    func goBack() {
+        guard let source = returnPath.popLast() else { return }
+        source.reading.restoreOnNextAppearance = true
+        reading = source.reading
+        current = source.ref
+    }
+}
+
 private struct MessageSessionWindow: View {
     @Environment(AppModel.self) private var model
-    @State private var current: AgentRef
-    @State private var returnPath: [(ref: AgentRef, reading: TimelineReadingState)] = []
-    @State private var reading = TimelineReadingState()
-    init(initial: AgentRef) { _current = State(initialValue: initial) }
+    @State private var path: MessageWindowPath
+    init(initial: AgentRef) { _path = State(initialValue: MessageWindowPath(initial: initial)) }
     var body: some View {
         VStack(spacing: 0) {
-            if !returnPath.isEmpty {
-                Button("返回来源会话", systemImage: "arrow.uturn.backward") {
-                    let source = returnPath.removeLast()
-                    source.reading.restoreOnNextAppearance = true
-                    reading = source.reading
-                    current = source.ref
-                }.padding(10)
+            if !path.returnPath.isEmpty {
+                Button("返回来源会话", systemImage: "arrow.uturn.backward") { path.goBack() }.padding(10)
             }
-            if let host = model.host(current.serverId) {
-                AgentView(host: host, agentId: current.agentId, workspace: model.workspace(of: current),
-                          reading: reading, messageNavigation: { target in
-                    guard target != current else { return }
-                    returnPath.append((current, reading))
-                    reading = TimelineReadingState()
-                    current = target
-                }).id(current)
+            if let host = model.host(path.current.serverId) {
+                AgentView(host: host, agentId: path.current.agentId, workspace: model.workspace(of: path.current),
+                          reading: path.reading, displayCache: path.displayCache,
+                          messageNavigation: { [path] target in path.open(target) }).id(path.current)
             } else { Text("发送方主机尚未添加") }
         }.frame(minWidth: 480, minHeight: 400)
     }

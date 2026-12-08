@@ -12,14 +12,20 @@ import Testing
             ["seqStart": 0, "seqEnd": 0, "item": ["type": "reasoning", "text": "分析"]],
             ["seqStart": 1, "seqEnd": 1, "item": ["type": "tool_call", "callId": "tool", "name": "shell", "status": "completed", "detail": ["type": "shell", "command": "test", "output": .string(output)]]]
         ]])
-        let rows = ToolDetailsSelection.rows(timeline.rows)
+        let rows = timeline.rows.filter(ToolDetailsSelection.isDetail)
         #expect(rows.count == 2)
         let row = try #require(rows.last)
         #expect(ToolDetailsSelection.text(row).contains("FINAL MARKER"))
         #expect(ToolDetailsSelection.text(row).contains(output))
-        #expect(ToolDetailsSelection.neighbor(rows[0].id, in: rows, offset: 1) == row.id)
-        #expect(ToolDetailsSelection.neighbor(row.id, in: rows, offset: 1) == nil)
-        #expect(ToolDetailsSelection.neighbor("missing", in: rows, offset: -1) == nil)
+        let lookup = ToolDetailsLookup()
+        #expect(lookup.find(rows[0].id, in: timeline.rows)?.next == row.id)
+        #expect(lookup.find(row.id, in: timeline.rows)?.previous == rows[0].id)
+        #expect(lookup.find(row.id, in: timeline.rows)?.next == nil)
+        #expect(lookup.find("missing", in: timeline.rows) == nil)
+        // Older rows above move the selection; it is found again.
+        let moved = Array(timeline.rows.prefix(1)) + timeline.rows
+        #expect(lookup.find(row.id, in: moved)?.row.id == row.id)
+        #expect(lookup.find(row.id, in: moved)?.previous == rows[0].id)
     }
 }
 
@@ -149,5 +155,67 @@ private struct DetailsReader: View {
         }
         #expect(host.id == row.id)
         #expect(DetailsReaderLog.actions.count == 1)
+    }
+}
+
+@MainActor private final class DetailsStreamHost: ObservableObject {
+    @Published var rows: [TimelineRow] = []
+    @Published var id: String?
+}
+
+@MainActor private struct DetailsStreamView: View {
+    @ObservedObject var host: DetailsStreamHost
+    var body: some View {
+        Text("会话正文").frame(maxWidth: .infinity, maxHeight: .infinity)
+            .modifier(ToolDetailsPresenter(rows: host.rows, selectedID: $host.id))
+    }
+}
+
+@Suite(.serialized) @MainActor struct ToolDetailsCostTests {
+    /// The open panel on a 30,000-row session while 8 stream batches arrive: it finds the selected row
+    /// and its neighbours without reading the session's rows on each pass, whether the selection is the
+    /// newest tool call or one in an early turn.
+    @Test func theOpenPanelReadsAFewRowsPerBatch() async throws {
+        var timeline = longMixedSession(turns: 6_000)
+        #expect(timeline.rows.count == 30_000)
+        func isDetail(_ row: TimelineRow) -> Bool {
+            switch row.item { case .toolCall, .reasoning: true; default: false }
+        }
+        let newest = try #require(timeline.rows.last(where: isDetail)?.id)
+        let early = try #require(timeline.rows.dropFirst(15).first(where: isDetail)?.id)
+
+        let host = DetailsStreamHost()
+        host.rows = timeline.rows
+        let window = offscreenWindow(contentRect: NSRect(x: 0, y: 0, width: 1200, height: 700), styleMask: [.borderless])
+        window.isReleasedWhenClosed = false
+        defer { window.contentView = nil; window.close() }
+        let view = NSHostingView(rootView: DetailsStreamView(host: host))
+        view.sizingOptions = []
+        window.contentView = view
+        view.frame = NSRect(x: 0, y: 0, width: 1200, height: 700)
+        view.layoutSubtreeIfNeeded()
+        var seq = timeline.rows.count
+
+        for (label, selected) in [("newest", newest), ("early", early)] {
+            host.id = selected
+            for _ in 0..<3 { view.layoutSubtreeIfNeeded(); await Task.yield() }
+            let metrics = TimelineScrollMetrics()
+            TimelineScrollMetrics.active = metrics
+            for i in 0..<8 {
+                _ = timeline.applyStream(["epoch": "fixture", "seq": .number(Double(seq)),
+                                          "event": ["type": "timeline", "item": ["type": "assistant_message", "text": .string(" chunk \(i)")]]])
+                seq += 1
+                host.rows = timeline.rows
+                view.layoutSubtreeIfNeeded()
+                await Task.yield()
+                view.layoutSubtreeIfNeeded()
+            }
+            TimelineScrollMetrics.active = nil
+            let bodies = metrics.count(of: "toolDetailsBody"), rows = metrics.count(of: "toolDetailRows")
+            print("TOOLDETAILS \(label) batches=8 panelBodies=\(bodies) rowsRead=\(rows) of \(timeline.rows.count)")
+            #expect(bodies > 0, "the panel is drawn")
+            #expect(host.id == selected)
+            #expect(rows <= 8 * 40, "rows read over 8 batches with the \(label) selection: \(rows)")
+        }
     }
 }

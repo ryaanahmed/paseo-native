@@ -158,6 +158,22 @@ import Testing
             return counted
         }
 
+        /// 8 stream batches as `streamEightBatches` makes them; returns the session view's body passes
+        /// and the joins installed meanwhile.
+        func countEightBatches(_ label: String) async -> (sessionBodies: Int, joins: Int) {
+            let metrics = TimelineScrollMetrics()
+            TimelineScrollMetrics.active = metrics
+            defer { TimelineScrollMetrics.active = nil }
+            for i in 0..<8 {
+                chunk(" \(label) \(i)")
+                await fixture.pump(.milliseconds(60))
+            }
+            await fixture.pump(.milliseconds(200))
+            let counts = (sessionBodies: metrics.count(of: "sessionBody"), joins: metrics.count(of: "joinInstalled"))
+            print("HISTORYJOIN bodies \(label) batches=8 sessionBodies=\(counts.sessionBodies) joinsInstalled=\(counts.joins) findBarBodies=\(metrics.count(of: "findBarBody")) gap=\(Int(gap))")
+            return counts
+        }
+
         func close() { fixture.close() }
     }
 
@@ -366,6 +382,34 @@ import Testing
         #expect(counted.joins == 0, "\(counted.joins) joins of \(counted.rows) rows on the main thread")
         #expect(s.gap < 32, "follow holds the bottom with find open: gap \(s.gap)")
         #expect(s.fixture.reading.historyWindow == nil)
+    }
+
+    /// A join that finishes while find is open, or while a history window shows, redraws what reads the
+    /// join (the find bar, the history window's edges) and not the session view: the session view runs
+    /// as many passes per stream batch as it does with no reader open, however many joins finish.
+    @Test func aFinishedJoinDoesNotRunTheSessionView() async throws {
+        let s = try await Session()
+        defer { s.close() }
+        await s.takeHistory()
+        let plain = await s.countEightBatches("no reader")
+
+        s.navigate(to: "seq-\(3001 * 5 + 3)")
+        _ = await s.fixture.settle(passes: 300) { s.fixture.reading.historyWindow != nil && s.landed(exactly: "Turn 3001 is ready.") }
+        await s.fixture.pump(.milliseconds(200))
+        let window = await s.countEightBatches("history window")
+        #expect(window.joins > 0, "joins finished while the history window showed")
+        #expect(window.sessionBodies <= plain.sessionBodies,
+                "session view passes with the history window \(window.sessionBodies), with no reader \(plain.sessionBodies), joins \(window.joins)")
+
+        s.fixture.returnToLatest()
+        _ = await s.fixture.settle(passes: 300) { s.fixture.reading.historyWindow == nil && s.gap < 32 }
+        await s.openFind()
+        _ = await s.fixture.settle(passes: 100) { s.gap < 32 }
+        await s.fixture.pump(.milliseconds(200))
+        let find = await s.countEightBatches("find open")
+        #expect(find.joins > 0, "joins finished while find was open")
+        #expect(find.sessionBodies <= plain.sessionBodies,
+                "session view passes with find open \(find.sessionBodies), with no reader \(plain.sessionBodies), joins \(find.joins)")
     }
 
     /// Find with a query: the match in the history opens the history window and lands; a new reply
