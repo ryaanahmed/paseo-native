@@ -3,33 +3,6 @@ import AppKit
 import SwiftUI
 import PaseoKit
 
-/// Gives one host's usage table its sign-in store, and reloads the table each time a sign-in finishes.
-struct ZeroSubSignInScope: ViewModifier {
-    @State private var model: ZeroSubSignInModel
-    let reload: @MainActor @Sendable () async -> Void
-
-    init(host: HostStore, reload: @escaping @MainActor @Sendable () async -> Void) {
-        _model = State(initialValue: ZeroSubSignInModel(host: host))
-        self.reload = reload
-    }
-
-    func body(content: Content) -> some View {
-        content
-            .environment(model)
-            .task(id: model.finishedCount) {
-                guard model.finishedCount > 0 else { return }
-                await reload()
-            }
-            .onDisappear { model.abandon() }
-    }
-}
-
-extension View {
-    func zeroSubSignIn(host: HostStore, reload: @escaping @MainActor @Sendable () async -> Void) -> some View {
-        modifier(ZeroSubSignInScope(host: host, reload: reload))
-    }
-}
-
 /// A signed-out account's sign-in, drawn under its status in the usage table: the Sign in button, then the
 /// sign-in's progress, the code to paste or type, its failure, and Cancel.
 struct ZeroSubSignInCell: View {

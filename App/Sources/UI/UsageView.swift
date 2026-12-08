@@ -61,7 +61,7 @@ private struct ZeroSubHostUsageView: View {
             }
         }
         #if os(macOS)
-        .zeroSubSignIn(host: host) { await load(force: false) }
+        .zeroSubAccountActions(host: host, refresh: refresh) { await load(force: false) }
         #endif
         .task(id: Request(refresh: refresh, agentId: agentId)) {
             if let data = UserDefaults.standard.data(forKey: historyKey),
@@ -151,6 +151,10 @@ private struct ZeroSubUsageSummary: View {
                             if usage.currentAccountId == account.id {
                                 Text("当前会话").font(.ui(.caption)).foregroundStyle(Theme.accent)
                             }
+                            #if os(macOS)
+                            ZeroSubDefaultCell(accountId: account.id, label: accountLabel(account),
+                                               provider: providerName(account.provider), status: account.status)
+                            #endif
                         }
                         .frame(minWidth: 96, alignment: .leading)
 
