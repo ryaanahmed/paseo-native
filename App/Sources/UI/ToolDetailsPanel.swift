@@ -20,10 +20,9 @@ extension EnvironmentValues {
 
 /// 用稳定的消息 id 跟踪选中块；流式替换内容不会丢失选择。
 enum ToolDetailsSelection {
-    static func rows(_ rows: [TimelineRow]) -> [TimelineRow] {
-        rows.filter {
-            switch $0.item { case .toolCall, .reasoning: true; default: false }
-        }
+    /// A row the panel shows details for: a tool call or reasoning.
+    static func isDetail(_ row: TimelineRow) -> Bool {
+        switch row.item { case .toolCall, .reasoning: true; default: false }
     }
     static func text(_ row: TimelineRow) -> String {
         switch row.item {
@@ -46,9 +45,62 @@ enum ToolDetailsSelection {
         default: return row.item.toolSummary
         }
     }
-    static func neighbor(_ id: String, in rows: [TimelineRow], offset: Int) -> String? {
-        guard let index = rows.firstIndex(where: { $0.id == id }), rows.indices.contains(index + offset) else { return nil }
-        return rows[index + offset].id
+}
+
+/// Finds the selected row and the detail rows before and after it in the session's rows. It remembers
+/// where it last found the selection, so after a stream batch it finds it again with one comparison and
+/// reads only the rows between it and its neighbours. The rows are searched from the end only when the
+/// selection changed or older rows moved it.
+@MainActor final class ToolDetailsLookup {
+    struct Found {
+        let row: TimelineRow
+        let previous: String?
+        let next: String?
+    }
+
+    private var last: (id: String, index: Int)?
+
+    func find(_ id: String?, in rows: [TimelineRow]) -> Found? {
+        guard let id else { return nil }
+        var read = 1
+        let index: Int
+        if let last, last.id == id, last.index < rows.count, rows[last.index].id == id {
+            index = last.index
+        } else if let found = rows.lastIndex(where: { $0.id == id }) {
+            index = found
+            read = rows.count - found
+        } else {
+            countRead(rows.count)
+            return nil
+        }
+        guard ToolDetailsSelection.isDetail(rows[index]) else {
+            countRead(read)
+            return nil
+        }
+        last = (id, index)
+
+        // The nearest detail rows on each side.
+        var previous: String?, next: String?
+        var before = index - 1
+        while before >= 0 {
+            read += 1
+            if ToolDetailsSelection.isDetail(rows[before]) { previous = rows[before].id; break }
+            before -= 1
+        }
+        var after = index + 1
+        while after < rows.count {
+            read += 1
+            if ToolDetailsSelection.isDetail(rows[after]) { next = rows[after].id; break }
+            after += 1
+        }
+        countRead(read)
+        return Found(row: rows[index], previous: previous, next: next)
+    }
+
+    private func countRead(_ rows: Int) {
+        #if DEBUG
+        TimelineScrollMetrics.active?.count("toolDetailRows", rows)
+        #endif
     }
 }
 
@@ -95,28 +147,35 @@ struct ToolDetailsPanel: View {
     let rows: [TimelineRow]
     @Binding var selectedID: String?
     @State private var follow = true
-    private var blocks: [TimelineRow] { ToolDetailsSelection.rows(rows) }
-    private var row: TimelineRow? { blocks.first { $0.id == selectedID } }
+    @State private var lookup = ToolDetailsLookup()
 
-    private var streaming: Bool {
-        guard let row else { return false }
+    private func isStreaming(_ row: TimelineRow) -> Bool {
         if case .toolCall(_, _, let status, _, _, _) = row.item { return status == "running" }
         return row.isStreaming
     }
 
     var body: some View {
+        #if DEBUG
+        let _ = TimelineScrollMetrics.active?.count("toolDetailsBody")
+        #endif
+        let found = lookup.find(selectedID, in: rows)
+        let streaming = found.map { isStreaming($0.row) } ?? false
         VStack(spacing: 0) {
             HStack(spacing: 10) {
                 Text("工具详情").font(.ui(.headline))
                 Spacer()
-                Button { move(-1) } label: { Image(systemName: "chevron.left").mobileTouchTarget() }
-                    .disabled(neighbor(-1) == nil).accessibilityLabel("上一条")
-                Button { move(1) } label: { Image(systemName: "chevron.right").mobileTouchTarget() }
-                    .disabled(neighbor(1) == nil).accessibilityLabel("下一条")
+                Button { if let previous = found?.previous { selectedID = previous } } label: {
+                    Image(systemName: "chevron.left").mobileTouchTarget()
+                }
+                .disabled(found?.previous == nil).accessibilityLabel("上一条")
+                Button { if let next = found?.next { selectedID = next } } label: {
+                    Image(systemName: "chevron.right").mobileTouchTarget()
+                }
+                .disabled(found?.next == nil).accessibilityLabel("下一条")
                 Button { selectedID = nil } label: { Image(systemName: "xmark").mobileTouchTarget() }.accessibilityLabel("关闭")
             }.buttonStyle(.borderless).padding(14)
             Divider()
-            if let row {
+            if let row = found?.row {
                 HStack {
                     Text(row.item.toolSummary).font(.ui(.caption)).lineLimit(2)
                     Spacer()
@@ -138,8 +197,4 @@ struct ToolDetailsPanel: View {
         }
         .background(Theme.surface0)
     }
-    private func neighbor(_ offset: Int) -> String? {
-        selectedID.flatMap { ToolDetailsSelection.neighbor($0, in: blocks, offset: offset) }
-    }
-    private func move(_ offset: Int) { if let next = neighbor(offset) { selectedID = next } }
 }
