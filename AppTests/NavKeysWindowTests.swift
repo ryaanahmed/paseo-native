@@ -80,7 +80,7 @@ import Testing
         defer { window.contentView = nil }
         let monitor = NavKeyMonitor()
         monitor.register(window, model: model)
-        let editor = try #require(InboxKeyboardTests.find(NSTextView.self, in: view))
+        let editor = try #require(InboxKeyboardTests.editor(in: view))
         window.makeFirstResponder(editor)
         model.keyboard.pane = .sidebar
 

@@ -236,7 +236,7 @@ import Testing
         #expect(scroll.frame.width > 1000)
 
         // r: the reply box; Esc: back to nav mode with the draft kept.
-        let editor = try #require(InboxKeyboardTests.find(NSTextView.self, in: view))
+        let editor = try #require(InboxKeyboardTests.editor(in: view))
         await Self.press(monitor, window, "r", keyCode: 15)
         #expect(await InboxKeyboardTests.until { window.firstResponder === editor })
         await Self.type(monitor, window, "ok")
@@ -253,7 +253,7 @@ import Testing
         #expect(await InboxKeyboardTests.until { model.inbox.selection == nil })
         #expect(model.keyboard.inboxRow == "c:a")
         #expect(await InboxKeyboardTests.until { model.inboxGroups.index.conversationIds == ["a", "d", "c"] })
-        #expect(await InboxKeyboardTests.until { InboxKeyboardTests.find(NSTextView.self, in: view) == nil })
+        #expect(await InboxKeyboardTests.until { InboxKeyboardTests.editor(in: view) == nil })
     }
 
     @Test func spacePagesALongMessageAndTheArrowsScrollByLines() async throws {
@@ -327,7 +327,7 @@ import Testing
         #expect(model.navMainPage == .inbox)
         #expect(model.keyboard.inboxRow == "c:b")
         // The reader's reply box is gone with it.
-        #expect(await InboxKeyboardTests.until { InboxKeyboardTests.find(NSTextView.self, in: view) == nil })
+        #expect(await InboxKeyboardTests.until { InboxKeyboardTests.editor(in: view) == nil })
     }
 
     @Test func theJohnSectionAndReaderNoteMountAndTheKeysCrossIntoTheSection() async throws {
@@ -396,7 +396,7 @@ import Testing
         let row = try #require(model.inboxGroups.index.rows.first { $0.id == "c:" + id })
         model.openInboxRow(row)
         #expect(await InboxKeyboardTests.until { InboxRowProbe.frames[id + "-m-3"] != nil })
-        let editor = try #require(InboxKeyboardTests.find(NSTextView.self, in: view))
+        let editor = try #require(InboxKeyboardTests.editor(in: view))
         await Self.press(monitor, window, "r", keyCode: 15)
         #expect(await InboxKeyboardTests.until { window.firstResponder === editor })
         await Self.type(monitor, window, text)
@@ -414,7 +414,7 @@ import Testing
     static func indexHoldsTheKeys(_ model: AppModel, _ monitor: NavKeyMonitor, _ window: NSWindow, _ view: NSView,
                                   highlighting row: String?) -> Bool {
         model.inbox.selection == nil && model.navMainPage == .inbox && model.keyboard.inboxRow == row
-            && Self.mainPaneHoldsTheKeys(model, monitor, window) && InboxKeyboardTests.find(NSTextView.self, in: view) == nil
+            && Self.mainPaneHoldsTheKeys(model, monitor, window) && InboxKeyboardTests.editor(in: view) == nil
     }
 
     @Test func aReplySentByKeyClosesItAndLeavesTheIndexHoldingTheKeys() async throws {
@@ -443,7 +443,7 @@ import Testing
         await Self.press(monitor, window, "\r", keyCode: NavKeyPress.returnKeyCode)
         #expect(await InboxKeyboardTests.until { model.inbox.open?.id == "d" })
         #expect(await InboxKeyboardTests.until { InboxRowProbe.frames["d-m-3"] != nil })
-        #expect(InboxKeyboardTests.find(NSTextView.self, in: view)?.string == "")
+        #expect(InboxKeyboardTests.editor(in: view)?.string == "")
         #expect(model.inbox.drafts.reply("d") == "")
         await Self.press(monitor, window, "r", keyCode: 15)
         #expect(await InboxKeyboardTests.until { window.firstResponder is NSTextView })
@@ -462,8 +462,8 @@ import Testing
         }
         model.inbox.drafts.setNewMessage(InboxNewMessageDraft(seat: "Engine", subject: "Subject", text: "Ready"))
         model.inbox.newMessage()
-        try #require(await InboxKeyboardTests.until { InboxKeyboardTests.find(NSTextView.self, in: view) != nil })
-        let editor = try #require(InboxKeyboardTests.find(NSTextView.self, in: view))
+        try #require(await InboxKeyboardTests.until { InboxKeyboardTests.editor(in: view) != nil })
+        let editor = try #require(InboxKeyboardTests.editor(in: view))
         await Self.tab(monitor, window)
         try #require(await InboxKeyboardTests.until { (window.firstResponder as? NSTextView)?.isFieldEditor == true })
         await Self.press(monitor, window, "\r", keyCode: NavKeyPress.returnKeyCode)

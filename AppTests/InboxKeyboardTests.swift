@@ -69,6 +69,13 @@ import Testing
         return nil
     }
 
+    /// The reply or new message box: the editable text view. The reader's message text is in read-only ones.
+    static func editor(in view: NSView) -> NSTextView? {
+        if let text = view as? NSTextView, text.isEditable { return text }
+        for sub in view.subviews { if let match = editor(in: sub) { return match } }
+        return nil
+    }
+
     /// A card, then the new message form in the same window, as one goes from the other in use.
     @Test func cardThenNewMessageWalkEveryControl() async throws {
         try await card()
@@ -82,7 +89,7 @@ import Testing
         model.inbox.drafts.setNewMessage(InboxNewMessageDraft())
         let (window, view) = await Self.show(InboxWriteView().environment(model))
         defer { window.contentView = nil }
-        let editor = try #require(Self.find(NSTextView.self, in: view))
+        let editor = try #require(Self.editor(in: view))
         func inSubject() -> Bool { (window.firstResponder as? NSTextView)?.isFieldEditor == true }
         // The form opens in To, which the hosting view draws.
         #expect(await Self.until { window.firstResponder === view })
@@ -123,7 +130,7 @@ import Testing
         await model.inbox.select("w-7", client: InboxClient(transport: plugin))
         let (window, view) = await Self.show(InboxView(model: model).environment(model))
         defer { window.contentView = nil }
-        let editor = try #require(Self.find(NSTextView.self, in: view))
+        let editor = try #require(Self.editor(in: view))
 
         // From the text box, where r puts the keyboard, Shift+Tab goes back through answers 3, 2 and 1, which the
         // hosting view draws, and Tab comes forward through them to the text box.
