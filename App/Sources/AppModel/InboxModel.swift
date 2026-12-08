@@ -304,6 +304,8 @@ final class InboxModel {
     private(set) var openAnswers: [String: InboxOption] = [:]
     /// Unsent text, kept across switching, leaving the inbox and relaunching.
     let drafts: InboxDrafts
+    /// The files opened from messages, in the panel beside the inbox on the Mac.
+    let files = InboxFiles()
     /// The index lists Archive instead of the inbox.
     var showDone = false
     /// Which of Archive's conversations the Archive list shows.

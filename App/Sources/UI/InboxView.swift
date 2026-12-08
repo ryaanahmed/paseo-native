@@ -13,12 +13,24 @@ struct InboxView: View {
         _links = State(initialValue: InboxLinks(model: model))
     }
 
+    /// The file panel's width, while the inbox is shown.
+    @State private var panelWidth: Double = 520
+
     var body: some View {
-        page
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(Theme.surface0)
-            .environment(\.openURL, links.action)
-            .task { await model.followInboxGroups() }
+        HStack(spacing: 0) {
+            page
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            // A file link in a message opens here, beside the conversation, which stays where it is.
+            if model.inbox.files.isOpen {
+                PaneResizeHandle(width: $panelWidth, range: 320...960, column: .trailing) {}
+                InboxFilePanel(files: model.inbox.files)
+                    .frame(width: panelWidth)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Theme.surface0)
+        .environment(\.openURL, links.action)
+        .task { await model.followInboxGroups() }
     }
 
     /// The index, or what it opened in its place.
@@ -62,6 +74,65 @@ private struct InboxBackBar: View {
         }
         .frame(height: 34)
         .modifier(InboxColumn())
+    }
+}
+
+// MARK: File panel
+
+/// The files opened from messages: a tab per file over the file view a workspace's file tab shows.
+private struct InboxFilePanel: View {
+    let files: InboxFiles
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        VStack(spacing: 0) {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 4) {
+                    ForEach(files.tabs) { tab in
+                        InboxFileTabChip(tab: tab, selected: tab == files.selected, files: files)
+                    }
+                }
+                .padding(.horizontal, 8)
+            }
+            .frame(height: 34)
+            PaneDivider(.horizontal)
+            if let tab = files.selected, let host = model.host(tab.serverId) {
+                let line = files.lines[tab]
+                FileViewer(host: host, cwd: (tab.path as NSString).deletingLastPathComponent,
+                           path: (tab.path as NSString).lastPathComponent, line: line)
+                    // A link opened again reads the file again and returns to its line.
+                    .id(tab.id + ":" + String(line ?? 0) + ":" + String(files.opens))
+            } else {
+                Spacer()
+            }
+        }
+        .frame(maxHeight: .infinity)
+        .background(Theme.surface0)
+    }
+}
+
+private struct InboxFileTabChip: View {
+    let tab: InboxFiles.Tab
+    let selected: Bool
+    let files: InboxFiles
+
+    var body: some View {
+        HStack(spacing: 4) {
+            Button { files.select(tab) } label: {
+                Label { Text(verbatim: tab.name) } icon: { Image(systemName: "doc.text") }
+                    .font(.ui(size: 12)).lineLimit(1)
+            }
+            .buttonStyle(.plain)
+            .help(tab.path)
+            Button { files.close(tab) } label: {
+                Image(systemName: "xmark").font(.ui(size: 9, weight: .semibold))
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(Theme.muted)
+            .help("关闭标签")
+        }
+        .padding(.horizontal, 8).padding(.vertical, 4)
+        .background(selected ? Theme.surface2 : Color.clear, in: RoundedRectangle(cornerRadius: 6))
     }
 }
 
