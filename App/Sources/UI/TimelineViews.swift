@@ -33,6 +33,9 @@ indirect enum DisplayItem: Identifiable {
     /// thought shows on its own, opened (official: presentation groups reasoning only while Expand thinking is off).
     static func build(_ rows: [TimelineRow], lastTurnActive: Bool, collapse: Bool = true,
                       separateReasoning: Bool = false, hasOlder: Bool = false) -> [DisplayItem] {
+        #if DEBUG
+        if Thread.isMainThread { MainActor.assumeIsolated { TimelineScrollMetrics.active?.count("buildRows", rows.count) } }
+        #endif
         let rows = dropReadImageEchoes(rows)
         // Split into turns: each user message starts one.
         var turns: [[TimelineRow]] = []

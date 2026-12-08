@@ -14,6 +14,8 @@ struct ProviderSubagentTab: View {
     /// Made once, so the environment's link actions keep their identity between passes.
     @State private var links: SubagentLinks
     @State private var loadingOlder = false
+    /// The subagent's display items, updated from the turns that changed rather than built from every row.
+    @State private var display = DisplayItemCache()
     @AppStorage("autoExpandReasoning", store: AppDefaults.store) private var autoExpandReasoning = true
 
     init(host: HostStore, workspace: Workspace?, parentAgentId: String, subagentId: String) {
@@ -95,8 +97,8 @@ struct ProviderSubagentTab: View {
                     ContentUnavailableView("没有内容", systemImage: "bubble.left")
                         .frame(maxWidth: .infinity).padding(.top, 60)
                 }
-                ForEach(DisplayItem.build(timeline?.rows ?? [], lastTurnActive: running, collapse: false,
-                                          separateReasoning: autoExpandReasoning)) { item in
+                ForEach(display.items(timeline, lastTurnActive: running, collapse: false,
+                                      separateReasoning: autoExpandReasoning)) { item in
                     TimelineItemView(item: item).padding(4)
                 }
                 .environment(\.sentImages, host.sentImages)
