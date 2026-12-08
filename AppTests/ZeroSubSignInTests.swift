@@ -3,7 +3,7 @@ import Testing
 @testable import PaseoKit
 @testable import PaseoUI
 
-/// A stand-in for the ZeroSub plugin's sign-in calls: records each call and answers from a table. A method it has no
+/// A stand-in for the ZeroSub plugin: records each call and answers from a table. A method it has no
 /// answer for fails, so a test that reaches any other plugin method fails too.
 actor FakeZeroSubPlugin: ZeroSubTransport {
     struct Call: Equatable {
@@ -14,8 +14,8 @@ actor FakeZeroSubPlugin: ZeroSubTransport {
     private(set) var calls: [Call] = []
     private var outputs: [String: JSONValue]
     private var errors: [String: any Error] = [:]
-    private var holdingStarts = false
-    private var heldStart: CheckedContinuation<Void, Never>?
+    private var heldMethod: String?
+    private var heldCall: CheckedContinuation<Void, Never>?
 
     init(_ outputs: [String: JSONValue]) { self.outputs = outputs }
 
@@ -24,21 +24,22 @@ actor FakeZeroSubPlugin: ZeroSubTransport {
 
     func fail(_ method: String, with error: (any Error)?) { errors[method] = error }
 
-    /// Holds each start call until `releaseStart()`, like a daemon still launching the provider's tool.
-    func holdStarts() { holdingStarts = true }
+    /// Holds calls of this method until `release()`, like a daemon still launching the provider's tool or still
+    /// reopening agents.
+    func hold(_ method: String) { heldMethod = method }
 
-    func releaseStart() {
-        holdingStarts = false
-        heldStart?.resume()
-        heldStart = nil
+    func release() {
+        heldMethod = nil
+        heldCall?.resume()
+        heldCall = nil
     }
 
     var methods: [String] { calls.map(\.method) }
 
     func invoke(_ method: String, _ input: [String: JSONValue], timeout: Duration) async throws -> JSONValue {
         calls.append(Call(method: method, input: input))
-        if method == ZeroSubPlugin.Method.loginStart, holdingStarts {
-            await withCheckedContinuation { heldStart = $0 }
+        if method == heldMethod {
+            await withCheckedContinuation { heldCall = $0 }
         }
         if let error = errors[method] { throw error }
         guard let output = outputs[method] else { throw HostStore.ActionError.rejected("no method " + method) }
@@ -382,14 +383,14 @@ enum ZeroSubFixture {
             ZeroSubPlugin.Method.loginStart: ZeroSubFixture.login("l1", step: "starting"),
             ZeroSubPlugin.Method.loginCancel: .null,
         ])
-        await plugin.holdStarts()
+        await plugin.hold(ZeroSubPlugin.Method.loginStart)
         let model = makeModel(plugin)
         let starting = Task { await model.start(accountId: "claude-a1", provider: .claude) }
         await waitFor(ZeroSubPlugin.Method.loginStart, in: plugin)
 
         await model.cancel()
         #expect(model.signIn == nil)
-        await plugin.releaseStart()
+        await plugin.release()
         await starting.value
         await waitFor(ZeroSubPlugin.Method.loginCancel, in: plugin)
 
