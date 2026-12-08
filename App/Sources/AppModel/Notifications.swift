@@ -1,14 +1,48 @@
-// Local notifications for agent attention (finished / needs permission / error).
+// Local notifications for agent attention (finished / needs permission / error), and on iOS for the inbox.
 // daemon 的 shouldNotify 统一选择接收端，客户端不绕过跨设备通知决策。
 
 import Foundation
 import PaseoKit
 import UserNotifications
 
+/// What a notification is about, carried in its `userInfo` under `kind`.
+enum NotificationKind: String {
+    /// A session finished, needs approval or failed.
+    case session
+    /// A new message or card for him in the inbox.
+    case inbox
+    /// Something done from a notification's button went wrong.
+    case actionFailure
+    /// The Settings button that shows what a notification looks like.
+    case test
+}
+
+/// Which notifications the app shows. iOS shows only the inbox's; the Mac shows every kind.
+enum NotificationFilter {
+    static func shows(_ kind: NotificationKind, onIOS: Bool) -> Bool {
+        !onIOS || kind == .inbox
+    }
+
+    static func shows(_ kind: NotificationKind) -> Bool {
+        #if os(iOS)
+        shows(kind, onIOS: true)
+        #else
+        shows(kind, onIOS: false)
+        #endif
+    }
+
+    /// A delivered notification's kind. One without a kind is a session's, as every notification was before kinds.
+    static func kind(of userInfo: [AnyHashable: Any]) -> NotificationKind {
+        (userInfo["kind"] as? String).flatMap(NotificationKind.init(rawValue:)) ?? .session
+    }
+}
+
 @MainActor
 final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
     static let shared = NotificationManager()
     var onOpen: ((AgentRef) -> Void)?
+    /// A tap on an inbox notification, with the conversation's id.
+    var onOpenInbox: ((String) -> Void)?
     /// A button or the reply field of a notification; the app may be in the background.
     /// 做完（或失败）才返回：App 可能是被通知按钮从后台唤醒的，要等批准真正发到机器再让系统挂起。
     var onAction: ((AgentRef, NotificationAction) async -> Void)?
@@ -59,8 +93,18 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
         var info: [String: Any] = ["serverId": e.serverId, "agentId": e.agentId]
         if let requestId { info["requestId"] = requestId }
         content.userInfo = info
-        let request = UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil)
-        UNUserNotificationCenter.current().add(request)
+        deliver(content, kind: .session)
+    }
+
+    /// A new message or card for him. A later one in the same conversation replaces it.
+    func postInbox(_ conversation: InboxConversation) {
+        let content = UNMutableNotificationContent()
+        content.title = conversation.seat.isEmpty ? conversation.subject : conversation.seat + " · " + conversation.subject
+        content.body = conversation.snippet
+        content.sound = AppDefaults.store.object(forKey: "notifications.sound") as? Bool ?? true ? .default : nil
+        content.threadIdentifier = "inbox"
+        content.userInfo = ["inboxConversation": conversation.id]
+        deliver(content, kind: .inbox, identifier: "inbox:" + conversation.id)
     }
 
     /// Something done from a notification went wrong; say so instead of failing silently.
@@ -70,7 +114,7 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
         content.body = body
         content.threadIdentifier = ref.serverId + ":" + ref.agentId
         content.userInfo = ["serverId": ref.serverId, "agentId": ref.agentId]
-        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil))
+        deliver(content, kind: .actionFailure)
     }
 
     func test() {
@@ -78,7 +122,14 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
         content.title = String(localized: "测试通知", bundle: AppBuild.resources)
         content.body = String(localized: "会话完成、需要批准或出错时会这样提醒你。", bundle: AppBuild.resources)
         content.sound = AppDefaults.store.object(forKey: "notifications.sound") as? Bool ?? true ? .default : nil
-        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil))
+        deliver(content, kind: .test)
+    }
+
+    /// Every notification the app posts goes through here, so the filter decides each one.
+    private func deliver(_ content: UNMutableNotificationContent, kind: NotificationKind, identifier: String = UUID().uuidString) {
+        guard NotificationFilter.shows(kind) else { return }
+        content.userInfo["kind"] = kind.rawValue
+        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: identifier, content: content, trigger: nil))
     }
 
     func permissionLabel() async -> String {
@@ -95,11 +146,17 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
                                             withCompletionHandler completionHandler: @escaping @Sendable () -> Void) {
         let info = response.notification.request.content.userInfo
         let s = info["serverId"] as? String, a = info["agentId"] as? String
+        let inboxConversation = info["inboxConversation"] as? String
         let requestId = info["requestId"] as? String
         let text = (response as? UNTextInputNotificationResponse)?.userText.trimmingCharacters(in: .whitespacesAndNewlines)
         let action = response.actionIdentifier
         Task { @MainActor in
             if action == UNNotificationDismissActionIdentifier {
+                completionHandler()
+                return
+            }
+            if let inboxConversation {
+                self.onOpenInbox?(inboxConversation)
                 completionHandler()
                 return
             }
@@ -119,6 +176,9 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
 
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
                                             withCompletionHandler completionHandler: @escaping @Sendable (UNNotificationPresentationOptions) -> Void) {
-        completionHandler([.banner, .sound])
+        // The app posts only what the filter allows; this also keeps anything delivered from elsewhere off an iPhone
+        // screen while the app is in front.
+        let shows = NotificationFilter.shows(NotificationFilter.kind(of: notification.request.content.userInfo))
+        completionHandler(shows ? [.banner, .sound] : [])
     }
 }

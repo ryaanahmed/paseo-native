@@ -4,7 +4,8 @@ import UIKit
 @testable import PaseoKit
 @testable import PaseoUI
 
-/// The phone at launch: the first screen is the inbox, which keeps its place when the list arrives.
+/// The phone at launch: the first screen is the inbox, which keeps its place when the list arrives, and the only
+/// notifications it shows are the inbox's.
 @Suite(.serialized) @MainActor struct MobileLaunchTests {
     @Test func theFirstScreenIsTheInboxBeforeAndAfterItsListArrives() async throws {
         let model = AppModel()
@@ -27,6 +28,13 @@ import UIKit
         #expect(model.inboxPage == .inbox)
         try await waitForLayout(controller.view) { self.containsScrollView(controller.view) }
         #expect(Self.inboxTitles.contains(navigationTitle(in: controller.view) ?? ""))
+    }
+
+    @Test func onlyTheInboxNotifies() {
+        #expect(NotificationFilter.shows(.inbox))
+        #expect(!NotificationFilter.shows(.session))
+        #expect(!NotificationFilter.shows(.actionFailure))
+        #expect(!NotificationFilter.shows(.test))
     }
 
     /// The inbox's title in the source language and in the language the tests run in.

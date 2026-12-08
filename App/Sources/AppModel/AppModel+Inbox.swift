@@ -167,10 +167,17 @@ extension AppModel {
         let client = target.flatMap { host($0) }.flatMap { try? $0.inboxClient() }
         let previousHost = inbox.hostId
         let remembered = inbox.rememberedHostId
+        #if os(iOS)
+        // The first list from a host is what he has already seen; later ones can bring something new.
+        let previousList = previousHost != nil && previousHost == target ? inbox.list : nil
+        #endif
         await inbox.refresh(target: target, client: client)
         // The seats read from the inbox's host: a host found or lost starts or clears them now.
         if inbox.hostId != previousHost { seats.wake.wake() }
         if inbox.rememberedHostId != remembered { AppDefaults.store.set(inbox.rememberedHostId, forKey: Self.inboxHostKey) }
+        #if os(iOS)
+        if let previousList { notifyNewInboxMessages(InboxModel.newlyWaiting(inbox.list, since: previousList)) }
+        #endif
     }
 
     /// At launch, the remembered host once it is connected, read without waiting a round trip for its plugin
@@ -192,6 +199,22 @@ extension AppModel {
         case .idle, .connecting, .connected: break
         case .waiting, .offline, .paused, .failed: inbox.stopAwaitingFirstList()
         }
+    }
+
+    #if os(iOS)
+    /// The phone's only notifications: a new message or card for him. None while he is looking at the inbox.
+    private func notifyNewInboxMessages(_ conversations: [InboxConversation]) {
+        guard !conversations.isEmpty, !(appActive && destination == .inbox) else { return }
+        for conversation in conversations { NotificationManager.shared.postInbox(conversation) }
+    }
+    #endif
+
+    /// A tap on an inbox notification: the inbox in front with that conversation open.
+    func openInboxNotification(_ id: String) {
+        destination = .inbox
+        revealDetail += 1
+        let client = inboxClient()
+        Task { await inbox.select(id, client: client) }
     }
 
     /// The main window's `.task` holds this for the window's life. Every main window shares one loop.

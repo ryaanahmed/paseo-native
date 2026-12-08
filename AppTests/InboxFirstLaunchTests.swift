@@ -143,3 +143,46 @@ import Testing
         #expect(model.sidebar.groups.first?.holdsSeats == true)
     }
 }
+
+/// Which notifications show, and which inbox changes are new to him.
+@MainActor @Suite struct InboxNotificationTests {
+    @Test func iOSShowsOnlyTheInboxAndTheMacShowsEverything() {
+        let kinds: [NotificationKind] = [.session, .inbox, .actionFailure, .test]
+        #expect(kinds.filter { NotificationFilter.shows($0, onIOS: true) } == [.inbox])
+        #expect(kinds.allSatisfy { NotificationFilter.shows($0, onIOS: false) })
+        // This suite runs on the Mac, whose notifications are as they were.
+        #expect(kinds.allSatisfy { NotificationFilter.shows($0) })
+        #expect(NotificationFilter.kind(of: ["kind": "inbox"]) == .inbox)
+        // A notification from before kinds existed, or from elsewhere, counts as a session's.
+        #expect(NotificationFilter.kind(of: ["serverId": "s", "agentId": "a"]) == .session)
+        #expect(NotificationFilter.kind(of: ["kind": "unknown"]) == .session)
+    }
+
+    @Test func aNewMessageOrCardForHimIsNewAndNothingElseIs() {
+        func list(_ conversations: [InboxConversation]) -> InboxList { InboxList(conversations: conversations) }
+        func card(to: String, updated: String = "2026-12-03T14:16:00Z") -> InboxConversation {
+            InboxConversation(.object(["id": .string("card-" + to), "kind": "card", "subject": "Pick", "seat": "App",
+                                       "state": "waiting_on_you", "to": .string(to), "updatedAt": .string(updated)]))!
+        }
+        let seen = InboxModelTests.conversation("seen", "waiting_on_you")
+        let previous = list([seen, InboxModelTests.conversation("answered", "waiting_on_seat"),
+                             InboxModelTests.conversation("closed", "closed"), card(to: "ryaan")])
+
+        // Nothing changed: nothing is new.
+        #expect(InboxModel.newlyWaiting(previous, since: previous).isEmpty)
+
+        let fresh = list([
+            seen,
+            // A seat replied to mail he had answered.
+            InboxModelTests.conversation("answered", "waiting_on_you", updated: "2026-12-03T15:00:00Z"),
+            InboxModelTests.conversation("closed", "closed", updated: "2026-12-03T15:00:00Z"),
+            // A second message in a card already waiting on him.
+            card(to: "ryaan", updated: "2026-12-03T15:01:00Z"),
+            card(to: "hanley"),
+            card(to: "both"),
+            InboxModelTests.conversation("new-mail", "waiting_on_you"),
+            InboxModelTests.conversation("new-to-seat", "waiting_on_seat"),
+        ])
+        #expect(InboxModel.newlyWaiting(fresh, since: previous).map(\.id) == ["answered", "card-ryaan", "card-both", "new-mail"])
+    }
+}

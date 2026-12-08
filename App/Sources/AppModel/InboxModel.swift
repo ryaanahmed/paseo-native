@@ -395,6 +395,17 @@ final class InboxModel {
         }
     }
 
+    /// The conversations in `fresh` that wait on him and did not in `previous`, or that changed since: a new message
+    /// or card for him. One he has seen and that has not changed is not new again.
+    static func newlyWaiting(_ fresh: InboxList, since previous: InboxList) -> [InboxConversation] {
+        let before = Dictionary(previous.conversations.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        return fresh.conversations.filter { conversation in
+            guard conversation.isWaitingOnOwner else { return false }
+            guard let old = before[conversation.id], old.isWaitingOnOwner else { return true }
+            return old.updatedAt != conversation.updatedAt
+        }
+    }
+
     private func clear() {
         hostId = nil
         list = InboxList()

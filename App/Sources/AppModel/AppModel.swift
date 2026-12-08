@@ -1533,6 +1533,7 @@ final class AppModel {
         #endif
         NotificationManager.shared.setUp()
         NotificationManager.shared.onOpen = { [weak self] ref in self?.open(ref) }
+        NotificationManager.shared.onOpenInbox = { [weak self] id in self?.openInboxNotification(id) }
         NotificationManager.shared.onAction = { [weak self] ref, action in await self?.handleNotification(action, ref: ref) }
         await loadSavedHosts()
         hosts.forEach {

@@ -711,17 +711,21 @@ struct PreferencesView: View {
                     Text("「折叠做完的回合」只留下你的消息和最后的回复，中间的思考和操作收成一行「用时 …」，点开可看；看过的图片仍显示缩略图。")
                 }
                 Section("通知") {
+                    // iOS notifies only for the inbox, so the session switch and the test, which shows a session's
+                    // notification, are the Mac's.
+                    #if os(macOS)
                     Toggle("会话完成、需要批准或出错时通知我", isOn: $notifications)
                     Toggle("通知时播放声音", isOn: $notificationSound).disabled(!notifications)
-                    #if os(macOS)
                     Toggle("Dock 图标显示待处理的会话数", isOn: $dockBadge)
                     Toggle("在菜单栏显示会话状态", isOn: $menuBarExtra)
+                    #else
+                    Toggle("通知时播放声音", isOn: $notificationSound)
                     #endif
                     HStack {
                         Text("系统通知权限：\(permission)").foregroundStyle(Theme.muted)
                         Spacer()
-                        Button("发送测试通知") { NotificationManager.shared.test() }
                         #if os(macOS)
+                        Button("发送测试通知") { NotificationManager.shared.test() }
                         Button("打开系统设置") {
                             if let u = URL(string: "x-apple.systempreferences:com.apple.Notifications-Settings.extension") { NSWorkspace.shared.open(u) }
                         }
