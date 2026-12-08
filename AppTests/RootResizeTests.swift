@@ -7,7 +7,21 @@ import Testing
 
 @Suite(.serialized) @MainActor struct RootResizeTests {
     enum Page: String, CaseIterable {
-        case session, workspaceSession, inboxIndex, inboxReader
+        case session, workspaceSession, inboxIndex, inboxReader, inboxLongReader
+    }
+
+    /// A message of a 200-message conversation: the switching tests' mix of reports with lists and a code block,
+    /// short notes and paragraphs, with a longer code block in every seventh and a table in every twenty-fifth.
+    static func longMessage(_ i: Int) -> JSONValue {
+        guard case .object(var message) = InboxSwitchingTests.message("long", i) else { return .null }
+        var text = message["text"]?.stringValue ?? ""
+        if i % 7 == 0 {
+            let body = (1...30).map { "    let step\($0) = reader.measure(row: \($0), width: column.width) // keeps the cached size" }
+            text += "\n\n```swift\nfunc layOut(_ reader: Reader) {\n" + body.joined(separator: "\n") + "\n}\n```"
+        }
+        if i % 25 == 0 { text += "\n\n" + studyTable(columns: 4, rows: 8) }
+        message["text"] = .string(text)
+        return .object(message)
     }
 
     @Test(arguments: Page.allCases) func resizeRoot(page: Page) async throws {
@@ -32,11 +46,12 @@ import Testing
             seedTimeline(for: session.id, in: host, reply: reply, prose: prose)
             model.open(ref)
             try #require((model.currentWorkspace != nil) == (page == .workspaceSession))
-        case .inboxIndex, .inboxReader:
+        case .inboxIndex, .inboxReader, .inboxLongReader:
             var reader = InboxNavigationTests.conversation(readerID, "waiting_on_you", "12:00")
             reader.messages = (0..<19).map { i in
                 ["id": .string("resize-message-\(i)"), "from": "Engine", "text": .string(reply)]
             }
+            if page == .inboxLongReader { reader.messages = (1...200).map(Self.longMessage) }
             let plugin = IndexInboxPlugin([reader] + (0..<18).map {
                 InboxNavigationTests.conversation("resize-\($0)", "waiting_on_you", "11:00", snippet: prose)
             })
@@ -88,6 +103,12 @@ import Testing
         case .inboxReader:
             try #require(await mount.until { InboxRowProbe.frames["resize-message-18"] != nil })
             try #require(model.inbox.open?.messages.count == 19)
+        case .inboxLongReader:
+            // Opening the conversation from the index, in the live window: the longest the main thread is held
+            // and the time until the newest message is placed.
+            try #require(await mount.until { model.inboxGroups.index.rows.count == 19 })
+            try await mount.open(readerID, newest: "long-m-200", model: model)
+            try #require(model.inbox.open?.messages.count == 200)
         }
         try await mount.sweep()
         // The sweep resized the window that was set; nothing replaced it while it ran.
@@ -147,10 +168,15 @@ import Testing
     private let watchdog = MainThreadWatchdog(limit: .seconds(1))
     /// The longest a step may hold the main thread. The inbox reader measures each message's text once per width,
     /// across the cores, and draws only the lines on screen, so its steps hold it about as long as the session's.
+    /// A 200-message conversation lays out every message in a bubble at each new width, about 650 ms on the
+    /// test Mac when opened or resized.
     private let limit: Duration
     private let clock = SuspendingClock()
     private var longestHold: Duration = .zero
     private var longestHoldCPU: Double = 0
+    /// The inbox reader's own text work (building, measuring, laying out) during the longest step.
+    private var longestHoldText: Duration = .zero
+    private var longestHoldTextParts = ""
     private var longestStep = ""
     private var mostComposerProposals = 0
     private var mostComposerLayouts = 0
@@ -158,7 +184,7 @@ import Testing
 
     init(model: AppModel, page: RootResizeTests.Page) {
         self.page = page
-        limit = page == .inboxReader ? .milliseconds(300) : .seconds(1)
+        limit = page == .inboxReader ? .milliseconds(300) : page == .inboxLongReader ? .milliseconds(800) : .seconds(1)
         let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         recorder = StallRecorder(directory: directory, tick: .milliseconds(25), heartbeatInterval: .milliseconds(25),
                                  reportTimes: [.seconds(1), .seconds(5), .seconds(10), .seconds(20), .seconds(30)])
@@ -190,6 +216,10 @@ import Testing
         let composerBefore = ComposerTextMeasurement.calls
         let layoutsBefore = ComposerTextMeasurement.layouts
         let cpu = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)
+        let textBefore = InboxTextSizes.mainTime
+        let buildBefore = InboxTextSizes.buildTime
+        let widthsBefore = InboxTextSizes.widths
+        let laidOutBefore = InboxTextSizes.laidOut
         // Start the watchdog's interval at this main-thread turn, alongside the direct measurement.
         watchdog.enter("\(page.rawValue) \(step)")
         let start = clock.now
@@ -207,6 +237,9 @@ import Testing
         if hold > longestHold {
             longestHold = hold
             longestHoldCPU = Double(clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) - cpu) / 1_000_000
+            longestHoldText = InboxTextSizes.mainTime - textBefore
+            longestHoldTextParts = "\(InboxTextSizes.buildTime - buildBefore) building, "
+                + "\(InboxTextSizes.widths - widthsBefore) new widths, \(InboxTextSizes.laidOut - laidOutBefore) layouts"
             longestStep = step
         }
     }
@@ -218,6 +251,28 @@ import Testing
             if ready() { return true }
         }
         return false
+    }
+
+    /// Opens a conversation from the index as a click on its row does, and reports the longest hold of the main
+    /// thread from the click until the newest message is placed, and how long that took.
+    func open(_ id: String, newest: String, model: AppModel) async throws {
+        let setupStalls = watchdog.takeStalls()
+        if !setupStalls.isEmpty { print("RESIZE \(page.rawValue) setup \(setupStalls)") }
+        InboxRowProbe.frames = [:]
+        longestHold = .zero
+        InboxTextSizes.built = 0
+        watchdog.enter("\(page) open")
+        let start = clock.now
+        let client = model.inboxClient()
+        let selecting = Task { await model.inbox.select(id, client: client) }
+        try #require(await until { InboxRowProbe.frames[newest] != nil })
+        let placed = start.duration(to: clock.now)
+        await selecting.value
+        print("RESIZE \(page.rawValue) open: newest placed after \(placed), peak \(longestHold) at \(longestStep), "
+              + "step CPU \(longestHoldCPU) ms, reader text \(longestHoldText) in that step (\(longestHoldTextParts)), "
+              + "\(InboxTextSizes.built) documents built")
+        #expect(longestHold <= limit, "\(page.rawValue) open at \(longestStep): \(longestHold)")
+        watchdog.expectNoStall()
     }
 
     private func resize(_ width: CGFloat, _ height: CGFloat) async throws {
@@ -314,7 +369,8 @@ import Testing
         mostComposerProposals = 0
         mostComposerLayouts = 0
         defer {
-            print("RESIZE \(page.rawValue) peak \(longestHold) at \(longestStep), step CPU \(longestHoldCPU) ms")
+            print("RESIZE \(page.rawValue) peak \(longestHold) at \(longestStep), step CPU \(longestHoldCPU) ms, "
+                  + "reader text \(longestHoldText) in that step (\(longestHoldTextParts))")
             watchdog.expectNoStall()
         }
         watchdog.enter("\(page) width and height sweep")

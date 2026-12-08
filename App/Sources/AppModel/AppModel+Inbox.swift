@@ -263,18 +263,30 @@ extension AppModel {
         return true
     }
 
-    /// Opens a file named in the open conversation as a file tab on the inbox's host, as a session's file link does:
-    /// `~/` is the host's home and a relative path is taken from the seat session's directory. The tab opens in the
-    /// seat's workspace, else in the workspace whose directory holds the file, else in the first seat's workspace
-    /// on the host. A file that is not there opens the file tab's own failure. Only a host with no workspace to
-    /// open it in shows a failure here.
-    func openInboxFile(path raw: String, line: Int?) {
-        guard let host = inboxHost, let conversation = inbox.open else { return }
+    /// The absolute path a file named in the open conversation stands for on the inbox's host, as a session's file
+    /// link resolves one: `~/` is the host's home and a relative path is taken from the seat session's directory. A
+    /// relative path stays relative when the seat's session is not on the host. The seat's session comes with it.
+    func inboxFileTarget(_ raw: String) -> (host: HostStore, path: String, seat: Agent?)? {
+        guard let host = inboxHost, let conversation = inbox.open else { return nil }
         let seatId = conversation.seatAgentId ?? inbox.list.seats.first { $0.name == conversation.seat }?.agentId
         let seat = seatId.flatMap { host.agents[$0] }
         var path = raw
         if path.hasPrefix("~/"), let home = host.homeDirectory { path = home + path.dropFirst(1) }
-        path = (inboxAbsolutePath(path, base: seat?.cwd) as NSString).standardizingPath
+        path = inboxAbsolutePath(path, base: seat?.cwd)
+        if path.hasPrefix("/") { path = (path as NSString).standardizingPath }
+        return (host, path, seat)
+    }
+
+    /// Opens a file named in the open conversation. On the Mac it shows in the file panel beside the inbox, and the
+    /// conversation stays where it is; a path that names no file on the host shows the panel's own failure.
+    /// Elsewhere it opens as a file tab of a workspace: the seat's, else the one whose directory holds the file,
+    /// else the first seat's on the host; only a host with no workspace to open it in shows a failure here.
+    func openInboxFile(path raw: String, line: Int?) {
+        guard let target = inboxFileTarget(raw) else { return }
+        #if os(macOS)
+        inbox.files.open(target.path, line: line, serverId: target.host.id)
+        #else
+        let (host, path, seat) = target
         let anySeat = inbox.list.seats.lazy.compactMap { $0.agentId.flatMap { host.agents[$0]?.workspaceId } }.first
         let workspaceId = seat?.workspaceId ?? host.workspaces.values
             .filter { path.hasPrefix($0.directory.hasSuffix("/") ? $0.directory : $0.directory + "/") }
@@ -284,5 +296,6 @@ extension AppModel {
             return
         }
         openFile(path, line: line, in: WorkspaceRef(serverId: host.id, workspaceId: workspaceId))
+        #endif
     }
 }
