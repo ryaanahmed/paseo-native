@@ -93,17 +93,27 @@ public enum ZeroSubResetAdvice: Equatable, Sendable {
 }
 
 extension ZeroSubUsage.Account {
-    public var fiveHourWindow: ZeroSubUsage.Window? {
-        windows.first { $0.id == "five_hour" || ($0.id == "primary" && $0.label == "5-hour") }
+    /// The windows that describe usage at `now`. A signed-out account is not read, so the windows the plugin
+    /// still sends for it are an old reading of unknown age; a window whose reset time has passed has rolled
+    /// over and its percentage no longer applies. Every reader of usage goes through this.
+    public func currentWindows(now: Date) -> [ZeroSubUsage.Window] {
+        guard status != .signedOut else { return [] }
+        return windows.filter { $0.resetsAt.map { $0 > now } ?? true }
     }
 
-    public var weeklyWindow: ZeroSubUsage.Window? {
-        windows.first { $0.id == "seven_day" || (["primary", "secondary"].contains($0.id) && $0.label == "Weekly") }
+    public func fiveHourWindow(now: Date) -> ZeroSubUsage.Window? {
+        currentWindows(now: now).first { $0.id == "five_hour" || ($0.id == "primary" && $0.label == "5-hour") }
+    }
+
+    public func weeklyWindow(now: Date) -> ZeroSubUsage.Window? {
+        currentWindows(now: now).first {
+            $0.id == "seven_day" || (["primary", "secondary"].contains($0.id) && $0.label == "Weekly")
+        }
     }
 
     /// The weekly quota that only Fable draws on, when the provider reports one.
-    public var fableWindow: ZeroSubUsage.Window? {
-        windows.first { $0.id == "seven_day_overage_included" || isScopedWindow($0.id, model: "fable") }
+    public func fableWindow(now: Date) -> ZeroSubUsage.Window? {
+        currentWindows(now: now).first { $0.id == "seven_day_overage_included" || isScopedWindow($0.id, model: "fable") }
     }
 
     fileprivate var isAvailable: Bool { status == .ready || status == .limited }
@@ -116,6 +126,8 @@ extension ZeroSubUsage.Account {
     }
 
     fileprivate func capacity(for pool: ZeroSubUsagePool, now: Date) -> AccountCapacity {
+        let windows = currentWindows(now: now)
+
         // Shared caps still apply when the provider supplies a narrower model window.
         let scoped = windows.filter { window in
             switch pool {
@@ -127,25 +139,24 @@ extension ZeroSubUsage.Account {
                 false
             }
         }
-        let relevant: [ZeroSubUsage.Window]
+        let active: [ZeroSubUsage.Window]
         if pool == .codex {
-            relevant = windows
+            active = windows
         } else {
             let shared = windows.filter { window in
                 // Unknown scopes do not establish a narrower quota, matching ZeroSub routing.
                 !["fable", "opus", "sonnet", "haiku"].contains { isScopedWindow(window.id, model: $0) }
                     && window.id != "seven_day_overage_included"
             }
-            relevant = shared + scoped
+            active = shared + scoped
         }
-        let active = relevant.filter { $0.resetsAt.map { $0 > now } ?? true }
         let full = active.filter { $0.usedPercent >= 100 }
         let scopedUntil = modelLimits?[pool.rawValue]
         let modelLimit = scopedUntil.flatMap { $0 > now ? $0 : nil }
         let blocked = status == .limited || modelLimit != nil || !full.isEmpty
         let endOfBlock = ([limitedUntil, modelLimit] + full.map(\.resetsAt)).compactMap { $0 }.filter { $0 > now }.max()
-        let measured = !active.isEmpty && active.count == relevant.count &&
-            (pool != .fable || !scoped.isEmpty) && (pool != .opus || weeklyWindow != nil)
+        let measured = !active.isEmpty &&
+            (pool != .fable || !scoped.isEmpty) && (pool != .opus || weeklyWindow(now: now) != nil)
         let percentLeft = measured ? active.map { 100 - $0.usedPercent }.min() : nil
         return AccountCapacity(windows: active, blocked: blocked, limitResets: endOfBlock,
                                percentLeft: blocked ? 0 : percentLeft)
@@ -202,17 +213,19 @@ public func summarizeZeroSubPools(_ usage: ZeroSubUsage, history: ZeroSubUsageHi
 
 public func sortedZeroSubAccounts(_ accounts: [ZeroSubUsage.Account], now: Date) -> [ZeroSubUsage.Account] {
     accounts.sorted { left, right in
+        // A signed-out account's limits are as unknown as its windows, so it sorts with the unusable accounts.
         func priority(_ account: ZeroSubUsage.Account) -> Int {
+            if account.status == .signedOut { return 2 }
             if account.status == .limited || account.modelLimits?.values.contains(where: { $0 > now }) == true
-                || account.windows.contains(where: { $0.usedPercent >= 100 && ($0.resetsAt.map { $0 > now } ?? true) }) {
+                || account.currentWindows(now: now).contains(where: { $0.usedPercent >= 100 }) {
                 return 0
             }
             return account.status == .ready ? 1 : 2
         }
 
         if priority(left) != priority(right) { return priority(left) < priority(right) }
-        let leftUsed = left.windows.map(\.usedPercent).max() ?? -1
-        let rightUsed = right.windows.map(\.usedPercent).max() ?? -1
+        let leftUsed = left.currentWindows(now: now).map(\.usedPercent).max() ?? -1
+        let rightUsed = right.currentWindows(now: now).map(\.usedPercent).max() ?? -1
         return leftUsed == rightUsed ? left.id < right.id : leftUsed > rightUsed
     }
 }
@@ -234,11 +247,11 @@ public func adviseZeroSubReset(_ usage: ZeroSubUsage, pools: [ZeroSubPoolSummary
         let leftAgents = left.liveAgentCount ?? 0
         let rightAgents = right.liveAgentCount ?? 0
         if leftAgents != rightAgents { return leftAgents > rightAgents }
-        let leftUsed = left.weeklyWindow?.usedPercent ?? -1
-        let rightUsed = right.weeklyWindow?.usedPercent ?? -1
+        let leftUsed = left.weeklyWindow(now: now)?.usedPercent ?? -1
+        let rightUsed = right.weeklyWindow(now: now)?.usedPercent ?? -1
         if leftUsed != rightUsed { return leftUsed > rightUsed }
-        let leftReset = left.weeklyWindow?.resetsAt ?? left.limitedUntil ?? .distantPast
-        let rightReset = right.weeklyWindow?.resetsAt ?? right.limitedUntil ?? .distantPast
+        let leftReset = left.weeklyWindow(now: now)?.resetsAt ?? left.limitedUntil ?? .distantPast
+        let rightReset = right.weeklyWindow(now: now)?.resetsAt ?? right.limitedUntil ?? .distantPast
         if leftReset != rightReset { return leftReset > rightReset }
         let leftExpiry = left.resetExpiresAt ?? .distantFuture
         let rightExpiry = right.resetExpiresAt ?? .distantFuture
