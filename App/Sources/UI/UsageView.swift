@@ -156,7 +156,12 @@ private struct ZeroSubUsageSummary: View {
 
                         Text(verbatim: providerName(account.provider))
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(status(account.status))
+                            // A signed-out account draws no usage, so its status is what the row says.
+                            if account.status == .signedOut {
+                                Text(status(account.status)).fontWeight(.medium).foregroundStyle(.orange)
+                            } else {
+                                Text(status(account.status))
+                            }
                             if account.hasFableSpentWithSharedQuota(now: now) {
                                 Text("Fable 已用尽，仍有共享额度")
                                     .font(.ui(.caption))
@@ -168,11 +173,11 @@ private struct ZeroSubUsageSummary: View {
                             }
                             #endif
                         }
-                        usageWindow(account.fiveHourWindow)
-                        usageWindow(account.weeklyWindow)
+                        usageWindow(account.fiveHourWindow(now: now))
+                        usageWindow(account.weeklyWindow(now: now))
                         // Only a Claude account has a Fable quota; another provider's cell says so.
                         if account.provider == .claude {
-                            usageWindow(account.fableWindow)
+                            usageWindow(account.fableWindow(now: now))
                         } else {
                             Text(verbatim: "N/A").font(.ui(.caption)).foregroundStyle(.secondary)
                         }

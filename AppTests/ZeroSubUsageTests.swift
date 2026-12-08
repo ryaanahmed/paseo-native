@@ -101,9 +101,9 @@ extension ZeroSubUsageTests {
         ], family: "claude")
         let with = try #require(result.accounts.first { $0.id == "with" })
         let without = try #require(result.accounts.first { $0.id == "without" })
-        #expect(with.fableWindow?.usedPercent == 80)
-        #expect(with.weeklyWindow?.usedPercent == 50)
-        #expect(without.fableWindow == nil)
+        #expect(with.fableWindow(now: now)?.usedPercent == 80)
+        #expect(with.weeklyWindow(now: now)?.usedPercent == 50)
+        #expect(without.fableWindow(now: now) == nil)
     }
 
     @Test func fableLimitLeavesOpusReadyAndKeepsBankedResets() throws {
@@ -216,5 +216,66 @@ extension ZeroSubUsageTests {
         #expect(pools.first?.percentLeft == nil)
         #expect(pools.first?.projection == .insufficientReadings)
         #expect(adviseZeroSubReset(result, pools: pools, now: now) == .insufficientReadings)
+    }
+
+    @Test func windowWhoseResetHasPassedIsNotUsage() throws {
+        let passed = now.addingTimeInterval(-3_600)
+        let reset = now.addingTimeInterval(3_600)
+        let result = try usage([
+            account("rolled", family: "claude", windows: [
+                window("five_hour", 100, reset: passed, label: "5-hour"), window("seven_day", 40, reset: reset),
+                window("weekly_fable", 100, reset: now, label: "Weekly · Fable"),
+            ], at: now),
+            account("other", family: "claude", windows: [window("seven_day", 50, reset: reset)], at: now),
+        ], family: "claude")
+        let rolled = try #require(result.accounts.first { $0.id == "rolled" })
+        #expect(rolled.currentWindows(now: now).map(\.id) == ["seven_day"])
+        #expect(rolled.fiveHourWindow(now: now) == nil)
+        #expect(rolled.fableWindow(now: now) == nil)
+        #expect(rolled.weeklyWindow(now: now)?.usedPercent == 40)
+        #expect(!rolled.hasFableSpentWithSharedQuota(now: now))
+        // Neither account is full now, so the fuller current weekly window leads.
+        #expect(sortedZeroSubAccounts(result.accounts, now: now).map(\.id) == ["other", "rolled"])
+
+        let pools = summarizeZeroSubPools(result, history: ZeroSubUsageHistory(), now: now)
+        let fable = try #require(pools.first { $0.pool == .fable })
+        let opus = try #require(pools.first { $0.pool == .opus })
+        #expect(fable.ready == 2)
+        #expect(fable.percentLeft == nil)
+        #expect(fable.nextReset == reset)
+        #expect(opus.ready == 2)
+        #expect(opus.percentLeft == 55)
+    }
+
+    @Test func signedOutAccountShowsNoUsageAndSortsLast() throws {
+        // The plugin keeps sending a signed-out account's last reading: here three days old, Fable full,
+        // with a weekly reset still ahead and a model limit it recorded before signing out.
+        let old = now.addingTimeInterval(-3 * 86_400)
+        let reset = now.addingTimeInterval(3_600)
+        let limits: JSONValue = ["fable": ["until": date(reset)]]
+        let result = try usage([
+            account("mail", family: "claude", status: "signed_out", windows: [
+                window("five_hour", 100, reset: reset, label: "5-hour"), window("seven_day", 60, reset: reset),
+                window("weekly_fable", 100, reset: reset, label: "Weekly · Fable"),
+            ], at: old, limits: limits),
+            account("work", family: "claude", windows: [
+                window("seven_day", 30, reset: reset), window("weekly_fable", 20, reset: reset, label: "Weekly · Fable"),
+            ], at: now),
+            account("off", family: "claude", status: "disabled", windows: [window("seven_day", 10, reset: reset)]),
+        ], family: "claude")
+        let mail = try #require(result.accounts.first { $0.id == "mail" })
+        #expect(mail.readAt == old)
+        #expect(mail.currentWindows(now: now).isEmpty)
+        #expect(mail.fiveHourWindow(now: now) == nil)
+        #expect(mail.weeklyWindow(now: now) == nil)
+        #expect(mail.fableWindow(now: now) == nil)
+        #expect(!mail.hasFableSpentWithSharedQuota(now: now))
+        #expect(sortedZeroSubAccounts(result.accounts, now: now).map(\.id) == ["work", "off", "mail"])
+
+        let pools = summarizeZeroSubPools(result, history: ZeroSubUsageHistory(), now: now)
+        let fable = try #require(pools.first { $0.pool == .fable })
+        #expect(fable.ready == 1)
+        #expect(fable.total == 3)
+        #expect(fable.percentLeft == 70)
     }
 }
