@@ -138,6 +138,9 @@ enum TimelineSearch {
         task = nil
         running = nil
         if installing {
+            #if DEBUG
+            TimelineScrollMetrics.active?.count("joinInstalled")
+            #endif
             joined = result.joined
             if let turnStarts = result.turnStarts { self.turnStarts = turnStarts }
             joinedKey = result.key

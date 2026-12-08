@@ -213,10 +213,10 @@ struct AgentView: View {
 
     // MARK: Find & outline
 
-    /// The whole conversation joined to the live tail, as the last finished join made it, for find and
-    /// the history window's edges; the live timeline when there is no history.
-    private var searchableTimeline: AgentTimeline? {
-        history == nil ? timeline : historyCache.joined ?? timeline
+    /// What find and the history window's edges read. They read it in their own views, so a finished
+    /// join redraws them and not this one.
+    private var searchSource: SearchSource {
+        SearchSource(joins: historyCache, hasHistory: history != nil, host: host, agentId: agentId)
     }
 
     /// Find, the outline and the history window read the joined history while they show.
@@ -228,54 +228,10 @@ struct AgentView: View {
     private func streamingRowID(of shown: AgentTimeline?) -> String? {
         agent?.status == .running ? shown?.rows.last?.id : nil
     }
-    private var hasEarlierHistoryRows: Bool {
-        guard let first = reading.historyWindow?.rows.first?.id,
-              let sourceFirst = searchableTimeline?.rows.first?.id else { return false }
-        return first != sourceFirst
-    }
-    private var hasNewerHistoryRows: Bool {
-        guard let last = reading.historyWindow?.rows.last?.id,
-              let sourceLast = searchableTimeline?.rows.last?.id else { return false }
-        return last != sourceLast
-    }
 
     private var currentMatch: String? {
         guard finding, !matches.isEmpty else { return nil }
         return matches[min(matchIndex, matches.count - 1)]
-    }
-
-    private var findBar: some View {
-        HStack(spacing: 8) {
-            Image(systemName: "magnifyingglass").foregroundStyle(Theme.muted)
-            TextField("在会话中查找", text: $findQuery).textFieldStyle(.plain).frame(width: 220)
-                .onSubmit { step(1) }
-            if loadingAll { ProgressView().controlSize(.mini) }
-            Text(matches.isEmpty ? (findQuery.isEmpty ? "" : "无结果") : "\(min(matchIndex, matches.count - 1) + 1)/\(matches.count)")
-                .font(.ui(size: 12)).foregroundStyle(Theme.muted).monospacedDigit()
-            Button { step(-1) } label: { Image(systemName: "chevron.up") }.buttonStyle(.plain).disabled(matches.isEmpty)
-                .accessibilityLabel("上一个结果")
-            Button { step(1) } label: { Image(systemName: "chevron.down") }.buttonStyle(.plain).disabled(matches.isEmpty)
-                .accessibilityLabel("下一个结果")
-            Button { finding = false; findQuery = "" } label: { Image(systemName: "xmark") }.buttonStyle(.plain)
-                .accessibilityLabel("关闭查找")
-        }
-        .font(.ui(size: 13))
-        .padding(.horizontal, 14).frame(height: 36)
-        .compatibleGlassEffect(in: Capsule())
-        .padding(.top, 8)
-        .task(id: "\(findQuery)|\(searchableTimeline?.revision ?? 0)") {
-            let query = findQuery.trimmingCharacters(in: .whitespaces).lowercased()
-            let rows = searchableTimeline?.rows ?? []
-            do { try await Task.sleep(for: .milliseconds(120)) } catch { return }
-            let found = await Task.detached(priority: .userInitiated) {
-                TimelineSearch.matches(query, in: rows)
-            }.value
-            guard !Task.isCancelled else { return }
-            matches = found
-            matchIndex = max(found.count - 1, 0)
-            jump()
-        }
-        .onKeyPress(.escape) { finding = false; return .handled }
     }
 
     private func step(_ d: Int) {
@@ -576,15 +532,8 @@ struct AgentView: View {
                         else { Button("加载更早") { extendFromButton(earlier: true) }.frame(maxWidth: .infinity) }
                     }
                     if let window = reading.historyWindow {
-                        HStack {
-                            if hasEarlierHistoryRows {
-                                Button("加载更早") {
-                                    if let id = window.rows.first?.id { showMessage(id) }
-                                }
-                            }
-                            Spacer()
-                            Button("返回最新消息") { returnToLatest() }
-                        }
+                        HistoryWindowTop(source: searchSource, window: window, show: { showMessage($0) },
+                                         returnToLatest: returnToLatest)
                     }
                     ForEach(items) { item in
                         TimelineItemView(item: item)
@@ -611,8 +560,8 @@ struct AgentView: View {
                     .environment(\.foldedCompletions, shownDisplay.foldedCompletions)
                     .environment(\.peerServers, shownDisplay.peerServers)
                     .environment(\.timelineRenderCache, displayCache.renders)
-                    if hasNewerHistoryRows, let id = reading.historyWindow?.rows.last?.id {
-                        Button("加载更多") { showMessage(id, preferLatest: true) }.frame(maxWidth: .infinity)
+                    if let window = reading.historyWindow {
+                        HistoryWindowBottom(source: searchSource, window: window, show: { showMessage($0, preferLatest: true) })
                     }
                     // A window stopped short of the newest item: new output is not mounted until the
                     // reader asks for it or returns to latest.
@@ -656,7 +605,12 @@ struct AgentView: View {
             .compatibleScrollEdgeEffects()
             .linkActions(links.actions)
             .onChange(of: workspace) { _, workspace in links.workspace = workspace }
-            .overlay(alignment: .top) { if finding { findBar } }
+            .overlay(alignment: .top) {
+                if finding {
+                    FindBar(source: searchSource, query: $findQuery, finding: $finding, matches: $matches,
+                            matchIndex: $matchIndex, loading: loadingAll, step: step, jump: jump)
+                }
+            }
             .popover(isPresented: $showOutline, arrowEdge: .top) { outline.compactPopover() }
             .alert("操作失败", isPresented: Binding(get: { actionError != nil }, set: { if !$0 { actionError = nil } })) {
                 Button("好") {}
@@ -1187,6 +1141,106 @@ private struct HistoryJoinKey: Equatable {
     let history: Int?
     let live: Int?
     let shown: Bool
+}
+
+/// What find and the history window's edges search: the whole conversation joined to the live tail, as
+/// the last finished join made it; the live timeline when there is no history. A view that reads
+/// `timeline` observes the join, so only that view runs again when a join finishes.
+@MainActor struct SearchSource {
+    let joins: TimelineHistoryCache
+    let hasHistory: Bool
+    let host: HostStore
+    let agentId: String
+
+    var timeline: AgentTimeline? {
+        hasHistory ? joins.joined ?? host.timelines[agentId] : host.timelines[agentId]
+    }
+}
+
+/// Find in the session: searches the whole conversation off the main actor whenever the query or the
+/// searched timeline changes, then shows the newest match.
+private struct FindBar: View {
+    let source: SearchSource
+    @Binding var query: String
+    @Binding var finding: Bool
+    @Binding var matches: [String]
+    @Binding var matchIndex: Int
+    let loading: Bool
+    let step: (Int) -> Void
+    /// Brings the current match into view.
+    let jump: () -> Void
+
+    var body: some View {
+        #if DEBUG
+        let _ = TimelineScrollMetrics.active?.count("findBarBody")
+        #endif
+        let searched = source.timeline
+        HStack(spacing: 8) {
+            Image(systemName: "magnifyingglass").foregroundStyle(Theme.muted)
+            TextField("在会话中查找", text: $query).textFieldStyle(.plain).frame(width: 220)
+                .onSubmit { step(1) }
+            if loading { ProgressView().controlSize(.mini) }
+            Text(matches.isEmpty ? (query.isEmpty ? "" : "无结果") : "\(min(matchIndex, matches.count - 1) + 1)/\(matches.count)")
+                .font(.ui(size: 12)).foregroundStyle(Theme.muted).monospacedDigit()
+            Button { step(-1) } label: { Image(systemName: "chevron.up") }.buttonStyle(.plain).disabled(matches.isEmpty)
+                .accessibilityLabel("上一个结果")
+            Button { step(1) } label: { Image(systemName: "chevron.down") }.buttonStyle(.plain).disabled(matches.isEmpty)
+                .accessibilityLabel("下一个结果")
+            Button { finding = false; query = "" } label: { Image(systemName: "xmark") }.buttonStyle(.plain)
+                .accessibilityLabel("关闭查找")
+        }
+        .font(.ui(size: 13))
+        .padding(.horizontal, 14).frame(height: 36)
+        .compatibleGlassEffect(in: Capsule())
+        .padding(.top, 8)
+        .task(id: "\(query)|\(searched?.revision ?? 0)") {
+            let trimmed = query.trimmingCharacters(in: .whitespaces).lowercased()
+            let rows = searched?.rows ?? []
+            do { try await Task.sleep(for: .milliseconds(120)) } catch { return }
+            let found = await Task.detached(priority: .userInitiated) {
+                TimelineSearch.matches(trimmed, in: rows)
+            }.value
+            guard !Task.isCancelled else { return }
+            // Written only when they differ: the session view draws the current match.
+            if matches != found { matches = found }
+            let newest = max(found.count - 1, 0)
+            if matchIndex != newest { matchIndex = newest }
+            jump()
+        }
+        .onKeyPress(.escape) { finding = false; return .handled }
+    }
+}
+
+/// The history window's top edge: a way to the rows above it while the joined history has any, and
+/// back to the newest message.
+private struct HistoryWindowTop: View {
+    let source: SearchSource
+    let window: AgentTimeline
+    let show: (String) -> Void
+    let returnToLatest: () -> Void
+
+    var body: some View {
+        HStack {
+            if let first = window.rows.first?.id, let sourceFirst = source.timeline?.rows.first?.id, first != sourceFirst {
+                Button("加载更早") { show(first) }
+            }
+            Spacer()
+            Button("返回最新消息") { returnToLatest() }
+        }
+    }
+}
+
+/// The history window's bottom edge: a way to the rows below it while the joined history has any.
+private struct HistoryWindowBottom: View {
+    let source: SearchSource
+    let window: AgentTimeline
+    let show: (String) -> Void
+
+    var body: some View {
+        if let last = window.rows.last?.id, let sourceLast = source.timeline?.rows.last?.id, last != sourceLast {
+            Button("加载更多") { show(last) }.frame(maxWidth: .infinity)
+        }
+    }
 }
 
 /// The sent messages of the whole conversation, for the outline popover. Drawn from the turn starts
