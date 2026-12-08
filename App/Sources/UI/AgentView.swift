@@ -612,6 +612,7 @@ struct AgentView: View {
                             .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named(LightboxGallery.coordinateSpace)).minY } action: {
                                 viewport.recordDocumentTop($0, for: item.id)
                             }
+                            .onAppear { viewport.reappear(item.id) }
                             .onDisappear { viewport.forget(item.id) }
                     }
                     .environment(\.timelineReadingState, reading)

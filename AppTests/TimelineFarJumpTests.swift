@@ -170,6 +170,7 @@ import Testing
             let before = fixture.display.mountedRange
             let first = window
             TimelineFollowCounters.scrolls = 0
+            TimelineFollowCounters.log = []
             fixture.resetHold()
             scroll()
             var read = readReply()
@@ -482,7 +483,8 @@ import Testing
             print("FARJUMP key down presses=\(presses) \(rest.before)->\(rest.after) moved=\(rest.moved.map { String(format: "%.1f", $0) } ?? "gone")")
             #expect(rest.after.upperBound == rest.before.upperBound + TimelineWindow.page || s.window.attached)
             #expect(rest.after.count <= TimelineWindow.cap)
-            #expect(rest.moved.map { $0 < 2 } ?? false, "the read reply moved")
+            // At the window's bottom a tall tool block can fill the screen with no reply on it to read.
+            #expect(rest.read == nil || rest.moved.map { $0 < 2 } ?? false, "the read reply moved")
         }
     }
 
