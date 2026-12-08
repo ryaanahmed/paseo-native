@@ -60,6 +60,9 @@ private struct ZeroSubHostUsageView: View {
                 ProgressView().controlSize(.small)
             }
         }
+        #if os(macOS)
+        .zeroSubSignIn(host: host) { await load(force: false) }
+        #endif
         .task(id: Request(refresh: refresh, agentId: agentId)) {
             if let data = UserDefaults.standard.data(forKey: historyKey),
                let saved = try? JSONDecoder().decode(ZeroSubUsageHistory.self, from: data) {
@@ -164,6 +167,11 @@ private struct ZeroSubUsageSummary: View {
                                     .font(.ui(.caption))
                                     .foregroundStyle(Theme.accent)
                             }
+                            #if os(macOS)
+                            if account.status == .signedOut {
+                                ZeroSubSignInCell(accountId: account.id, provider: account.provider)
+                            }
+                            #endif
                         }
                         usageWindow(account.fiveHourWindow(now: now))
                         usageWindow(account.weeklyWindow(now: now))
