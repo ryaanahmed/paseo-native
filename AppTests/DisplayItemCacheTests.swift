@@ -142,15 +142,62 @@ import Testing
             checks += 1
             let actual = cache.items(timeline, lastTurnActive: active, collapse: collapse, separateReasoning: separateReasoning)
             let expected = DisplayItem.build(timeline.rows, lastTurnActive: active, collapse: collapse,
-                                             separateReasoning: separateReasoning)
+                                             separateReasoning: separateReasoning, hasOlder: timeline.hasOlder)
             #expect(describe(actual) == describe(expected), "step \(step), operation \(operation)")
             #expect(cache.foldedCompletions == DisplayItemCache.foldedCompletions(timeline.rows), "step \(step)")
             #expect(cache.peerServers == DisplayItemCache.peerServers(timeline.rows), "step \(step)")
             checkMounted(actual, step)
         }
 
-        check(-1, -1)
-        for step in 0..<1_500 {
+        // Pages, as a session meets them: older history above the loaded rows, a catch-up after them,
+        // and a fresh tail. Older entries take sequence numbers below every loaded one.
+        var olderSeq = 0
+        func olderPage(_ step: Int, moving movedCallID: String?, hasOlder: Bool) {
+            var entries: [JSONValue] = []
+            for i in 0..<10 {
+                entries.append(["type": "user_message", "text": .string("Earlier \(step).\(i)"), "messageId": .string("o\(step).\(i)")])
+                entries.append(["type": "reasoning", "text": "Earlier thought."])
+                let callID = i == 7 ? movedCallID ?? "oc\(step).\(i)" : "oc\(step).\(i)"
+                entries.append(["type": "tool_call", "callId": .string(callID), "name": "shell", "status": "completed",
+                                "detail": ["type": "shell", "command": "ls", "output": "ok", "exitCode": 0]])
+                entries.append(["type": "assistant_message", "text": .string("Earlier answer \(step).\(i).")])
+            }
+            let start = olderSeq - entries.count
+            olderSeq = start
+            let page: JSONValue = ["direction": "before", "epoch": "e", "hasOlder": .bool(hasOlder),
+                                   "startCursor": ["seq": .number(Double(start))],
+                                   "entries": .array(entries.enumerated().map { offset, item -> JSONValue in
+                                       ["seqStart": .number(Double(start + offset)), "seqEnd": .number(Double(start + offset)), "item": item]
+                                   })]
+            if movedCallID == nil { timeline.applyPage(page) } else { timeline.applyProjectedOlderPage(page) }
+        }
+        func newerPage(_ step: Int, direction: String, count: Int) {
+            var entries: [JSONValue] = []
+            let start = direction == "tail" ? seq + 1_000 : seq
+            for i in 0..<count {
+                let item: JSONValue
+                switch i % 7 {
+                case 0: item = ["type": "user_message", "text": .string("Caught up \(step).\(i)"), "messageId": .string("a\(step).\(i)")]
+                case 1, 4:
+                    item = ["type": "tool_call", "callId": .string("ac\(step).\(i)"), "name": "shell", "status": "completed",
+                            "detail": ["type": "shell", "command": "make", "output": "ok", "exitCode": 0]]
+                case 2: item = ["type": "reasoning", "text": .string("Catching up \(i).")]
+                case 3 where !callIDs.isEmpty:
+                    // A tool call from earlier in the session finishes inside the page.
+                    item = ["type": "tool_call", "callId": .string(callIDs[generator.next(callIDs.count)]), "name": "shell",
+                            "status": "completed", "detail": ["type": "shell", "command": "make", "output": "late", "exitCode": 0]]
+                default: item = ["type": "assistant_message", "text": .string("Reply \(step).\(i).")]
+                }
+                entries.append(["seqStart": .number(Double(start + i)), "seqEnd": .number(Double(start + i)), "item": item])
+            }
+            // A tail page says older history sits above it; an after page leaves that as it was.
+            timeline.applyPage(["direction": .string(direction), "epoch": "e", "entries": .array(entries), "hasOlder": true,
+                                "startCursor": ["seq": .number(Double(start))],
+                                "endCursor": ["seq": .number(Double(start + count - 1))]])
+            seq = start + count
+        }
+
+        func operate(_ step: Int) -> Int {
             let operation = generator.next(16)
             switch operation {
             case 0, 1:
@@ -203,6 +250,38 @@ import Testing
             default:
                 stream(["type": "compaction", "status": "completed"])
             }
+            return operation
+        }
+
+        check(-1, -1)
+        for step in 0..<1_500 {
+            // Every 50 steps, one of the changes the change record cannot place in the last turn.
+            if step % 50 == 25 {
+                let kind = (step / 50) % 6
+                switch kind {
+                case 0:
+                    olderPage(step, moving: nil, hasOlder: true)
+                case 1:
+                    // The page holds a tool call a live row already drew; the row moves up into the page.
+                    let tools = timeline.rows.compactMap { row -> String? in
+                        if case .toolCall(let callID, _, _, _, _, _) = row.item { callID } else { nil }
+                    }
+                    olderPage(step, moving: tools.isEmpty ? nil : tools[generator.next(tools.count)], hasOlder: true)
+                case 2:
+                    newerPage(step, direction: "after", count: 200)
+                case 3:
+                    // More stream events than the change record keeps, with no read between.
+                    for burst in 0..<200 { _ = operate(step * 1_000 + burst) }
+                case 4:
+                    newerPage(step, direction: "tail", count: 60)
+                default:
+                    // The page reaches the start of history.
+                    olderPage(step, moving: nil, hasOlder: false)
+                }
+                check(step, 100 + kind)
+                continue
+            }
+            let operation = operate(step)
             // The view does not read every revision.
             if generator.next(3) != 0 { check(step, operation) }
         }
@@ -223,6 +302,7 @@ import Testing
             TimelineScrollMetrics.active = metrics
             defer { TimelineScrollMetrics.active = nil }
             _ = cache.items(timeline, lastTurnActive: true, collapse: true, separateReasoning: false)
+            #expect(metrics.count(of: "revisionsCompared") == 0, "an append compares no row revisions")
             return metrics.count(of: "displayRows")
         }
         let counts = [
