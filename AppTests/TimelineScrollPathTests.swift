@@ -23,6 +23,8 @@ import Testing
         var itemsCopied = 0
         /// The rest check changed the mounted window during the step.
         var extended = false
+        /// A scroll came to rest during the step and turned following on or off.
+        var followChanged = false
 
         @MainActor init(_ metrics: TimelineScrollMetrics) {
             sessionBody = metrics.count(of: "sessionBody")
@@ -41,16 +43,19 @@ import Testing
         var textWork: Int { markdown + inline + document + highlight + textLayout }
 
         var description: String {
-            "\(extended ? "extended " : "")body=\(sessionBody) scroller=\(scrollerBody) md=\(markdown) inline=\(inline) doc=\(document) hl=\(highlight) layout=\(textLayout) display=\(displayRows) copied=\(itemsCopied) rowBodies=\(rows)"
+            "\(extended ? "extended " : "")\(followChanged ? "follow " : "")body=\(sessionBody) scroller=\(scrollerBody) md=\(markdown) inline=\(inline) doc=\(document) hl=\(highlight) layout=\(textLayout) display=\(displayRows) copied=\(itemsCopied) rowBodies=\(rows)"
         }
     }
 
     private func measure(_ body: () async -> Void) async -> Step {
         let metrics = TimelineScrollMetrics()
+        let followChanges = TimelineFollowCounters.followChanges
         TimelineScrollMetrics.active = metrics
         defer { TimelineScrollMetrics.active = nil }
         await body()
-        return Step(metrics)
+        var step = Step(metrics)
+        step.followChanged = TimelineFollowCounters.followChanges != followChanges
+        return step
     }
 
     /// Opens the session, appends while following, reads upward with the wheel, then scrolls back
@@ -139,13 +144,16 @@ import Testing
             #expect(mount.textWork < 60, "text work at open \(mount.textWork)")
             // A 500-point step mounts the rows that come into view, a handful.
             #expect((up + down).allSatisfy { $0.rows <= 30 }, "row bodies per step \((up + down).map(\.rows))")
-            // Follow turns off once, on the step where the wheel comes to rest away from the bottom,
-            // and the session view draws that (the chip). Which step that is depends on when the rest
-            // check runs, so the expectation is on the count: one step, no other. A step whose rest
-            // extends the mounted window draws the session view for the new slice, at most three times
-            // (the slice, and the hold that keeps the read row in place). The hold runs up to 16
-            // ticks of 16 ms, so it can end in the 100 ms step after the extension: the two steps are
-            // counted together.
+            // A plain step does not run the session view's body. The session view draws following
+            // turning on or off (the chip): off where the wheel first comes to rest away from the
+            // bottom, and on again where it comes to rest at the bottom on the way down. The test's
+            // wheel reports no scroll phases, so SwiftUI ends each scroll on its own timer, and the
+            // step a rest falls in, and whether the last rest falls inside the measured steps at
+            // all, is timing. The redraw runs in the pass after the decision, which can be the next
+            // step's first. A step whose rest extends the mounted window draws the session view for
+            // the new slice, at most three times (the slice, and the hold that keeps the read row in
+            // place). The hold runs up to 16 ticks of 16 ms, so it can end in the 100 ms step after
+            // the extension: the two steps are counted together.
             func plain(_ steps: [Step]) -> [Step] {
                 steps.indices.filter { !steps[$0].extended && ($0 == 0 || !steps[$0 - 1].extended) }.map { steps[$0] }
             }
@@ -154,13 +162,20 @@ import Testing
                     steps[i].sessionBody + (i + 1 < steps.count && !steps[i + 1].extended ? steps[i + 1].sessionBody : 0)
                 }
             }
-            // The test's wheel reports no scroll phases, so when its rest is seen is timing: follow can
-            // turn off on a step back down, or on an extending step. One plain step in all. The steps
-            // up and down are one sequence: an extension on the last step up has its hold end on the
-            // first step down.
-            let plainSteps = plain(up + down)
-            #expect(plainSteps.filter { $0.sessionBody > 0 }.count <= 1 && plainSteps.allSatisfy { $0.sessionBody <= 2 },
-                    "session bodies per step up \(up.map(\.sessionBody)) down \(down.map(\.sessionBody))")
+            // The steps up and down are one sequence: an extension on the last step up has its hold
+            // end on the first step down.
+            let steps = up + down
+            let unexplained = plain(steps.indices.map { i in
+                var step = steps[i]
+                if step.followChanged || (i > 0 && steps[i - 1].followChanged) { step.sessionBody = 0 }
+                return step
+            })
+            let followChanges = steps.filter(\.followChanged).count
+            #expect(followChanges <= 2, "following turned on or off \(followChanges) times")
+            let followUp = up.indices.filter { up[$0].followChanged }
+            let followDown = down.indices.filter { down[$0].followChanged }
+            #expect(unexplained.allSatisfy { $0.sessionBody == 0 } && plain(steps).allSatisfy { $0.sessionBody <= 2 },
+                    "session bodies per step up \(up.map(\.sessionBody)) down \(down.map(\.sessionBody)), follow changed up \(followUp) down \(followDown)")
             #expect(extensions(up + down).allSatisfy { $0 <= 3 },
                     "session bodies per extension and the step after it \(extensions(up + down))")
             // Replies are parsed, built and measured off the main actor when they arrive, and kept by

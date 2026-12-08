@@ -9,6 +9,9 @@ import AppKit
 /// and keeps the last 64 follow decisions for its report.
 @MainActor enum TimelineFollowCounters {
     static var scrolls = 0
+    /// Times a scroll the person made came to rest and turned following on or off. The session view
+    /// draws each change (the chip), so a test that counts session bodies per step allows for these.
+    static var followChanges = 0
     static var log: [String] = []
     /// The follow modifier's latest scroll geometry, for a test to set beside AppKit's.
     static var geometry = TimelineFollowGeometry(offset: 0, height: 0, viewport: 0)
@@ -279,7 +282,12 @@ struct TimelineBottomFollow: ViewModifier {
                 #if DEBUG
                 TimelineFollowCounters.note("rest from \(Int(start.distanceFromBottom)) to \(Int(end.distanceFromBottom)) following=\(next)")
                 #endif
-                if next != following { following = next }
+                if next != following {
+                    following = next
+                    #if DEBUG
+                    TimelineFollowCounters.followChanges += 1
+                    #endif
+                }
                 if next, !end.nearBottom { resumes += 1 }
             }
             // The only place follow scrolls: once for a jump, then at most 12 checks 16 ms apart, each
