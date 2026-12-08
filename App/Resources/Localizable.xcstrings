@@ -13268,6 +13268,22 @@
         }
       }
     },
+    "%lld built": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld built"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld 个待合并"
+          }
+        }
+      }
+    },
     "%lld running": {
       "localizations": {
         "en": {

@@ -573,9 +573,10 @@ import SwiftUI
         try #require(SeatState(try JSONValue.parse(Self.engineReadout))?.seats.first)
     }
 
-    static func text(_ onMain: Int, of total: Int, atGate: Int = 0, running: Int = 0) -> String {
+    static func text(_ onMain: Int, of total: Int, atGate: Int = 0, built: Int = 0, running: Int = 0) -> String {
         var parts = [String(localized: "\(onMain) of \(total) on main", bundle: AppBuild.resources)]
         if atGate > 0 { parts.append(String(localized: "\(atGate) at the gate", bundle: AppBuild.resources)) }
+        if built > 0 { parts.append(String(localized: "\(built) built", bundle: AppBuild.resources)) }
         if running > 0 { parts.append(String(localized: "\(running) running", bundle: AppBuild.resources)) }
         return parts.joined(separator: " · ")
     }
@@ -618,7 +619,45 @@ import SwiftUI
         ])
     }
 
+    @Test func builtIsReadWhereverTheOtherCountsAreAndMissingReadsAsZero() throws {
+        let plans = try #require(SeatRecord(try JSONValue.parse("""
+        { "seat": "Engine", "plans": [
+            { "root": "a.md", "kind": "file",
+              "progressTotal": { "onMain": 5, "atGate": 1, "built": 40, "running": 3, "notStarted": 2 },
+              "progress": [ { "file": "docs/plans/a.md", "onMain": 5, "atGate": 1, "built": 40, "running": 3, "notStarted": 2,
+                              "rows": [ { "row": "A1", "pieces": { "onMain": 1, "built": 2, "running": 1 } } ] } ] },
+            { "root": "b.md", "kind": "file",
+              "progressTotal": { "onMain": 5, "atGate": 1, "running": 3, "notStarted": 2 },
+              "progress": [ { "file": "docs/plans/b.md", "built": -1, "running": 1 },
+                            { "file": "docs/plans/c.md", "built": "seven", "running": 1 } ] } ] }
+        """))).plans
+        // The member in the total, beside a file's counts and in a row's pieces.
+        #expect(plans[0].progressTotal == SeatProgressCounts(onMain: 5, atGate: 1, built: 40, running: 3, notStarted: 2))
+        let file = try #require(plans[0].progress?.first)
+        #expect(file.counts.built == 40)
+        #expect(file.rows == [SeatRowProgress(row: "A1", pieces: SeatProgressCounts(onMain: 1, built: 2, running: 1))])
+        // A readout without the member, or with one that is not a whole count, reads it as 0.
+        #expect(plans[1].progressTotal == SeatProgressCounts(onMain: 5, atGate: 1, running: 3, notStarted: 2))
+        #expect(plans[1].progress?.map(\.counts.built) == [0, 0])
+    }
+
     // MARK: The whole plan's counts
+
+    @Test func theTotalAndTheSumCountBuiltRows() throws {
+        let a = SeatProgressCounts(onMain: 5, atGate: 1, built: 40, running: 3, notStarted: 2)
+        #expect(a.total == 51)
+        #expect(SeatProgressCounts(onMain: 5, atGate: 1, running: 3, notStarted: 2).total == 11)
+        let b = SeatProgressCounts(onMain: 1, built: 7, running: 1)
+        #expect(a + b == SeatProgressCounts(onMain: 6, atGate: 1, built: 47, running: 4, notStarted: 2))
+        // A folder plan without a readout total sums its files' built rows, STATUS.md left out as before.
+        let plan = SeatPlan(root: "docs/plans/x", kind: .directory, progress: [
+            SeatFileProgress(file: "docs/plans/x/STATUS.md", counts: SeatProgressCounts(built: 9)),
+            SeatFileProgress(file: "docs/plans/x/one.md", counts: a),
+            SeatFileProgress(file: "docs/plans/x/two.md", counts: b),
+        ])
+        #expect(SeatsPage.totalCounts(plan) == a + b)
+        #expect(SeatsPage.planProgress(plan)?.total.text == Self.text(6, of: 60, atGate: 1, built: 47, running: 4))
+    }
 
     @Test func theTotalIsTheReadoutsElseTheOneFileElseTheFilesButStatus() throws {
         let plans = try Self.engine().plans
@@ -645,6 +684,15 @@ import SwiftUI
         #expect(SeatsPage.progressText(SeatProgressCounts(notStarted: 2)) == Self.text(0, of: 2))
     }
 
+    @Test func builtRowsSitBetweenTheGateAndRunningInTheText() {
+        // Built 0: the line is today's.
+        #expect(SeatsPage.progressText(SeatProgressCounts(onMain: 108, atGate: 2, built: 0, running: 8, notStarted: 51))
+                == Self.text(108, of: 169, atGate: 2, running: 8))
+        #expect(SeatsPage.progressText(SeatProgressCounts(onMain: 108, atGate: 2, built: 40, running: 8, notStarted: 51))
+                == Self.text(108, of: 209, atGate: 2, built: 40, running: 8))
+        #expect(SeatsPage.progressText(SeatProgressCounts(onMain: 3, built: 57)) == Self.text(3, of: 60, built: 57))
+    }
+
     @Test func theBarFillsItsWidthAndEveryStateWithRowsShows() {
         func sum(_ bar: SeatProgressBar) -> CGFloat { bar.onMain + bar.atGate + bar.running + bar.notStarted }
         let even = SeatsPage.progressBar(SeatProgressCounts(onMain: 1, atGate: 1, running: 1, notStarted: 1))
@@ -657,6 +705,22 @@ import SwiftUI
         let done = SeatsPage.progressBar(SeatProgressCounts(onMain: 16))
         #expect(done == SeatProgressBar(onMain: SeatsPage.barWidth))
         #expect(SeatsPage.progressBar(SeatProgressCounts()) == SeatProgressBar())
+    }
+
+    @Test func theBarFillsItsWidthWithFiveSegments() {
+        func sum(_ bar: SeatProgressBar) -> CGFloat { bar.onMain + bar.atGate + bar.built + bar.running + bar.notStarted }
+        let even = SeatsPage.progressBar(SeatProgressCounts(onMain: 1, atGate: 1, built: 1, running: 1, notStarted: 1))
+        #expect(even == SeatProgressBar(onMain: 24, atGate: 24, built: 24, running: 24, notStarted: 24))
+        // The reported plan: most rows built, a few running; every state shows and the five fill the bar.
+        let engine = SeatsPage.progressBar(SeatProgressCounts(onMain: 332, atGate: 2, built: 57, running: 1, notStarted: 67))
+        #expect(engine.atGate == SeatsPage.barMinimum)
+        #expect(engine.running == SeatsPage.barMinimum)
+        #expect(engine.built > engine.running)
+        #expect(abs(sum(engine) - SeatsPage.barWidth) < 0.001)
+        // Built 0: the four segments are today's.
+        #expect(SeatsPage.progressBar(SeatProgressCounts(onMain: 332, atGate: 2, built: 0, running: 24, notStarted: 67))
+                == SeatsPage.progressBar(SeatProgressCounts(onMain: 332, atGate: 2, running: 24, notStarted: 67)))
+        #expect(SeatsPage.progressBar(SeatProgressCounts(built: 3)) == SeatProgressBar(built: SeatsPage.barWidth))
     }
 
     @Test func aFolderPlanHasItsTotalTheUnmarkedRowsAndEachFile() throws {
