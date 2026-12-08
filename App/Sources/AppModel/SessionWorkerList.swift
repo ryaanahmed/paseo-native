@@ -1,3 +1,4 @@
+import Foundation
 import Observation
 import PaseoKit
 
@@ -14,6 +15,8 @@ import PaseoKit
         /// 0 for a direct child, 1 for a grandchild, and so on.
         let depth: Int
         let name: WorkerName?
+        /// The worker's provider and model, "running" while it runs, then its plan line: "Copilot · gpt-5 · 运行中".
+        let detail: String
         var id: String { serverId + "|" + agent.id }
 
         /// Finished direct children are the ones `Archive finished` archives.
@@ -65,15 +68,17 @@ import PaseoKit
             SessionChildren.HostSessions(serverId: h.id, agents: Array(h.agents.values) + h.childSessions.values.flatMap(\.values),
                                          pendingArchive: h.pendingArchive)
         }
-        let labels = Dictionary(model.hosts.map { ($0.id, $0.label) }, uniquingKeysWith: { a, _ in a })
+        let byId = Dictionary(model.hosts.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         var rows = Rows(parentIds: parentIds)
 
-        // Child sessions, each with the worker name the seats readout gives it.
+        // Child sessions, each with the worker name the seats readout gives it and its provider in the detail line.
         for parentId in parentIds {
             for child in SessionChildren.descendants(of: parentId, on: serverId, hosts: hosts) {
-                guard let label = labels[child.serverId] else { continue }
-                rows.children.append(Child(serverId: child.serverId, hostTag: child.serverId == serverId ? nil : label,
-                                           agent: child.agent, depth: child.depth, name: model.workerName(child.agent)))
+                guard let owner = byId[child.serverId] else { continue }
+                let name = model.workerName(child.agent)
+                rows.children.append(Child(serverId: child.serverId, hostTag: child.serverId == serverId ? nil : owner.label,
+                                           agent: child.agent, depth: child.depth, name: name,
+                                           detail: childDetail(child.agent, name: name, entries: owner.providers)))
             }
         }
 
@@ -89,5 +94,12 @@ import PaseoKit
             }
         }
         return rows
+    }
+
+    /// A child worker's detail line: its provider and model, "running" while it runs, and a named worker's plan line.
+    static func childDetail(_ agent: Agent, name: WorkerName?, entries: [JSONValue]) -> String {
+        let provider = ProviderName.withModel(agent.model, provider: agent.provider, entries: entries)
+        let running = agent.status == .running ? String(localized: "运行中", bundle: AppBuild.resources) : nil
+        return [provider, running, name?.detail].compactMap { $0 }.joined(separator: " · ")
     }
 }

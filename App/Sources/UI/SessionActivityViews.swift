@@ -143,7 +143,7 @@ struct SessionWorkersList: View {
                                     .padding(.leading, 14 + CGFloat(child.depth - 1) * 16).padding(.trailing, -8)
                             }
                             SubagentRowButton(label: child.name?.title ?? child.agent.displayTitle,
-                                              detail: detail(child.agent, name: child.name), tag: child.hostTag) {
+                                              detail: child.detail, tag: child.hostTag) {
                                 StatusDot(bucket: child.agent.bucket)
                             } action: {
                                 dismiss()
@@ -191,13 +191,6 @@ struct SessionWorkersList: View {
                 }
             }
         }
-    }
-
-    /// A named worker's plan line and what it was asked for, and "running" while it runs.
-    private func detail(_ sub: Agent, name: WorkerName?) -> String? {
-        let running = sub.status == .running ? String(localized: "运行中", bundle: AppBuild.resources) : nil
-        let parts = [running, name?.detail].compactMap { $0 }
-        return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 
     /// Clears finished provider subagents from the list and archives finished child sessions.
