@@ -365,25 +365,31 @@ struct TimelineHold: Equatable {
     }
 }
 
-/// What a session's timeline keeps between visits: its display derivations and its reading position. The eight
-/// most recently opened sessions keep theirs; opening a ninth drops both for the least recent. Network
-/// subscriptions are not touched.
+/// What a session's timeline keeps between visits: its display derivations and its reading position. Each
+/// host keeps as many as it keeps timelines for: the session on screen and the most recently closed
+/// `HostStore.closedTimelinesKept`. Opening one more on a host drops both for that host's least recent, so
+/// a session whose rows the host still holds never has its display items built again from nothing.
+/// Network subscriptions are not touched.
 @MainActor final class SessionDisplayCaches {
-    static let limit = 8
+    static let limitPerHost = HostStore.closedTimelinesKept + 1
 
     private struct Entry {
         let display: DisplayItemCache
         let reading: TimelineReadingState
     }
     private var entries: [AgentRef: Entry] = [:]
-    /// Least recent first; at most `limit` refs.
+    /// Least recent first; at most `limitPerHost` refs of each host.
     private var recent: [AgentRef] = []
 
     func cache(for ref: AgentRef) -> DisplayItemCache { entry(for: ref).display }
 
     func readingState(for ref: AgentRef) -> TimelineReadingState { entry(for: ref).reading }
 
-    /// Marks the session the most recent, making its entry if needed and dropping the least recent beyond the limit.
+    /// Whether the session's caches are kept, without making it the most recent.
+    func holds(_ ref: AgentRef) -> Bool { entries[ref] != nil }
+
+    /// Marks the session the most recent, making its entry if needed and dropping its host's least recent
+    /// beyond the limit.
     private func entry(for ref: AgentRef) -> Entry {
         if recent.last != ref {
             recent.removeAll { $0 == ref }
@@ -392,7 +398,10 @@ struct TimelineHold: Equatable {
         if let entry = entries[ref] { return entry }
         let entry = Entry(display: DisplayItemCache(), reading: TimelineReadingState())
         entries[ref] = entry
-        if recent.count > Self.limit { entries[recent.removeFirst()] = nil }
+        let sameHost = recent.indices.filter { recent[$0].serverId == ref.serverId }
+        if sameHost.count > Self.limitPerHost {
+            entries[recent.remove(at: sameHost[0])] = nil
+        }
         return entry
     }
 }

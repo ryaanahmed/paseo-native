@@ -1107,9 +1107,12 @@ public final class HostStore: Identifiable {
         }
     }
 
+    /// How many closed sessions' timelines a host keeps beside the open ones, most recent first.
+    public static let closedTimelinesKept = 8
+
     private func trimTimelineCache() {
         let inactive = recentTimelines.filter { timelineWatchers[$0] == nil && catchingUp[$0] == nil }
-        for id in inactive.dropLast(8) {
+        for id in inactive.dropLast(Self.closedTimelinesKept) {
             timelines[id] = nil
             timelines.setLoadError(nil, for: id)
             streamBuffer[id] = nil
