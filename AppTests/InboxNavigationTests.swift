@@ -318,6 +318,7 @@ actor IndexInboxPlugin: InboxTransport {
         #expect(action(up, .inboxReader) == .scroll(.points(-NavKeys.lineStep)))
         #expect(action(Self.key("u"), .inboxReader) == .backToIndex)
         #expect(action(Self.key("i"), .inboxReader) == .openInbox)
+        #expect(action(Self.key("a"), .inboxReader) == .openArchive)
         #expect(action(Self.key("n"), .inboxReader) == nil)
         #expect(action(Self.key("p"), .inboxReader) == nil)
         for n in 1...9 { #expect(action(Self.key("\(n)"), .inboxReader) == .answer(n)) }
@@ -334,10 +335,15 @@ actor IndexInboxPlugin: InboxTransport {
         #expect(action(down, .inbox) == .move(1))
         #expect(action(up, .inbox) == .move(-1))
         #expect(action(Self.key("i"), .inbox) == .openInbox)
+        #expect(action(Self.key("a"), .inbox) == .openArchive)
+        #expect(action(Self.key("d"), .inbox) == .toggleDone)
         for key in ["n", "p", "u", "e", "r", "1", "9"] { #expect(action(Self.key(key), .inbox) == nil, "\(key)") }
 
-        // i from every other page.
-        for page in [NavMainPage.timeline, .seats, .other] { #expect(action(Self.key("i"), page) == .openInbox) }
+        // i and a from every other page.
+        for page in [NavMainPage.timeline, .seats, .other] {
+            #expect(action(Self.key("i"), page) == .openInbox)
+            #expect(action(Self.key("a"), page) == .openArchive)
+        }
     }
 
     @Test func arrowsScrollTheReaderAndGAndGGoToItsEnds() async {
@@ -419,6 +425,83 @@ actor IndexInboxPlugin: InboxTransport {
         #expect(model.destination == .inbox)
         #expect(model.inbox.selection == nil)
         #expect(model.keyboard.inboxRow == "c:a")
+    }
+
+    @Test func iShowsTheInboxListAndAShowsArchiveWhicheverListWasShowing() async {
+        let model = await Self.model(Self.plugin())
+
+        // From the Archive index: i shows the Inbox list, with no highlight carried over from Archive.
+        Self.press(model, "d")
+        model.inboxGroups = model.makeInboxGroups()
+        Self.press(model, "j")
+        #expect(model.keyboard.inboxRow == "c:x")
+        Self.press(model, "i")
+        #expect(!model.inbox.showDone)
+        #expect(model.navMainPage == .inbox)
+        #expect(model.keyboard.inboxRow == nil)
+        model.inboxGroups = model.makeInboxGroups()
+        #expect(model.navInboxRows == ["c:b", "c:a", "c:d", "c:c"])
+
+        // From the Inbox index: i stays on the Inbox with its highlight; a shows Archive, d still switches back.
+        Self.press(model, "j")
+        Self.press(model, "i")
+        #expect(!model.inbox.showDone)
+        #expect(model.keyboard.inboxRow == "c:b")
+        Self.press(model, "a")
+        #expect(model.inbox.showDone)
+        #expect(model.keyboard.inboxRow == nil)
+        Self.press(model, "a")
+        #expect(model.inbox.showDone)
+        Self.press(model, "d")
+        #expect(!model.inbox.showDone)
+
+        // From a conversation opened from Archive: i shows the Inbox list, a the Archive list with it highlighted.
+        Self.press(model, "a")
+        model.inboxGroups = model.makeInboxGroups()
+        model.inbox.archiveFilter = .all
+        model.inboxGroups = model.makeInboxGroups()
+        await Self.open(model, "x")
+        Self.press(model, "i")
+        #expect(model.inbox.selection == nil)
+        #expect(!model.inbox.showDone)
+        #expect(model.keyboard.inboxRow == nil)
+        model.inboxGroups = model.makeInboxGroups()
+        Self.press(model, "a")
+        model.inboxGroups = model.makeInboxGroups()
+        await Self.open(model, "x")
+        Self.press(model, "a")
+        #expect(model.inbox.selection == nil)
+        #expect(model.inbox.showDone)
+        #expect(model.keyboard.inboxRow == "c:x")
+
+        // From a conversation opened from the Inbox: a shows Archive without it; i shows the Inbox with it.
+        Self.press(model, "i")
+        model.inboxGroups = model.makeInboxGroups()
+        await Self.open(model, "a")
+        Self.press(model, "a")
+        #expect(model.inbox.selection == nil)
+        #expect(model.inbox.showDone)
+        #expect(model.keyboard.inboxRow == nil)
+        Self.press(model, "i")
+        model.inboxGroups = model.makeInboxGroups()
+        await Self.open(model, "a")
+        Self.press(model, "i")
+        #expect(model.inbox.selection == nil)
+        #expect(!model.inbox.showDone)
+        #expect(model.keyboard.inboxRow == "c:a")
+
+        // Archive's filter is as he left it.
+        #expect(model.inbox.archiveFilter == .all)
+    }
+
+    @Test func aFromAnotherPageShowsTheArchiveList() async {
+        let model = await Self.model(Self.plugin())
+        model.inbox.archiveFilter = .noResponse
+        model.destination = .seats
+        Self.press(model, "a")
+        #expect(model.destination == .inbox)
+        #expect(model.inbox.showDone)
+        #expect(model.inbox.archiveFilter == .noResponse)
     }
 
     @Test func jInAConversationOpenedFromElsewhereWalksTheIndexAsItIs() async {

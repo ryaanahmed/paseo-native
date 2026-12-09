@@ -13876,34 +13876,34 @@
         }
       }
     },
-    "Open conversations (d)": {
+    "Open conversations (i, or d to switch)": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Open conversations (d)"
+            "value": "Open conversations (i, or d to switch)"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "未关闭的对话（d）"
+            "value": "未关闭的对话（i，或按 d 切换）"
           }
         }
       }
     },
-    "Closed conversations (d)": {
+    "Closed conversations (a, or d to switch)": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Closed conversations (d)"
+            "value": "Closed conversations (a, or d to switch)"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "已关闭的对话（d）"
+            "value": "已关闭的对话（a，或按 d 切换）"
           }
         }
       }
@@ -14288,6 +14288,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "打开收件箱列表，在对话中也可以"
+          }
+        }
+      }
+    },
+    "Open the Archive's list, from a conversation too": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open the Archive's list, from a conversation too"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "打开归档列表，在对话中也可以"
           }
         }
       }

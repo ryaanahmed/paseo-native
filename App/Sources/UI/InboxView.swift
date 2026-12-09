@@ -226,7 +226,7 @@ private struct InboxIndexView: View {
                 .font(.ui(size: 16, weight: selected ? .medium : .regular))
                 .foregroundStyle(selected ? Color.primary : Theme.muted)
         }
-        .help(showsDone ? "Closed conversations (d)" : "Open conversations (d)")
+        .help(showsDone ? "Closed conversations (a, or d to switch)" : "Open conversations (i, or d to switch)")
         .accessibilityAddTraits(selected ? .isSelected : [])
         #if DEBUG
         if InboxListButtonProbe.recording {

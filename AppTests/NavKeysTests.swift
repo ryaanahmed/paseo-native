@@ -39,9 +39,11 @@ import Testing
     }
 
     static let table: [Row] = [
-        // i and s open their pages from anywhere.
+        // i, a and s open their pages from anywhere.
         row(key("i"), .sidebar, .timeline, .openInbox),
         row(key("i"), .main, .seats, .openInbox),
+        row(key("a"), .sidebar, .timeline, .openArchive),
+        row(key("a"), .main, .seats, .openArchive),
         row(key("s"), .main, .inbox, .openSeats),
         row(key("s"), .sidebar, .other, .openSeats),
         // j and k, Down and Up: rows in the sidebar and in the lists, a few lines in a timeline.
