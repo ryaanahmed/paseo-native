@@ -6,7 +6,7 @@ import Testing
 
 /// Tool previews drawn as one selectable text: a diff's lines keep their colours and fill their
 /// backgrounds edge to edge, a selection across lines copies their text, input fields and logs lay out
-/// as the per-line views did.
+/// as the per-line views did, and a folded group's image strip loads only the thumbnails in view.
 @Suite(.serialized) @MainActor struct ToolTextTests {
     private static let diff = """
     --- a/Module.swift
@@ -241,8 +241,80 @@ import Testing
         #expect(cache.text(.diff(Self.diff, lineLimit: nil), style: darkStyle).text.string == Self.diff)
     }
 
+    /// A folded group keeps the images its reads showed in a strip that scrolls sideways. However many
+    /// images the group read, the strip mounts and loads only the thumbnails within its width.
+    @Test func imageStripLoadsOnlyTheThumbnailsInView() async throws {
+        let count = 200
+        let screenshot = try Self.screenshotPNG()
+        let reads = ImageStripReads()
+        let reader = HostFileReader { _ in
+            await reads.read()
+            return screenshot
+        }
+        let run = UUID().uuidString
+        let rows = (0..<count).map { index in
+            TimelineRow(id: "strip-\(run)-\(index)", turnId: nil, timestamp: nil,
+                        item: .toolCall(callId: "strip-\(index)", name: "read", status: "completed",
+                                        detail: .read(filePath: "/host/screenshot-\(index).png", content: nil),
+                                        error: nil, agentMessage: nil),
+                        isStreaming: false, isPending: false)
+        }
+        let window = offscreenWindow(contentRect: NSRect(x: -10000, y: -10000, width: 900, height: 300), styleMask: [.borderless])
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        let before = try #require(SessionOpenPhases.footprintMB())
+        var peak = before
+        var longest = Duration.zero
+        let clock = ContinuousClock()
+        let view = NSHostingView(rootView: ReadImageStrip(rows: rows).environment(\.hostFileReader, reader).frame(width: 900))
+        window.contentView = view
+
+        // Lay out and draw until the loads settle, timing each main-thread step.
+        var settled = 0
+        var lastReads = -1
+        for _ in 0..<150 {
+            let step = clock.measure {
+                view.layoutSubtreeIfNeeded()
+                view.displayIfNeeded()
+            }
+            longest = max(longest, step)
+            peak = max(peak, try #require(SessionOpenPhases.footprintMB()))
+            try await Task.sleep(for: .milliseconds(20))
+            let now = await reads.count
+            settled = now == lastReads && now > 0 ? settled + 1 : 0
+            lastReads = now
+            if settled >= 10 { break }
+        }
+        let loaded = await reads.count
+        print("STRIP images=\(count) loaded=\(loaded) hold=\(longest) footprint=\(before)..\(peak)")
+        #expect(loaded > 0)
+        #expect(loaded <= 12, "the strip loaded \(loaded) of \(count) thumbnails")
+        #expect(longest < .milliseconds(500))
+        #expect(peak - before < 150)
+    }
+
+    /// A screenshot-sized picture, as a read of a screen capture returns.
+    private static func screenshotPNG() throws -> Data {
+        let bitmap = try #require(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 1440, pixelsHigh: 900, bitsPerSample: 8,
+                                                   samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
+                                                   bytesPerRow: 0, bitsPerPixel: 0))
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: bitmap)
+        NSColor.systemTeal.setFill()
+        NSRect(x: 0, y: 0, width: 1440, height: 900).fill()
+        NSColor.white.setFill()
+        NSRect(x: 120, y: 120, width: 700, height: 400).fill()
+        NSGraphicsContext.restoreGraphicsState()
+        return try #require(bitmap.representation(using: .png, properties: [:]))
+    }
+
     private func surfaces(_ root: NSView) -> [ReplyNativeTextView] {
         if let view = root as? ReplyNativeTextView { return [view] }
         return root.subviews.flatMap { surfaces($0) }
     }
+}
+
+private actor ImageStripReads {
+    private(set) var count = 0
+    func read() { count += 1 }
 }

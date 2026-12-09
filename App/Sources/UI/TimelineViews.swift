@@ -918,8 +918,9 @@ struct ReadImageStrip: View {
     var body: some View {
         let images = images
         if !images.isEmpty {
+            // Lazy, so a group that read hundreds of images mounts and loads only the thumbnails in view.
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) {
+                LazyHStack(spacing: 8) {
                     ForEach(images) { r in
                         let p = r.readImagePath ?? ""
                         MarkdownImage(alt: (p as NSString).lastPathComponent, url: p, maxSize: CGSize(width: 220, height: 140), cacheKey: r.id)
