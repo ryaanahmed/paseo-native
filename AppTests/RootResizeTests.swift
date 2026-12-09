@@ -116,7 +116,7 @@ import Testing
     }
 
     private enum Arrival: String {
-        case edits, fields, messages
+        case edits, fields, markdown, messages
 
         func entries(count: Int) -> [JSONValue] {
             (1...count).map { index in
@@ -125,9 +125,15 @@ import Testing
                 case .messages:
                     item = ["type": "user_message", "messageId": .string("message-\(index)"),
                             "text": .string("Inspect module \(index).")]
-                case .edits, .fields:
+                case .edits, .fields, .markdown:
                     let detail: JSONValue
-                    if self == .edits {
+                    if self == .markdown {
+                        // A list of 380 items and ten fenced code blocks: each item was its own view, and
+                        // each code block still is.
+                        var text = (0..<380).map { "- item \(index)_\($0) of the tool's report" }
+                        for block in 0..<10 { text.append("```\nlet block\(index)_\(block) = 1\nprint(block)\n```") }
+                        detail = ["type": "plain_text", "label": "Report", "text": .string(text.joined(separator: "\n"))]
+                    } else if self == .edits {
                         let lines = (0..<400).map { "+let field\(index)_\($0) = \($0)" }
                         detail = ["type": "edit", "filePath": "Module.swift", "unifiedDiff": .string(lines.joined(separator: "\n"))]
                     } else {
@@ -146,7 +152,7 @@ import Testing
 
     @Test(arguments: [1, 5, 20, 50]) func expandedToolPage(count: Int) async throws {
         try await withFullTimelineDetail {
-            for arrival in [Arrival.fields, .edits] {
+            for arrival in [Arrival.fields, .edits, .markdown] {
                 try await measurePage(arrival, count: count)
             }
         }
@@ -221,9 +227,18 @@ import Testing
               + "footprint=\(mounted)..\(unmountPeak)")
 
         // One expanded group of tool calls arrives and leaves without holding the main thread or growing
-        // the process: each preview is one text view, however many lines or fields it draws.
+        // the process: each preview is one text view however many lines or fields it draws, and a
+        // Markdown preview adds one only for each code block.
         if arrival != .messages {
-            #expect(arrivalHold < .milliseconds(500), "\(arrival) \(count) arrival held \(arrivalHold)")
+            if arrival == .markdown {
+                // Markdown parses, builds and measures on the main actor as each preview mounts, about
+                // 40 ms for this preview, so twenty or more arriving together still hold past the bound.
+                withKnownIssue("Markdown tool previews are prepared on the main actor", isIntermittent: true) {
+                    #expect(arrivalHold < .milliseconds(500), "\(arrival) \(count) arrival held \(arrivalHold)")
+                }
+            } else {
+                #expect(arrivalHold < .milliseconds(500), "\(arrival) \(count) arrival held \(arrivalHold)")
+            }
             #expect(peak - before < 150, "\(arrival) \(count) arrival grew \(before)..\(peak) MB")
             #expect(unmountHold < .milliseconds(500), "\(arrival) \(count) unmount held \(unmountHold)")
             #expect(unmountPeak - mounted < 150, "\(arrival) \(count) unmount grew \(mounted)..\(unmountPeak) MB")
