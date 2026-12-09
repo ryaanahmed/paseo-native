@@ -27,8 +27,10 @@ enum InboxSeatStatus: Equatable {
 
 /// The list's groups, in display order.
 struct InboxGroups: Equatable {
+    /// The inbox's own section: conversations waiting on him, and mail he kept there with Command-Return.
     var waitingOnYou: [InboxConversation] = []
     var prompts: [InboxPrompt] = []
+    /// Conversations addressed only to the co-founder that wait on him, and any of them kept by Command-Return.
     var withCoFounder: [InboxConversation] = []
     /// Archive: the closed conversations, and mail waiting on a seat, which is where his send leaves it until the
     /// seat replies.
@@ -38,14 +40,17 @@ struct InboxGroups: Equatable {
     /// The index: these groups in the index's order, filtered, or the Archive list.
     var index = InboxIndex()
 
-    /// The conversations waiting on the owner, excluding session prompts.
-    var waitingCount: Int { waitingOnYou.count }
+    /// The conversations waiting on the owner, excluding session prompts and the mail he kept in the inbox.
+    var waitingCount: Int { waitingOnYou.count(where: \.isWaitingOnOwner) }
 
-    /// Conversations sort by the plugin's order (newest first); prompts by session title.
-    static func make(conversations: [InboxConversation], prompts: [InboxPrompt]) -> InboxGroups {
+    /// Conversations sort by the plugin's order (newest first); prompts by session title. Mail in `kept` that waits
+    /// on its seat stays in the section it was in before his send, instead of going to Archive.
+    static func make(conversations: [InboxConversation], prompts: [InboxPrompt], kept: Set<String> = []) -> InboxGroups {
         var groups = InboxGroups()
         for c in conversations {
             switch c.state {
+            case .waitingOnSeat where kept.contains(c.id) && c.isForCoFounderOnly: groups.withCoFounder.append(c)
+            case .waitingOnSeat where kept.contains(c.id): groups.waitingOnYou.append(c)
             case .closed, .waitingOnSeat: groups.archive.append(c)
             case .waitingOnYou where c.isForCoFounderOnly: groups.withCoFounder.append(c)
             case .waitingOnYou: groups.waitingOnYou.append(c)
@@ -281,6 +286,15 @@ enum InboxSelection: Hashable {
     case write
 }
 
+/// What a send does to the conversation it was sent in.
+enum InboxSendKind: Equatable {
+    /// Return, or the Send button: the conversation goes to Archive until a seat replies, and the index shows.
+    case archiving
+    /// Command-Return: the conversation stays where it was and the reader stays on it, with the keys in the reply
+    /// box for the next message.
+    case keeping
+}
+
 @MainActor @Observable
 final class InboxModel {
     /// The host whose `list` call has succeeded and still lists the plugin; nil hides the inbox.
@@ -314,8 +328,19 @@ final class InboxModel {
     var filter = ""
     private(set) var busy = false
     /// Counts the sends the plugin took (replies, answers, new messages), so the open conversation scrolls to his
-    /// message and returns the keyboard to nav mode once per send, whichever key or button sent it.
+    /// message once per send, whichever key or button sent it.
     private(set) var sends = 0
+    /// The kind of the last send counted in `sends`: after an archiving send the keyboard returns to nav mode, after
+    /// a keeping send it stays in the reply box.
+    private(set) var lastSendKind: InboxSendKind = .archiving
+    /// Mail he sent with Command-Return from the inbox, by conversation id, with the time the plugin gave the send.
+    /// The plugin files mail he sent as waiting on its seat, which Archive shows; these stay in the inbox instead
+    /// until he archives one, sends in it with Return, or a seat writes after his send. Kept in memory only: after a
+    /// relaunch they show in Archive, as the plugin files them.
+    private(set) var kept: [String: Date] = [:]
+    /// The conversation whose reader opens with the keys in its reply box: the one a Command-Return send from the
+    /// new message form started. The reader takes it once, when it appears.
+    private(set) var replyFocusPending: String?
     /// Counts ⌘N presses, so the new message form takes the keyboard even when it is already shown.
     private(set) var newMessageRequests = 0
 
@@ -389,6 +414,7 @@ final class InboxModel {
             rememberedHostId = target
             awaitingFirstList = false
             lastError = nil
+            if !kept.isEmpty { kept = Self.stillKept(kept, in: fresh) }
             await reloadOpenIfChanged(client: client)
         } catch {
             if hostId != target { clear() }
@@ -408,8 +434,39 @@ final class InboxModel {
         }
     }
 
+    /// The kept mail a fresh list leaves kept. A closed conversation was archived, here or on another device. One
+    /// a seat wrote in after his send waits on him again, and from then on the plugin's rule places it. A list read
+    /// before the send still shows the older state with an older time, so it ends no keep.
+    static func stillKept(_ kept: [String: Date], in list: InboxList) -> [String: Date] {
+        var still = kept
+        for c in list.conversations {
+            guard let sentAt = kept[c.id] else { continue }
+            switch c.state {
+            case .closed: still[c.id] = nil
+            case .waitingOnYou: if let updatedAt = c.updatedAt, updatedAt > sentAt { still[c.id] = nil }
+            case .waitingOnSeat: break
+            }
+        }
+        return still
+    }
+
+    /// Whether a conversation shows in the inbox rather than Archive: it waits on him, or he kept it there.
+    func isInInbox(_ conversation: InboxConversation) -> Bool {
+        conversation.state == .waitingOnYou || kept[conversation.id] != nil
+    }
+
+    /// The reader of `id` calls this as it appears: true once when a Command-Return send from the new message form
+    /// opened it, so its reply box takes the keys.
+    func takeReplyFocus(_ id: String) -> Bool {
+        guard replyFocusPending == id else { return false }
+        replyFocusPending = nil
+        return true
+    }
+
     private func clear() {
         hostId = nil
+        kept = [:]
+        replyFocusPending = nil
         list = InboxList()
         hide()
     }
@@ -445,6 +502,7 @@ final class InboxModel {
     /// reads it again.
     func showIndex() {
         selection = nil
+        replyFocusPending = nil
         hide()
     }
 
@@ -460,6 +518,7 @@ final class InboxModel {
     /// Loads a conversation's messages and shows it.
     func select(_ id: String, client: InboxClient?) async {
         selection = .conversation(id)
+        replyFocusPending = nil
         guard let client else { return }
         do {
             let conversation = try await client.get(id)
@@ -479,21 +538,30 @@ final class InboxModel {
         if let conversation = try? await client.get(id) { await show(conversation) }
     }
 
-    /// Sends the open conversation's reply box. Returns true when the plugin took the message.
-    func reply(client: InboxClient) async -> Bool {
-        guard let id = open?.id else { return false }
+    /// Sends the open conversation's reply box. Returns true when the plugin took the message. The draft loses the
+    /// text sent; anything typed after it while the send was out stays for the next message.
+    func reply(_ kind: InboxSendKind, client: InboxClient) async -> Bool {
+        guard let open else { return false }
+        let id = open.id
         let text = drafts.reply(id)
-        guard await send({ try await client.send(id, text: text, delivery: Self.defaultDelivery) })
-        else { return false }
-        drafts.setReply("", for: id)
+        guard await send(kind, fromInbox: isInInbox(open), {
+            try await client.send(id, text: text, delivery: Self.defaultDelivery)
+        }) else { return false }
+        drafts.setReply(Self.draftAfterSending(text, from: drafts.reply(id)), for: id)
         return true
     }
 
+    /// What is left of a reply draft once `sent` went out: what he typed after it while the send was out, else
+    /// nothing. A draft he changed in some other way during the send is kept whole, so nothing he typed is lost.
+    static func draftAfterSending(_ sent: String, from draft: String) -> String {
+        draft.hasPrefix(sent) ? String(draft.dropFirst(sent.count)) : draft
+    }
+
     /// Starts a conversation from the new message form. Returns true when the plugin took the message.
-    func write(client: InboxClient) async -> Bool {
+    func write(_ kind: InboxSendKind, client: InboxClient) async -> Bool {
         let draft = drafts.newMessage
         let subject = draft.subject.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard await send({
+        guard await send(kind, fromInbox: true, {
             try await client.write(seat: draft.seat, subject: subject, text: draft.text, delivery: Self.defaultDelivery)
         }) else { return false }
         drafts.setNewMessage(InboxNewMessageDraft())
@@ -504,38 +572,53 @@ final class InboxModel {
     func answer(_ option: Int, client: InboxClient) async -> Bool {
         guard let open, cardOption(option, in: open) != nil else { return false }
         let note = drafts.reply(open.id).trimmingCharacters(in: .whitespacesAndNewlines)
-        guard await send({
+        guard await send(.archiving, fromInbox: isInInbox(open), {
             try await client.answer(open.id, option: option, note: note.isEmpty ? nil : note, delivery: Self.defaultDelivery)
         }) else { return false }
         drafts.setReply("", for: open.id)
         return true
     }
 
-    /// Done: closes the open conversation.
+    /// Done: closes the open conversation. It is no longer kept in the inbox.
     func close(client: InboxClient) async -> Bool {
         guard let id = open?.id else { return false }
-        return await perform(sending: false) { try await client.close(id) } != nil
-    }
-
-    /// Every send (a reply, a new message, a card answer) goes through here: the call, always with the default
-    /// delivery, then what a send does to its conversation afterwards. Returns true when the plugin took the
-    /// message, so the caller clears the draft and nothing is sent twice.
-    private func send(_ call: () async throws -> InboxConversation) async -> Bool {
-        guard await perform(sending: true, call) != nil else { return false }
-        afterSend()
+        guard await perform({ try await client.close(id) }) != nil else { return false }
+        kept[id] = nil
         return true
     }
 
-    /// What a send does to its conversation afterwards: the reader leaves it for the index. The plugin has already
-    /// moved it out of the inbox: mail he wrote waits on its seat, which Archive shows and its No response list
-    /// keeps until he archives it, and an answered card is closed. A seat's reply brings it back to the inbox.
-    private func afterSend() {
-        showIndex()
+    /// Every send (a reply, a new message, a card answer) goes through here: the call, always with the default
+    /// delivery, then what the send's kind does to its conversation. `fromInbox` says whether the conversation
+    /// showed in the inbox before the send; a new message counts as in the inbox. Returns true when the plugin took
+    /// the message, so the caller clears the draft and nothing is sent twice.
+    private func send(_ kind: InboxSendKind, fromInbox: Bool, _ call: () async throws -> InboxConversation) async -> Bool {
+        let wasWriting = selection == .write
+        guard let conversation = await perform(call) else { return false }
+        lastSendKind = kind
+        sends += 1
+        switch kind {
+        case .archiving:
+            // The reader leaves it for the index. The plugin has already moved it out of the inbox: mail he wrote
+            // waits on its seat, which Archive shows and its No response list keeps until he archives it, and an
+            // answered card is closed. A seat's reply brings it back to the inbox.
+            kept[conversation.id] = nil
+            showIndex()
+        case .keeping:
+            // The reader stays on it. Mail the plugin filed as waiting on its seat stays in the inbox when it was
+            // there; one opened from Archive stays in Archive.
+            if fromInbox && conversation.state == .waitingOnSeat {
+                // Without a time from the plugin no seat message can be told to come after the send, so only
+                // archiving, a Return send or a close ends the keep.
+                kept[conversation.id] = conversation.updatedAt ?? .distantFuture
+            }
+            if wasWriting { replyFocusPending = conversation.id }
+        }
+        return true
     }
 
     /// Runs one call that returns the changed conversation, shows it, puts it at the top of the list and returns
-    /// it. A send that went through is counted; a failed call counts nothing and returns nil.
-    private func perform(sending: Bool, _ call: () async throws -> InboxConversation) async -> InboxConversation? {
+    /// it. A failed call returns nil and leaves the selection and the reader as they were.
+    private func perform(_ call: () async throws -> InboxConversation) async -> InboxConversation? {
         busy = true
         defer { busy = false }
         do {
@@ -543,7 +626,6 @@ final class InboxModel {
             selection = .conversation(conversation.id)
             await show(conversation)
             upsert(conversation)
-            if sending { sends += 1 }
             lastError = nil
             return conversation
         } catch {

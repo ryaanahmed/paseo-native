@@ -379,16 +379,16 @@ actor FakeInboxPlugin: InboxTransport {
         #expect(inbox.open?.id == "w-7")
 
         inbox.drafts.setReply("where are we?", for: "w-7")
-        #expect(await inbox.reply(client: client))
+        #expect(await inbox.reply(.archiving, client: client))
         inbox.drafts.setNewMessage(InboxNewMessageDraft(seat: "Engine", subject: " Latency ", text: "where?"))
-        #expect(await inbox.write(client: client))
+        #expect(await inbox.write(.archiving, client: client))
 
         // A send the plugin refuses keeps his text for the retry and counts no send.
         await inbox.select("w-7", client: client)
         let sends = inbox.sends
         await plugin.setFailing(true)
         inbox.drafts.setReply("again", for: "w-7")
-        #expect(!(await inbox.reply(client: client)))
+        #expect(!(await inbox.reply(.archiving, client: client)))
         #expect(inbox.drafts.reply("w-7") == "again")
         #expect(inbox.sends == sends)
 
@@ -407,7 +407,7 @@ actor FakeInboxPlugin: InboxTransport {
         let inbox = Self.makeInbox()
         await inbox.select("w-7", client: client)
         inbox.drafts.setReply("Thanks, done.\n\n", for: "w-7")
-        #expect(await inbox.reply(client: client))
+        #expect(await inbox.reply(.archiving, client: client))
 
         // His text as typed and nothing else: the plugin's waiting_on_seat is what moves it to Archive.
         #expect(await plugin.calls.filter { $0.method != "get" } == [
@@ -438,13 +438,203 @@ actor FakeInboxPlugin: InboxTransport {
         let inbox = Self.makeInbox()
         inbox.selection = .write
         inbox.drafts.setNewMessage(InboxNewMessageDraft(seat: "Engine", subject: "Latency", text: "FYI: fixed."))
-        #expect(await inbox.write(client: client))
+        #expect(await inbox.write(.archiving, client: client))
         #expect(await plugin.calls == [
             .init(method: "send", input: ["seat": "Engine", "subject": "Latency", "text": "FYI: fixed.", "delivery": "steer"]),
         ])
         #expect(inbox.selection == nil)
         #expect(inbox.drafts.newMessage.isEmpty)
         #expect(inbox.list.conversations.first?.state == .waitingOnSeat)
+        #expect(inbox.kept.isEmpty)
+        #expect(inbox.replyFocusPending == nil)
+    }
+
+    // MARK: Command-Return: a send that keeps its conversation
+
+    /// The store reading the index plugin's list, with `id` open in the reader.
+    static func reading(_ id: String, _ plugin: IndexInboxPlugin) async -> (InboxModel, InboxClient) {
+        let client = InboxClient(transport: plugin)
+        let inbox = makeInbox()
+        await inbox.refresh(target: "winbox", client: client)
+        await inbox.select(id, client: client)
+        return (inbox, client)
+    }
+
+    static func groups(_ inbox: InboxModel) -> InboxGroups {
+        InboxGroups.make(conversations: inbox.list.conversations, prompts: [], kept: Set(inbox.kept.keys))
+    }
+
+    @Test func aKeepingReplyStaysInTheReaderAndTheInboxUntilAReturnSend() async throws {
+        let plugin = InboxNavigationTests.plugin()
+        let (inbox, client) = await Self.reading("a", plugin)
+        #expect(Self.groups(inbox).waitingCount == 2)
+
+        inbox.drafts.setReply("first", for: "a")
+        #expect(await inbox.reply(.keeping, client: client))
+
+        // The same call a Return send makes; the plugin files the mail as waiting on its seat.
+        #expect(await plugin.calls.filter { $0.method == "send" }.map(\.input) == [["id": "a", "text": "first", "delivery": "steer"]])
+        #expect(inbox.list.conversations.first { $0.id == "a" }?.state == .waitingOnSeat)
+        // The reader stays on it with his message shown, the box is empty, and the conversation stays in the inbox,
+        // where it does not count as waiting on him.
+        #expect(inbox.sends == 1)
+        #expect(inbox.lastSendKind == .keeping)
+        #expect(inbox.selection == .conversation("a"))
+        #expect(inbox.open?.messages.last?.text == "first")
+        #expect(inbox.drafts.reply("a") == "")
+        #expect(inbox.lastError == nil)
+        #expect(inbox.kept.keys.sorted() == ["a"])
+        #expect(inbox.replyFocusPending == nil)
+        var groups = Self.groups(inbox)
+        #expect(groups.waitingOnYou.map(\.id).sorted() == ["a", "b"])
+        #expect(!groups.archive.map(\.id).contains("a"))
+        #expect(groups.waitingCount == 1)
+        #expect(inbox.waitingCount == 1)
+        let index = InboxIndex.make(groups, done: false, filter: "")
+        #expect(index.ids == ["c:b", "c:a", "c:d", "c:c"])
+        #expect(index.rows.first { $0.id == "c:a" }?.waitingOnYou == false)
+        #expect(InboxIndex.make(groups, done: true, archiveFilter: .noResponse, filter: "").ids.isEmpty)
+
+        // A poll keeps it there, and a second Command-Return send goes from the same reader.
+        await inbox.refresh(target: "winbox", client: client)
+        #expect(inbox.kept.keys.sorted() == ["a"])
+        inbox.drafts.setReply("second", for: "a")
+        #expect(await inbox.reply(.keeping, client: client))
+        #expect(inbox.sends == 2)
+        #expect(inbox.selection == .conversation("a"))
+        #expect(inbox.kept.keys.sorted() == ["a"])
+
+        // A Return send archives it as before: the index shows and it is in Archive under No response.
+        inbox.drafts.setReply("last", for: "a")
+        #expect(await inbox.reply(.archiving, client: client))
+        #expect(inbox.sends == 3)
+        #expect(inbox.lastSendKind == .archiving)
+        #expect(inbox.selection == nil)
+        #expect(inbox.open == nil)
+        #expect(inbox.kept.isEmpty)
+        groups = Self.groups(inbox)
+        #expect(groups.archive.map(\.id).contains("a"))
+        #expect(InboxIndex.make(groups, done: true, archiveFilter: .noResponse, filter: "").ids == ["c:a"])
+        #expect(await plugin.calls.filter { $0.method == "send" }.map { $0.input["text"] } == ["first", "second", "last"])
+        #expect(await plugin.calls.allSatisfy { $0.method != "close" })
+    }
+
+    @Test func archivingAKeptConversationEndsTheKeep() async throws {
+        let plugin = InboxNavigationTests.plugin()
+        let (inbox, client) = await Self.reading("a", plugin)
+        inbox.drafts.setReply("first", for: "a")
+        #expect(await inbox.reply(.keeping, client: client))
+        #expect(inbox.kept.keys.sorted() == ["a"])
+
+        // e: the plugin closes it and it goes to Archive.
+        #expect(await inbox.close(client: client))
+        #expect(inbox.kept.isEmpty)
+        #expect(Self.groups(inbox).archive.map(\.id).contains("a"))
+    }
+
+    @Test func aKeepingSendFromArchiveLeavesItInArchive() async throws {
+        let plugin = InboxNavigationTests.plugin()
+        let (inbox, client) = await Self.reading("x", plugin)
+        #expect(inbox.open?.state == .closed)
+        inbox.drafts.setReply("one more thing", for: "x")
+        #expect(await inbox.reply(.keeping, client: client))
+
+        // The reader stays on it, and the plugin's waiting on its seat keeps it in Archive, now under No response.
+        #expect(inbox.selection == .conversation("x"))
+        #expect(inbox.drafts.reply("x") == "")
+        #expect(inbox.kept.isEmpty)
+        let groups = Self.groups(inbox)
+        #expect(groups.archive.map(\.id).contains("x"))
+        #expect(InboxIndex.make(groups, done: true, archiveFilter: .noResponse, filter: "").ids == ["c:x"])
+    }
+
+    @Test func aSeatWritingAfterTheSendEndsTheKeepAndAnOlderListDoesNot() async throws {
+        let plugin = InboxNavigationTests.plugin()
+        let (inbox, client) = await Self.reading("a", plugin)
+        inbox.drafts.setReply("first", for: "a")
+        #expect(await inbox.reply(.keeping, client: client))
+
+        // The seat answers: the plugin's rule makes it wait on him, in the inbox, with no keep left to end.
+        await plugin.seatWrites("a", text: "Done", at: "2026-12-05T15:00:00Z")
+        await inbox.refresh(target: "winbox", client: client)
+        #expect(inbox.kept.isEmpty)
+        #expect(Self.groups(inbox).waitingOnYou.map(\.id).sorted() == ["a", "b"])
+
+        // The rule on its own. A list read before the send shows the old state with a time no later than the send's.
+        let sentAt = Date(timeIntervalSince1970: 1_000)
+        func list(_ state: String, _ updated: Double?) throws -> InboxList {
+            var row: [String: JSONValue] = ["id": "k", "kind": "mail", "state": .string(state)]
+            if let updated { row["updatedAt"] = .string(ISO8601DateFormatter().string(from: Date(timeIntervalSince1970: updated))) }
+            return try #require(InboxList(.object(["conversations": .array([.object(row)])])))
+        }
+        let kept = ["k": sentAt]
+        #expect(InboxModel.stillKept(kept, in: try list("waiting_on_you", 999)) == kept)
+        #expect(InboxModel.stillKept(kept, in: try list("waiting_on_you", 1_000)) == kept)
+        #expect(InboxModel.stillKept(kept, in: try list("waiting_on_you", nil)) == kept)
+        #expect(InboxModel.stillKept(kept, in: try list("waiting_on_seat", 2_000)) == kept)
+        #expect(InboxModel.stillKept(kept, in: InboxList()) == kept)
+        #expect(InboxModel.stillKept(kept, in: try list("waiting_on_you", 1_001)).isEmpty)
+        #expect(InboxModel.stillKept(kept, in: try list("closed", 999)).isEmpty)
+    }
+
+    @Test func aKeepingNewMessageOpensItsReaderInTheInbox() async throws {
+        let started = try JSONValue.parse(#"{"id":"w-9","kind":"mail","subject":"Latency","seat":"Engine","state":"waiting_on_seat","updatedAt":"2026-12-03T14:16:00Z"}"#)
+        let plugin = FakeInboxPlugin(["send": started])
+        let client = InboxClient(transport: plugin)
+        let inbox = Self.makeInbox()
+        inbox.newMessage()
+        inbox.drafts.setNewMessage(InboxNewMessageDraft(seat: "Engine", subject: "Latency", text: "FYI: fixed."))
+        #expect(await inbox.write(.keeping, client: client))
+
+        #expect(await plugin.calls == [
+            .init(method: "send", input: ["seat": "Engine", "subject": "Latency", "text": "FYI: fixed.", "delivery": "steer"]),
+        ])
+        #expect(inbox.selection == .conversation("w-9"))
+        #expect(inbox.open?.id == "w-9")
+        #expect(inbox.drafts.newMessage.isEmpty)
+        #expect(inbox.lastSendKind == .keeping)
+        #expect(inbox.kept.keys.sorted() == ["w-9"])
+        #expect(Self.groups(inbox).waitingOnYou.map(\.id) == ["w-9"])
+
+        // Its reader takes the keys once, as it appears; no other reader does, and opening it again does not.
+        #expect(!inbox.takeReplyFocus("w-8"))
+        #expect(inbox.takeReplyFocus("w-9"))
+        #expect(!inbox.takeReplyFocus("w-9"))
+    }
+
+    @Test func aFailedKeepingSendKeepsTheTextTheReaderAndTheForm() async throws {
+        let plugin = InboxNavigationTests.plugin()
+        await plugin.setFailingSends(true)
+        let (inbox, client) = await Self.reading("a", plugin)
+        inbox.drafts.setReply("ok", for: "a")
+        #expect(!(await inbox.reply(.keeping, client: client)))
+        #expect(inbox.lastError != nil)
+        #expect(inbox.sends == 0)
+        #expect(inbox.selection == .conversation("a"))
+        #expect(inbox.open?.id == "a")
+        #expect(inbox.drafts.reply("a") == "ok")
+        #expect(inbox.kept.isEmpty)
+        #expect(Self.groups(inbox).waitingOnYou.map(\.id).sorted() == ["a", "b"])
+
+        // From the new message form: the form stays, with its draft, and no reader is waiting for the keys.
+        let failing = FakeInboxPlugin([:])
+        await failing.setFailing(true)
+        inbox.newMessage()
+        let draft = InboxNewMessageDraft(seat: "Engine", subject: "s", text: "t")
+        inbox.drafts.setNewMessage(draft)
+        #expect(!(await inbox.write(.keeping, client: InboxClient(transport: failing))))
+        #expect(inbox.selection == .write)
+        #expect(inbox.drafts.newMessage == draft)
+        #expect(inbox.replyFocusPending == nil)
+        #expect(inbox.kept.isEmpty)
+        inbox.drafts.setNewMessage(InboxNewMessageDraft())
+    }
+
+    @Test func aSentReplyLeavesWhatWasTypedWhileItWasOut() {
+        #expect(InboxModel.draftAfterSending("ok", from: "ok") == "")
+        #expect(InboxModel.draftAfterSending("ok", from: "ok\nnext") == "\nnext")
+        #expect(InboxModel.draftAfterSending("ok", from: "o") == "o")
+        #expect(InboxModel.draftAfterSending("ok", from: "") == "")
     }
 
     @Test func answersACardByNumberWithTheReplyBoxAsItsNote() async throws {
@@ -668,17 +858,17 @@ actor FakeInboxPlugin: InboxTransport {
 
         inbox.drafts.setReply("sent soon", for: "w-7")
         await plugin.setFailing(true)
-        #expect(!(await inbox.reply(client: client)))
+        #expect(!(await inbox.reply(.archiving, client: client)))
         #expect(InboxDrafts(defaults: defaults).reply("w-7") == "sent soon")
 
         await plugin.setFailing(false)
-        #expect(await inbox.reply(client: client))
+        #expect(await inbox.reply(.archiving, client: client))
         #expect(inbox.drafts.reply("w-7").isEmpty)
         #expect(inbox.drafts.conversationsWithDrafts.isEmpty)
         #expect(InboxDrafts(defaults: defaults).reply("w-7").isEmpty)
 
         inbox.drafts.setNewMessage(InboxNewMessageDraft(seat: "Engine", subject: "s", text: "t"))
-        #expect(await inbox.write(client: client))
+        #expect(await inbox.write(.archiving, client: client))
         #expect(InboxDrafts(defaults: defaults).newMessage.isEmpty)
     }
 

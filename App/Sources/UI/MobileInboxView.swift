@@ -207,7 +207,7 @@ struct MobileInboxConversationView: View {
         guard !model.inbox.busy, model.inbox.selection == .conversation(id), model.inbox.open?.id == id,
               !model.inbox.drafts.reply(id).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
               let client = model.inboxClient() else { return false }
-        return await model.inbox.reply(client: client)
+        return await model.inbox.reply(.archiving, client: client)
     }
 }
 
@@ -427,7 +427,7 @@ private struct MobileInboxWriteView: View {
     private func send() {
         guard !model.inbox.busy, let client = model.inboxClient() else { return }
         Task {
-            guard await model.inbox.write(client: client) else { return }
+            guard await model.inbox.write(.archiving, client: client) else { return }
             model.inbox.showDone = false
             dismiss()
         }

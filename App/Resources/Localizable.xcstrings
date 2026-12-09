@@ -14308,34 +14308,50 @@
         }
       }
     },
-    "Return or Command-Return to send. Shift-Return for a new line.": {
+    "Return sends and archives the conversation. Command-Return sends and keeps it open for another message. Shift-Return starts a new line.": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Return or Command-Return to send. Shift-Return for a new line."
+            "value": "Return sends and archives the conversation. Command-Return sends and keeps it open for another message. Shift-Return starts a new line."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "按回车键或 Command-回车键发送。按 Shift-回车键换行。"
+            "value": "按回车键发送并归档对话。按 Command-回车键发送并保持对话打开，以便继续发送。按 Shift-回车键换行。"
           }
         }
       }
     },
-    "Send from the reply or message body": {
+    "Send from the reply or message body, and archive the conversation": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Send from the reply or message body"
+            "value": "Send from the reply or message body, and archive the conversation"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "在回复框或消息正文中发送"
+            "value": "在回复框或消息正文中发送，并归档对话"
+          }
+        }
+      }
+    },
+    "Send, and keep the conversation open for another message": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Send, and keep the conversation open for another message"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "发送，并保持对话打开，以便继续发送"
           }
         }
       }
