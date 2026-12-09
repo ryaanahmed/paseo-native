@@ -99,7 +99,18 @@ final class StallRecorder: Sendable {
     func timelineIsFollowingBottom() -> Bool? {
         state.withLock { $0.crumb.followingBottom }
     }
+
+    /// Composer size requests since the last heartbeat.
+    func composerMeasurementCount() -> Int {
+        state.withLock { $0.crumb.composerMeasurements }
+    }
     #endif
+
+    /// SwiftUI asked the session composer for its size. Counted apart from `StallCounts` and written
+    /// beside the tool preview counts, so a line says whether a hold went through the composer.
+    func composerMeasurement() {
+        state.withLock { $0.crumb.composerMeasurements += 1 }
+    }
 
     /// The timeline issued a scroll: counted, and the last action.
     func programmaticScroll() {
@@ -236,6 +247,7 @@ final class StallRecorder: Sendable {
             $0.heartbeatPending = false
             $0.heartbeats += 1
             $0.crumb.counts = StallCounts()
+            $0.crumb.composerMeasurements = 0
         }
     }
 
@@ -340,7 +352,7 @@ final class StallRecorder: Sendable {
             mainThreadCPUMilliseconds: cpuMilliseconds, mountedFirstDisplayIndex: crumb.mountedRange?.first,
             mountedLastDisplayIndex: crumb.mountedRange?.last,
             longestExpandedToolGroup: tools?.longestExpandedGroup, diffLinesOffered: tools?.diffLines,
-            toolInputFieldsOffered: tools?.inputFields)
+            toolInputFieldsOffered: tools?.inputFields, composerMeasurements: crumb.composerMeasurements)
     }
 
     private static let logger = Logger(subsystem: Bundle.main.bundleIdentifier ?? "Paseo", category: "stalls")
@@ -438,6 +450,9 @@ struct StallLine: Codable, Equatable, Sendable {
     var longestExpandedToolGroup: Int?
     var diffLinesOffered: Int?
     var toolInputFieldsOffered: Int?
+    /// Size requests the session composer answered since the last heartbeat: for a stall line, inside the
+    /// stall so far. Each is answered from the composer's measurement at that width when it has one.
+    var composerMeasurements: Int?
 }
 
 private struct Breadcrumb: Sendable {
@@ -453,6 +468,7 @@ private struct Breadcrumb: Sendable {
     var lastAction: StallRecorder.Action?
     var lastActionAt: SuspendingClock.Instant?
     var counts = StallCounts()
+    var composerMeasurements = 0
     var viewportHeights: [Double] = []
     var launch: LaunchPhases?
 

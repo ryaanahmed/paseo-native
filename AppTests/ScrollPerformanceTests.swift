@@ -707,9 +707,11 @@ import Testing
         return false
     }
 
-    func mount() {
-        view.rootView = AnyView(AgentView(host: host, agentId: agent.id, workspace: nil, reading: reading,
-                                          displayCache: display, lightboxGallery: gallery).environment(model))
+    /// Mounts the session view, optionally inside `wrap`.
+    func mount(wrap: (AnyView) -> AnyView = { $0 }) {
+        let session = AnyView(AgentView(host: host, agentId: agent.id, workspace: nil, reading: reading,
+                                        displayCache: display, lightboxGallery: gallery))
+        view.rootView = AnyView(wrap(session).environment(model))
     }
 
     func unmount() { view.rootView = AnyView(EmptyView()) }

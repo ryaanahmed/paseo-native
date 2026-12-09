@@ -359,6 +359,83 @@ extension ComposerView: Equatable {
     }
 }
 
+extension View {
+    /// On the Mac, sizes the session composer through `ComposerSizeBoundary`. Elsewhere, unchanged.
+    @ViewBuilder func composerSizeBoundary() -> some View {
+        #if os(macOS)
+        ComposerSizeBoundary { self }
+        #else
+        self
+        #endif
+    }
+}
+
+#if os(macOS)
+/// The session composer's size, asked of its content once per width until the content changes.
+///
+/// The composer sits in the session view's bottom inset under several stacks. A stack sizes each child at
+/// its minimum, its maximum and the size it gives, and does that again for every size its own parent asks
+/// of it, so the requests reaching the composer multiply with the stacks above it. Each request laid out
+/// the composer's own stacks, paddings and text view again. The composer's height follows from its width
+/// alone (it never stretches to fill), so this answers every request at a width it has seen from the size
+/// it kept, and lays the composer out once per width. SwiftUI calls `updateCache` when anything inside the
+/// composer changes, which forgets the kept sizes.
+struct ComposerSizeBoundary: Layout {
+    struct Sizes {
+        var byWidth: [CGFloat: CGSize] = [:]
+    }
+
+    /// Widths kept between two changes of the composer; a live resize offers a new width at every step.
+    private static let keptWidths = 16
+
+    func makeCache(subviews: Subviews) -> Sizes { Sizes() }
+
+    func updateCache(_ cache: inout Sizes, subviews: Subviews) {
+        cache = Sizes()
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout Sizes) -> CGSize {
+        StallRecorder.shared.composerMeasurement()
+        #if DEBUG
+        MainActor.assumeIsolated { ComposerSizeCounters.requests += 1 }
+        #endif
+        guard let content = subviews.first else { return .zero }
+        // An unspecified width asks for the ideal width; -1 keeps it apart from every real width.
+        let key = proposal.width ?? -1
+        if let size = cache.byWidth[key] { return size }
+
+        #if DEBUG
+        MainActor.assumeIsolated { ComposerSizeCounters.misses += 1 }
+        #endif
+        let size = content.sizeThatFits(ProposedViewSize(width: proposal.width, height: nil))
+        if cache.byWidth.count >= Self.keptWidths { cache.byWidth.removeAll(keepingCapacity: true) }
+        cache.byWidth[key] = size
+        return size
+    }
+
+    // No alignment guides of its own: an alignment request from the stacks above lays nothing out.
+    func explicitAlignment(of guide: HorizontalAlignment, in bounds: CGRect, proposal: ProposedViewSize,
+                           subviews: Subviews, cache: inout Sizes) -> CGFloat? { nil }
+    func explicitAlignment(of guide: VerticalAlignment, in bounds: CGRect, proposal: ProposedViewSize,
+                           subviews: Subviews, cache: inout Sizes) -> CGFloat? { nil }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout Sizes) {
+        // The same proposal the size came from: the given width and the composer's own height.
+        subviews.first?.place(at: bounds.origin, anchor: .topLeading,
+                              proposal: ProposedViewSize(width: bounds.width, height: nil))
+    }
+}
+
+#if DEBUG
+/// Size requests `ComposerSizeBoundary` answered and the ones that laid the composer out, across all composers,
+/// read by the composer layout tests.
+@MainActor enum ComposerSizeCounters {
+    static var requests = 0
+    static var misses = 0
+}
+#endif
+#endif
+
 // 任务区独立观察数据，输入文字变化不再重建它的派生列表。
 private struct ComposerTaskChips: View {
     let host: HostStore

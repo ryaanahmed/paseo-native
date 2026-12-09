@@ -284,6 +284,9 @@ struct MacComposerTextView: NSViewRepresentable {
         context.coordinator.wanted = want
     }
     func sizeThatFits(_ proposal: ProposedViewSize, nsView scroll: NSScrollView, context: Context) -> CGSize? {
+        #if DEBUG
+        ComposerTextMeasurement.note(proposal)
+        #endif
         guard let width = proposal.width, width.isFinite, width > 0 else { return nil }
         return context.coordinator.measurement.size(text, width: width, fontSize: fontSize)
     }
@@ -313,8 +316,9 @@ struct MacComposerTextView: NSViewRepresentable {
 
 /// 高度测量只布局最多 12 行；全文保留在原生编辑器中，可滚动、选中和撤销。
 /// The composer's height for a width: its draft laid out at the font size, between 3 and 12 lines.
-/// SwiftUI asks at more than one width in one layout (a stack's flexibility probe, then the width it
-/// gives), so the last few widths are kept for the current text; a new text or font size clears them.
+/// One layout of the window asks at several widths (the stacks around the session probe their minimum,
+/// their maximum and the width they give), so the last eight widths are kept for the current text, the
+/// oldest dropped first; a new text or font size clears them.
 @MainActor final class ComposerTextMeasurement {
     private let storage = NSTextStorage()
     private let layout = NSLayoutManager()
@@ -322,6 +326,9 @@ struct MacComposerTextView: NSViewRepresentable {
     private var measuredText = ""
     private var measuredFont: CGFloat = 0
     private var measuredSizes: [CGFloat: CGSize] = [:]
+    /// The widths in `measuredSizes`, oldest first.
+    private var measuredWidths: [CGFloat] = []
+    private static let keptWidths = 8
     init() {
         container.lineFragmentPadding = 0
         storage.addLayoutManager(layout)
@@ -332,6 +339,17 @@ struct MacComposerTextView: NSViewRepresentable {
     /// Calls and text layouts across all composers, so a test can count them per scroll step.
     static var calls = 0
     static var layouts = 0
+    /// Every proposal SwiftUI sent the representable, including those it answers with nil.
+    static var proposals = 0
+    /// Proposals by "width×height", while a test sets it to a dictionary.
+    static var proposalLog: [String: Int]?
+    static func note(_ proposal: ProposedViewSize) {
+        proposals += 1
+        if proposalLog != nil {
+            let key = "\(proposal.width.map { "\($0)" } ?? "nil")×\(proposal.height.map { "\($0)" } ?? "nil")"
+            proposalLog?[key, default: 0] += 1
+        }
+    }
     #endif
 
     func size(_ text: String, width: CGFloat, fontSize: CGFloat) -> CGSize {
@@ -343,6 +361,7 @@ struct MacComposerTextView: NSViewRepresentable {
             measuredText = text
             measuredFont = fontSize
             measuredSizes.removeAll(keepingCapacity: true)
+            measuredWidths.removeAll(keepingCapacity: true)
         }
         if let size = measuredSizes[width] { return size }
 
@@ -354,7 +373,10 @@ struct MacComposerTextView: NSViewRepresentable {
         layout.ensureLayout(for: container)
         let height = max(layout.usedRect(for: container).height, layout.extraLineFragmentRect.maxY)
         let size = CGSize(width: width, height: ceil(min(max(height, line * 3), line * 12)))
-        if measuredSizes.count >= 4 { measuredSizes.removeAll(keepingCapacity: true) }
+        if measuredWidths.count >= Self.keptWidths {
+            measuredSizes[measuredWidths.removeFirst()] = nil
+        }
+        measuredWidths.append(width)
         measuredSizes[width] = size
         return size
     }
