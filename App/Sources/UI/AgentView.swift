@@ -496,8 +496,13 @@ struct AgentView: View {
         }
         if let openDisplay { SessionOpenPhases.displayed(openDisplay) }
         let mountedRange = live ? displayCache.mountedRange : items.indices
+        // The mounted items go to the recorder as they are; it counts their tool previews only if it
+        // writes a stall line. Reading the expansion choices makes this body run again on a toggle.
         StallRecorder.shared.noteTimeline(session: agentId, displayItems: itemCount,
-                                         mountedRange: mountedRange, followingBottom: atBottom)
+                                         mountedRange: mountedRange, followingBottom: atBottom,
+                                         tools: ToolPreviewWindow(items: items, expanded: reading.expanded,
+                                                                  fullDetail: timelineDetail == TimelineDetail.full.rawValue,
+                                                                  autoExpandReasoning: autoExpandReasoning))
         let attached = live && reading.window.attached
         let reader = env?.fileReader
         let detail = TimelineDetail(rawValue: timelineDetail) ?? .collapseTurns

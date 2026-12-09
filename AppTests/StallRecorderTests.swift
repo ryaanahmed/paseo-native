@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+@testable import PaseoKit
 @testable import PaseoUI
 #if arch(arm64)
 import StallSampling
@@ -31,7 +32,22 @@ import StallSampling
         defer { try? FileManager.default.removeItem(at: directory) }
         let recorder = StallRecorder(directory: directory)
         recorder.noteDestination(.agent(AgentRef(serverId: "host-1", agentId: "agent-1")))
-        recorder.noteTimeline(session: "agent-1", displayItems: 420, mountedRange: 180..<420, followingBottom: true)
+        // The mounted items hold one expanded group: an edit of 12 lines and an unknown tool with 3 input fields.
+        let edit = TimelineRow(id: "edit", turnId: nil, timestamp: nil,
+                               item: .toolCall(callId: "edit", name: "edit", status: "completed",
+                                               detail: .edit(filePath: "A.swift", oldString: nil, newString: nil,
+                                                             unifiedDiff: (0..<12).map { "+line \($0)" }.joined(separator: "\n")),
+                                               error: nil, agentMessage: nil),
+                               isStreaming: false, isPending: false)
+        let custom = TimelineRow(id: "custom", turnId: nil, timestamp: nil,
+                                 item: .toolCall(callId: "custom", name: "custom", status: "completed",
+                                                 detail: .unknown(["input": ["a": "1", "b": "2", "c": "3"]]),
+                                                 error: nil, agentMessage: nil),
+                                 isStreaming: false, isPending: false)
+        let tools = ToolPreviewWindow(items: [.group(id: "g-edit", rows: [edit, custom])], expanded: [:],
+                                      fullDetail: true, autoExpandReasoning: true)
+        recorder.noteTimeline(session: "agent-1", displayItems: 420, mountedRange: 180..<420, followingBottom: true,
+                              tools: tools)
         recorder.count(.viewportHeight, 500)
         recorder.start()
         defer { recorder.stop() }
@@ -85,6 +101,9 @@ import StallSampling
         #expect(stall.displayItems == 420)
         #expect(stall.mountedFirstDisplayIndex == 180)
         #expect(stall.mountedLastDisplayIndex == 419)
+        #expect(stall.longestExpandedToolGroup == 2)
+        #expect(stall.diffLinesOffered == 12)
+        #expect(stall.toolInputFieldsOffered == 3)
         #expect(stall.followingBottom == true)
         #expect(stall.textSelected)
         #expect(stall.lastAction == .programmaticScroll)
@@ -169,6 +188,7 @@ import StallSampling
             #expect(line.stallSerial == serial)
             #expect(line.mountedFirstDisplayIndex == nil)
             #expect(line.mountedLastDisplayIndex == nil)
+            #expect(line.longestExpandedToolGroup == nil)
             #expect(abs(line.seconds * 1_000 - Double(wall)) <= 51)
             print("STALLCPU spinning=\(spinning) kind=\(line.kind) wall=\(wall) cpu=\(cpu)")
             if spinning {

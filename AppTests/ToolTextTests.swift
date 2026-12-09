@@ -6,7 +6,8 @@ import Testing
 
 /// Tool previews drawn as one selectable text: a diff's lines keep their colours and fill their
 /// backgrounds edge to edge, a selection across lines copies their text, input fields and logs lay out
-/// as the per-line views did, and a folded group's image strip loads only the thumbnails in view.
+/// as the per-line views did, a folded group's image strip loads only the thumbnails in view, and the
+/// stall record counts what the mounted items would draw.
 @Suite(.serialized) @MainActor struct ToolTextTests {
     private static let diff = """
     --- a/Module.swift
@@ -239,6 +240,36 @@ import Testing
         let darkStyle = ToolTextStyle(environment: dark)
         #expect(darkStyle.appearance != style.appearance)
         #expect(cache.text(.diff(Self.diff, lineLimit: nil), style: darkStyle).text.string == Self.diff)
+    }
+
+    @Test func stallCountsReadTheExpandedToolPreviews() {
+        let collapsedEdit = Self.row("b0", .edit(filePath: "B.swift", oldString: nil, newString: nil, unifiedDiff: Self.lines(10)))
+        let collapsed = [collapsedEdit] + (1..<6).map { Self.row("b\($0)", .shell(command: "true", cwd: nil, output: nil, exitCode: 0)) }
+        let fieldsTwo: JSONValue = ["input": ["a": "1", "b": "2"]]
+        let items: [DisplayItem] = [
+            .group(id: "g-a0", rows: [
+                Self.row("a0", .edit(filePath: "A.swift", oldString: nil, newString: nil, unifiedDiff: Self.lines(500))),
+                Self.row("a1", .edit(filePath: "A.swift", oldString: nil, newString: nil, unifiedDiff: Self.lines(3))),
+                Self.row("a2", .unknown(["input": ["k1": "v", "k2": "v", "k3": "v", "k4": "v", "k5": "v"]])),
+                TimelineRow(id: "a3", turnId: nil, timestamp: nil, item: .reasoning(text: "Thinking"), isStreaming: false, isPending: false),
+            ]),
+            .group(id: "g-b0", rows: collapsed),
+            .row(Self.row("c0", .edit(filePath: "C.swift", oldString: "one\ntwo", newString: "one\ntwo\nthree", unifiedDiff: nil)), footer: false),
+            .turnSummary(id: "turn-x", label: "Worked", hidden: [
+                .group(id: "g-d0", rows: [Self.row("d0", .unknown(fieldsTwo)), Self.row("d1", .unknown(fieldsTwo))]),
+            ]),
+            .turnSummary(id: "turn-y", label: "Worked", hidden: [
+                .group(id: "g-e0", rows: (0..<10).map { Self.row("e\($0)", .unknown(fieldsTwo)) }),
+            ]),
+        ]
+        let full = ToolPreviewWindow(items: items, expanded: ["tools-b0": false, "turn-x": true],
+                                     fullDetail: true, autoExpandReasoning: true).counts()
+        #expect(full == ToolPreviewWindow.Counts(longestExpandedGroup: 4, diffLines: 400 + 3 + 5, inputFields: 5 + 4))
+
+        // Folded tools count only where the reader opened them.
+        let folded = ToolPreviewWindow(items: items, expanded: ["tools-a0": true], fullDetail: false,
+                                       autoExpandReasoning: true).counts()
+        #expect(folded == ToolPreviewWindow.Counts(longestExpandedGroup: 4, diffLines: 403, inputFields: 5))
     }
 
     /// A folded group keeps the images its reads showed in a strip that scrolls sideways. However many

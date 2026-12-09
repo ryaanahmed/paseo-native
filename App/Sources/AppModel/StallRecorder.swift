@@ -16,7 +16,8 @@ import AppKit
 /// Healthy running writes nothing.
 ///
 /// The main thread keeps a breadcrumb here: the page in front, the timeline's size and follow state,
-/// the last thing the person did, and counts of the state writes the hang diagnosis could not see.
+/// the tool previews its mounted items draw, the last thing the person did, and counts of the state
+/// writes the hang diagnosis could not see.
 /// The counts reset at each heartbeat, so a line written during a stall shows what ran inside it.
 /// The background thread reads the breadcrumb under the lock, never by asking the main thread.
 ///
@@ -152,13 +153,16 @@ final class StallRecorder: Sendable {
         }
     }
 
-    /// The session view's latest display item count, mounted slice and follow flag.
-    func noteTimeline(session: String, displayItems: Int, mountedRange: Range<Int>, followingBottom: Bool) {
+    /// The session view's latest display item count, mounted slice and follow flag, and its mounted
+    /// items' tool previews, which are counted only when a line is written.
+    func noteTimeline(session: String, displayItems: Int, mountedRange: Range<Int>, followingBottom: Bool,
+                      tools: ToolPreviewWindow? = nil) {
         state.withLock {
             $0.crumb.timelineSession = session
             $0.crumb.displayItems = displayItems
             $0.crumb.mountedRange = mountedRange
             $0.crumb.followingBottom = followingBottom
+            $0.crumb.tools = tools
         }
     }
 
@@ -320,7 +324,8 @@ final class StallRecorder: Sendable {
     private func line(_ kind: StallLine.Kind, length: Duration, crumb: Breadcrumb, open: SessionOpenPhases.Snapshot?, at now: SuspendingClock.Instant,
                       wallTime: Date, stallSerial: UUID, cpuMilliseconds: Int?,
                       mainThreadStack: StallMainThreadStack? = nil) -> StallLine {
-        StallLine(
+        let tools = crumb.tools?.counts()
+        return StallLine(
             kind: kind, seconds: Self.seconds(length), wallTime: wallTime.formatted(.iso8601),
             app: AppBuild.applicationIdentifier, version: AppBuild.version, build: AppBuild.buildNumber,
             page: crumb.page, host: crumb.host, session: crumb.session,
@@ -333,7 +338,9 @@ final class StallRecorder: Sendable {
             launch: crumb.launch?.line(at: now), open: open?.line(at: now), mainThreadStack: mainThreadStack,
             stallSerial: stallSerial, wallMilliseconds: Int((length / .milliseconds(1)).rounded()),
             mainThreadCPUMilliseconds: cpuMilliseconds, mountedFirstDisplayIndex: crumb.mountedRange?.first,
-            mountedLastDisplayIndex: crumb.mountedRange?.last)
+            mountedLastDisplayIndex: crumb.mountedRange?.last,
+            longestExpandedToolGroup: tools?.longestExpandedGroup, diffLinesOffered: tools?.diffLines,
+            toolInputFieldsOffered: tools?.inputFields)
     }
 
     private static let logger = Logger(subsystem: Bundle.main.bundleIdentifier ?? "Paseo", category: "stalls")
@@ -426,6 +433,11 @@ struct StallLine: Codable, Equatable, Sendable {
     /// Inclusive zero-based display indices in the timeline's slice. An empty slice has no bounds.
     var mountedFirstDisplayIndex: Int?
     var mountedLastDisplayIndex: Int?
+    /// The tool previews the mounted items draw expanded: the rows in the longest expanded tool group,
+    /// the diff lines its edit previews draw (up to 400 each), and the unknown-tool input fields.
+    var longestExpandedToolGroup: Int?
+    var diffLinesOffered: Int?
+    var toolInputFieldsOffered: Int?
 }
 
 private struct Breadcrumb: Sendable {
@@ -436,6 +448,7 @@ private struct Breadcrumb: Sendable {
     var displayItems: Int?
     var mountedRange: Range<Int>?
     var followingBottom: Bool?
+    var tools: ToolPreviewWindow?
     var textSelected = false
     var lastAction: StallRecorder.Action?
     var lastActionAt: SuspendingClock.Instant?

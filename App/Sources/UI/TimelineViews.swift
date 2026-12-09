@@ -16,7 +16,7 @@ enum TimelineDetail: String, CaseIterable {
 }
 
 /// 展示单行消息、工具与思考分组，以及已完成操作的摘要；助手正文始终按原顺序可见。
-indirect enum DisplayItem: Identifiable {
+indirect enum DisplayItem: Identifiable, Sendable {
     case row(TimelineRow, footer: Bool, turn: TurnInfo? = nil)
     case group(id: String, rows: [TimelineRow])
     case turnSummary(id: String, label: String, hidden: [DisplayItem])
@@ -1363,7 +1363,7 @@ struct PendingStartView: View {
     }
 }
 
-struct TurnInfo {
+struct TurnInfo: Sendable {
     let duration: TimeInterval?
     /// All assistant text of the turn, for "复制整轮回复".
     let text: String
