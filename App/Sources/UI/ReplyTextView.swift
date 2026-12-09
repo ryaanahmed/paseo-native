@@ -140,6 +140,12 @@ private extension NSAttributedString.Key {
     static let replyRule = NSAttributedString.Key("ReplyRule")
 }
 
+extension NSAttributedString.Key {
+    /// A colour that fills every line the run covers across the whole width of the text view, drawn
+    /// under the text by a view whose `drawsLineBackgrounds` is set (a diff's added and removed lines).
+    static let lineBackground = NSAttributedString.Key("LineBackground")
+}
+
 /// TextKit asks its attachment cell for the box during layout, including on the preparation thread.
 private final class ReplyTableCell: NSTextAttachmentCell {
     /// What the cell keeps between layouts off the main actor: its size at the last few widths, and its cells'
@@ -575,6 +581,14 @@ final class ReplyTextLayout {
         layout.ensureLayout(for: container)
         return CGSize(width: width, height: ceil(layout.usedRect(for: container).height))
     }
+
+    /// The rectangle the glyphs use when laid out at `width`. At an unlimited width no line breaks, so
+    /// its right edge is the widest line's.
+    func usedRect(width: CGFloat) -> CGRect {
+        container.containerSize = CGSize(width: width, height: .greatestFiniteMagnitude)
+        layout.ensureLayout(for: container)
+        return layout.usedRect(for: container)
+    }
 }
 #endif
 
@@ -752,6 +766,11 @@ final class ReplyTextHostView: NSView {
     private var document: ReplyDocument?
     private var measurement: ReplyTextMeasurement? = ReplyTextMeasurement()
     var openInApp: ((URL) -> Void)? { didSet { coordinator.view?.openInApp = openInApp } }
+    /// Set before the text view is installed. A tool preview fills its line backgrounds, and lays out
+    /// only the lines it draws: hundreds of previews in one tool group would otherwise each lay out
+    /// their whole text while the app is idle.
+    var drawsLineBackgrounds = false
+    var layoutInBackground = true
 
     init(coordinator: ReplyTextCoordinator) {
         self.coordinator = coordinator
@@ -768,7 +787,9 @@ final class ReplyTextHostView: NSView {
         let container = NSTextContainer(size: CGSize(width: bounds.width, height: .greatestFiniteMagnitude))
         storage.addLayoutManager(layout)
         layout.addTextContainer(container)
+        layout.backgroundLayoutEnabled = layoutInBackground
         let view = ReplyNativeTextView(frame: bounds, textContainer: container)
+        view.drawsLineBackgrounds = drawsLineBackgrounds
         view.isEditable = false; view.isSelectable = true
         view.drawsBackground = false
         view.linkTextAttributes = [:]
@@ -881,6 +902,8 @@ final class ReplyNativeTextView: NSTextView {
     private var tableQuery = ""
     private var tableAppearance: String?
     private var firstRule: Int?
+    /// Fill the `.lineBackground` runs across the view's width. Off for replies, which have none.
+    var drawsLineBackgrounds = false
 
     var hasTableSelection: Bool {
         guard let table = window?.firstResponder as? TableView, table.superview === self else { return false }
@@ -1033,6 +1056,7 @@ final class ReplyNativeTextView: NSTextView {
         }
     }
     override func draw(_ dirtyRect: NSRect) {
+        if drawsLineBackgrounds { fillLineBackgrounds(dirtyRect) }
         NSColor(Theme.surface2).setFill()
         for rect in codeRects { NSBezierPath(roundedRect: rect, xRadius: 8, yRadius: 8).fill() }
         super.draw(dirtyRect)
@@ -1046,6 +1070,24 @@ final class ReplyNativeTextView: NSTextView {
             let glyph = layout.glyphIndexForCharacter(at: range.location)
             let line = layout.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil)
             NSBezierPath.fill(CGRect(x: origin.x, y: floor(line.midY + origin.y), width: container.containerSize.width, height: 1))
+        }
+    }
+
+    /// Fills each line under a `.lineBackground` run from the view's left edge to its right edge, for
+    /// the lines in `dirtyRect` only. Drawn before the text, so selection and glyphs paint over it.
+    private func fillLineBackgrounds(_ dirtyRect: NSRect) {
+        guard let layout = layoutManager, let container = textContainer else { return }
+        let origin = textContainerOrigin
+        let width = bounds.width
+        let glyphs = layout.glyphRange(forBoundingRect: dirtyRect.offsetBy(dx: -origin.x, dy: -origin.y), in: container)
+        let characters = layout.characterRange(forGlyphRange: glyphs, actualGlyphRange: nil)
+        replyStorage.enumerateAttribute(.lineBackground, in: characters) { value, range, _ in
+            guard let color = value as? NSColor else { return }
+            color.setFill()
+            let runGlyphs = layout.glyphRange(forCharacterRange: range, actualCharacterRange: nil)
+            layout.enumerateLineFragments(forGlyphRange: runGlyphs) { line, _, _, _, _ in
+                NSBezierPath.fill(CGRect(x: 0, y: line.minY + origin.y, width: width, height: line.height))
+            }
         }
     }
 }
