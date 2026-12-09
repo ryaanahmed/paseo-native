@@ -203,11 +203,31 @@ import Testing
         #expect(metrics.rows > 0)
         if arrival == .messages { #expect(metrics.rows < count) }
         #expect(StallRecorder.shared.timelineIsFollowingBottom() == true)
-        print("PAGE \(arrival) \(count) hold=\(window.longestHold) stepCPUms=\(window.longestHoldCPU) "
+        let arrivalHold = window.longestHold
+        print("PAGE \(arrival) \(count) hold=\(arrivalHold) stepCPUms=\(window.longestHoldCPU) "
               + "footprint=\(before)..\(peak) rows=\(rowsPerStep) \(metrics.summary)")
-        // Release the session's representables while the enclosing window still exists.
+
+        // Release the session's representables while the enclosing window still exists, and measure it.
+        window.resetPeak()
+        let mounted = try #require(SessionOpenPhases.footprintMB())
+        var unmountPeak = mounted
         window.host.rootView = AnyView(EmptyView())
-        for _ in 0..<5 { await window.pass("unmount") }
+        for _ in 0..<5 {
+            await window.pass("unmount")
+            unmountPeak = max(unmountPeak, try #require(SessionOpenPhases.footprintMB()))
+        }
+        let unmountHold = window.longestHold
+        print("UNMOUNT \(arrival) \(count) hold=\(unmountHold) stepCPUms=\(window.longestHoldCPU) "
+              + "footprint=\(mounted)..\(unmountPeak)")
+
+        // One expanded group of tool calls arrives and leaves without holding the main thread or growing
+        // the process: each preview is one text view, however many lines or fields it draws.
+        if arrival != .messages {
+            #expect(arrivalHold < .milliseconds(500), "\(arrival) \(count) arrival held \(arrivalHold)")
+            #expect(peak - before < 150, "\(arrival) \(count) arrival grew \(before)..\(peak) MB")
+            #expect(unmountHold < .milliseconds(500), "\(arrival) \(count) unmount held \(unmountHold)")
+            #expect(unmountPeak - mounted < 150, "\(arrival) \(count) unmount grew \(mounted)..\(unmountPeak) MB")
+        }
     }
 
     private func seedTimeline(for id: String, in host: HostStore, reply: String, prose: String) {

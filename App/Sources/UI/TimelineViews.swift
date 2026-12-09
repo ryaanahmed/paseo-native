@@ -1687,6 +1687,21 @@ struct ToolDetailView: View {
     let row: TimelineRow
     let showHeader: Bool
     var fullContent = false
+    @Environment(\.timelineRenderCache) private var renderCache
+
+    /// Markdown in a tool preview: on the Mac, a run of text blocks draws as one native text view, as a
+    /// reply does, instead of a view per block and list item.
+    #if os(macOS)
+    private static let continuousMarkdown = true
+    #else
+    private static let continuousMarkdown = false
+    #endif
+
+    /// The row's tool text, built and measured once per content in the session's render cache, so a
+    /// group the lazy stack lets go and mounts again finds it there. nil outside a session timeline.
+    private func toolTextCache() -> ToolTextCache? {
+        renderCache?.entry(.init(rowID: row.id, slot: 1), revision: row.revision).toolText
+    }
 
     @ViewBuilder var body: some View {
         if fullContent {
@@ -1744,7 +1759,7 @@ struct ToolDetailView: View {
         case .shell(let command, _, let output, let exitCode):
             CodeBlock(code: "$ \(command)" + (output.map { "\n" + $0.suffix(6000) } ?? "") + (exitCode.map { $0 == 0 ? "" : "\n[exit \($0)]" } ?? ""))
         case .edit(_, let old, let new, let unified):
-            DiffView(diff: unified ?? DiffView.fallback(old: old ?? "", new: new ?? ""))
+            DiffView(diff: unified ?? DiffView.fallback(old: old ?? "", new: new ?? ""), cache: toolTextCache())
         case .read(let path, _) where TimelineRow.isImagePath(path):
             // Fixed height, so the list doesn't jump when the image arrives.
             MarkdownImage(alt: (path as NSString).lastPathComponent, url: path, maxSize: CGSize(width: 520, height: 300), cacheKey: row.id)
@@ -1754,28 +1769,33 @@ struct ToolDetailView: View {
         case .search(_, let content, let files):
             CodeBlock(code: content ?? files.joined(separator: "\n"))
         case .fetch(_, let result):
-            if let result { MarkdownView(text: String(result.prefix(4000))) }
+            if let result { MarkdownView(text: String(result.prefix(4000)), continuousSelection: Self.continuousMarkdown) }
         case .subAgent(let description, let log):
             VStack(alignment: .leading, spacing: 4) {
                 if let description { Text(description).font(.ui(size: Theme.base)) }
                 if let log, !log.isEmpty {
                     // The log is one action per line; show the latest ones.
-                    let lines = log.split(separator: "\n").suffix(40)
+                    #if os(macOS)
+                    ToolTextBlock(source: .log(log), cache: toolTextCache())
+                    #else
+                    let lines = log.split(separator: "\n").suffix(ToolPreview.logLineLimit)
                     VStack(alignment: .leading, spacing: 1) {
                         ForEach(Array(lines.enumerated()), id: \.offset) { _, l in
                             Text(l).font(.ui(size: Theme.code)).foregroundStyle(Theme.muted).lineLimit(1)
                         }
                     }
+                    #endif
                 }
             }
         case .plainText(_, let text, _):
-            if let text { MarkdownView(text: text) }
+            if let text { MarkdownView(text: text, continuousSelection: Self.continuousMarkdown) }
         case .plan(let text):
             MarkdownView(text: text)
         case .unknown(let json):
             // 标题已是「查看「…」的状态」这样的一句话时，不再重复「目标会话」。
             UnknownToolDetail(input: json["input"], output: json["output"], raw: json,
-                              showsTarget: !(showHeader && row.item.paseoAgentAction != nil))
+                              showsTarget: !(showHeader && row.item.paseoAgentAction != nil),
+                              continuousMarkdown: Self.continuousMarkdown, cache: toolTextCache())
         }
     }
 }
@@ -1786,6 +1806,9 @@ private struct UnknownToolDetail: View {
     let output: JSONValue?
     let raw: JSONValue
     var showsTarget = true
+    var continuousMarkdown = false
+    /// The row's tool text cache, for the input fields drawn as one text on the Mac.
+    var cache: ToolTextCache? = nil
     @Environment(\.agentTitle) private var agentTitle
 
     var body: some View {
@@ -1796,15 +1819,19 @@ private struct UnknownToolDetail: View {
             if let input, input != .null {
                 section("输入") {
                     if let obj = input.objectValue {
+                        #if os(macOS)
+                        ToolTextBlock(source: .fields(obj), cache: cache)
+                        #else
                         Grid(alignment: .leading, horizontalSpacing: 10, verticalSpacing: 3) {
                             ForEach(obj.keys.sorted(), id: \.self) { k in
                                 GridRow {
                                     Text(k).foregroundStyle(Theme.muted)
-                                    Text(short(obj[k]!)).textSelection(.enabled).lineLimit(6)
+                                    Text(ToolInputText.value(obj[k]!)).textSelection(.enabled).lineLimit(ToolPreview.fieldValueLineLimit)
                                 }
                             }
                         }
                         .font(.ui(size: Theme.code))
+                        #endif
                     } else {
                         CodeBlock(code: pretty(input))
                     }
@@ -1812,7 +1839,7 @@ private struct UnknownToolDetail: View {
             }
             if let output, output != .null {
                 section("输出") {
-                    if let text = Self.markdownOutput(output) { MarkdownView(text: text) }
+                    if let text = Self.markdownOutput(output) { MarkdownView(text: text, continuousSelection: continuousMarkdown) }
                     else { CodeBlock(code: String(pretty(output).prefix(6000))) }
                 }
             }
@@ -1837,25 +1864,53 @@ private struct UnknownToolDetail: View {
         }
     }
 
-    private func short(_ v: JSONValue) -> String {
-        if let s = v.stringValue { return s }
-        return pretty(v)
-    }
-
-    private func pretty(_ v: JSONValue) -> String {
-        let e = JSONEncoder()
-        e.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
-        return (try? e.encode(v)).flatMap { String(data: $0, encoding: .utf8) } ?? v.description
-    }
+    private func pretty(_ v: JSONValue) -> String { ToolInputText.pretty(v) }
 }
 
 struct DiffView: View {
     let diff: String
-    var lineLimit: Int? = 400
+    var lineLimit: Int? = ToolPreview.diffLineLimit
     /// Cap the height (permission card): short diffs keep their size, long ones scroll inside instead of
     /// spilling over the card and its buttons.
     var maxHeight: CGFloat? = nil
+    /// The row's tool text cache in a session timeline; elsewhere the view keeps its own.
+    var cache: ToolTextCache? = nil
+    #if os(macOS)
+    @State private var localCache = ToolTextCache()
+    @Environment(\.self) private var environment
+    #endif
 
+    #if os(macOS)
+    /// The Mac draws the diff as one selectable text, built once per content and appearance. Its size
+    /// does not depend on the width (no line wraps), so a capped diff scrolls when its known height is
+    /// over the cap, without laying it out twice to find out.
+    var body: some View {
+        let textCache = cache ?? localCache
+        let text = textCache.text(.diff(diff, lineLimit: lineLimit), style: ToolTextStyle.current(for: environment))
+        if let maxHeight, Self.surfaceHeight(text) > maxHeight {
+            ScrollView(.vertical) { surface(text, cache: textCache) }
+                .frame(height: maxHeight)
+                .clipShape(RoundedRectangle(cornerRadius: 8))
+        } else if maxHeight != nil {
+            surface(text, cache: textCache).clipShape(RoundedRectangle(cornerRadius: 8))
+        } else {
+            surface(text, cache: textCache)
+        }
+    }
+
+    /// The drawn height: the text's lines and the surface's vertical padding.
+    private static func surfaceHeight(_ text: ToolText) -> CGFloat {
+        guard case .whole(let size) = text.lines else { return 0 }
+        return size.height + 12
+    }
+
+    private func surface(_ text: ToolText, cache: ToolTextCache) -> some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            ToolTextView(text: text, cache: cache).padding(.vertical, 6)
+        }
+        .background(Theme.surface2, in: RoundedRectangle(cornerRadius: 8))
+    }
+    #else
     var body: some View {
         if let maxHeight {
             ViewThatFits(in: .vertical) {
@@ -1888,17 +1943,22 @@ struct DiffView: View {
     }
 
     private func color(_ l: Substring) -> Color {
-        if l.hasPrefix("+") && !l.hasPrefix("+++") { return Theme.diffAdd }
-        if l.hasPrefix("-") && !l.hasPrefix("---") { return Theme.diffRemove }
-        if l.hasPrefix("@@") { return Theme.muted }
-        return Theme.foreground
+        switch DiffLineKind(l) {
+        case .added: Theme.diffAdd
+        case .removed: Theme.diffRemove
+        case .hunk: Theme.muted
+        case .context: Theme.foreground
+        }
     }
 
     private func background(_ l: Substring) -> Color {
-        if l.hasPrefix("+") && !l.hasPrefix("+++") { return Theme.diffAdd.opacity(0.08) }
-        if l.hasPrefix("-") && !l.hasPrefix("---") { return Theme.diffRemove.opacity(0.08) }
-        return .clear
+        switch DiffLineKind(l) {
+        case .added: Theme.diffAdd.opacity(0.08)
+        case .removed: Theme.diffRemove.opacity(0.08)
+        case .hunk, .context: .clear
+        }
     }
+    #endif
 
     static func fallback(old: String, new: String) -> String {
         old.split(separator: "\n", omittingEmptySubsequences: false).map { "-" + $0 }.joined(separator: "\n") + "\n"
