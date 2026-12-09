@@ -12,6 +12,31 @@ enum ToolPreview {
     static let fieldValueLineLimit = 6
     /// The latest lines of a subagent's log a preview draws.
     static let logLineLimit = 40
+    /// The characters of a fetch result a preview draws as Markdown.
+    static let fetchCharacterLimit = 4_000
+    /// The characters of an unknown tool's output a preview draws as Markdown.
+    static let outputCharacterLimit = 6_000
+
+    /// The Markdown a tool call's preview draws: a fetch result, a plain-text result or an unknown
+    /// tool's text output, capped as the preview caps it. The preview and its preparation off the main
+    /// actor both read it here, so they agree on the text. nil when the preview draws no Markdown.
+    static func markdown(_ detail: ToolCallDetail) -> String? {
+        switch detail {
+        case .fetch(_, let result): result.map { String($0.prefix(fetchCharacterLimit)) }
+        case .plainText(_, let text, _): text
+        case .unknown(let json): markdownOutput(json["output"])
+        default: nil
+        }
+    }
+
+    /// An unknown tool's output as Markdown: a string, or the text parts of an MCP content list.
+    static func markdownOutput(_ output: JSONValue?) -> String? {
+        if let text = output?.stringValue { return String(text.prefix(outputCharacterLimit)) }
+        guard let parts = output?["content"]?.arrayValue?.compactMap({ $0["text"]?.stringValue }), !parts.isEmpty else {
+            return nil
+        }
+        return String(parts.joined(separator: "\n").prefix(outputCharacterLimit))
+    }
 }
 
 /// How a line of a unified diff is drawn: added and removed lines in their colours over a tint, the

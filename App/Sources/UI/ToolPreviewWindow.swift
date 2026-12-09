@@ -1,9 +1,10 @@
 import PaseoKit
 
-/// The tool previews the timeline's mounted items would draw expanded, for the stall record: the
+/// The tool previews the timeline's mounted items would draw expanded. For the stall record, the
 /// session view hands one over each time it notes the timeline (a copy of the items it already holds,
 /// the expansion choices and two settings), and the recorder counts it only when it writes a line, on
-/// its own thread. No text is kept in the record, only counts.
+/// its own thread. No text is kept in the record, only counts. The session view also reads the rows it
+/// draws from one, to prepare their Markdown ahead.
 struct ToolPreviewWindow: Sendable {
     let items: [DisplayItem]
     /// The reader's expand and collapse choices, by tool group key ("tools-" and the first row's id)
@@ -40,10 +41,7 @@ struct ToolPreviewWindow: Sendable {
         }
 
         func group(_ rows: [TimelineRow]) {
-            guard let first = rows.first else { return }
-            let onlyThoughts = rows.allSatisfy { if case .reasoning = $0.item { true } else { false } }
-            let isExpanded = expanded["tools-" + first.id] ?? (fullDetail || (autoExpandReasoning && onlyThoughts))
-            guard isExpanded else { return }
+            guard isExpanded(rows) else { return }
             counts.longestExpandedGroup = max(counts.longestExpandedGroup, rows.count)
             for row in rows {
                 guard case .toolCall(_, _, _, let detail, _, _) = row.item else { continue }
@@ -63,6 +61,35 @@ struct ToolPreviewWindow: Sendable {
 
         items.forEach(visit)
         return counts
+    }
+
+    /// The rows the items draw, in order: each row of its own, and each row of a tool group the
+    /// timeline draws expanded, including those in a folded turn the reader opened. A collapsed group's
+    /// rows draw no previews, so they are left out. What the render cache prepares ahead.
+    func rowsDrawn() -> [TimelineRow] {
+        var rows: [TimelineRow] = []
+
+        func visit(_ item: DisplayItem) {
+            switch item {
+            case .group(_, let group):
+                if isExpanded(group) { rows += group }
+            case .row(let row, _, _):
+                if !Self.drawsAsToolGroup(row) || isExpanded([row]) { rows.append(row) }
+            case .turnSummary(let id, _, let hidden):
+                if expanded[id] == true { hidden.forEach(visit) }
+            }
+        }
+
+        items.forEach(visit)
+        return rows
+    }
+
+    /// Whether the timeline draws this tool group's previews: the reader's choice, or by default in full
+    /// detail, or for a group of only thoughts while thoughts expand by themselves.
+    private func isExpanded(_ rows: [TimelineRow]) -> Bool {
+        guard let first = rows.first else { return false }
+        let onlyThoughts = rows.allSatisfy { if case .reasoning = $0.item { true } else { false } }
+        return expanded["tools-" + first.id] ?? (fullDetail || (autoExpandReasoning && onlyThoughts))
     }
 
     /// A row the timeline draws as a tool group of one: a thought, or a tool call that is not a message

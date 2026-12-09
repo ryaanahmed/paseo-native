@@ -405,18 +405,15 @@ extension DisplayItem {
         return remembered.index
     }
 
-    /// The rows `next`'s items draw as rows of their own that `current` does not mount, read without
-    /// mounting either: what is prepared before a wider window is mounted. At most the items `next`
-    /// adds are walked.
-    func rows(addedBy next: TimelineWindow, to current: TimelineWindow) -> [TimelineRow] {
+    /// The items `next` mounts that `current` does not, read without mounting either: what is prepared
+    /// before a wider window is mounted. At most the items `next` adds are walked.
+    func items(addedBy next: TimelineWindow, to current: TimelineWindow) -> [DisplayItem] {
         let list = list(), all = 0..<items.count
         let wider = next.range(in: list).clamped(to: all)
         let mounted = current.range(in: list).clamped(to: all)
         let above = wider.lowerBound..<max(wider.lowerBound, min(wider.upperBound, mounted.lowerBound))
         let below = max(above.upperBound, min(wider.upperBound, mounted.upperBound))..<wider.upperBound
-        return (items[above] + items[below]).compactMap { item -> TimelineRow? in
-            if case .row(let row, _, _) = item { row } else { nil }
-        }
+        return Array(items[above] + items[below])
     }
 
     /// The slice of the items `window` selects, remade only when the items or the window changed.
@@ -880,10 +877,8 @@ private struct TurnSummaryView: View {
             if row.readImagePath != nil { return readImages([row]) }
             guard case .toolCall(_, _, _, let detail, _, _) = row.item else { return [] }
             switch detail {
-            case .fetch(_, let text): return markdownImages(String((text ?? "").prefix(4_000)))
-            case .plainText(_, let text, _): return markdownImages(text ?? "")
+            case .fetch, .plainText, .unknown: return markdownImages(ToolPreview.markdown(detail) ?? "")
             case .plan(let text): return markdownImages(text)
-            case .unknown(let json): return markdownImages(UnknownToolDetail.markdownOutput(json["output"]) ?? "")
             default: return []
             }
         }
@@ -1701,7 +1696,20 @@ struct ToolDetailView: View {
     /// The row's tool text, built and measured once per content in the session's render cache, so a
     /// group the lazy stack lets go and mounts again finds it there. nil outside a session timeline.
     private func toolTextCache() -> ToolTextCache? {
-        renderCache?.entry(.init(rowID: row.id, slot: 1), revision: row.revision).toolText
+        renderCache?.entry(.init(rowID: row.id, slot: TimelineRenderCache.toolTextSlot), revision: row.revision).toolText
+    }
+
+    /// Where the row's Markdown preview is prepared and kept in the session's render cache. nil outside
+    /// a session timeline, and on the phone, whose previews draw their blocks as views of their own.
+    private var markdownRow: TimelineRenderRow? {
+        #if os(macOS)
+        renderCache.map {
+            TimelineRenderRow(cache: $0, key: .init(rowID: row.id, slot: TimelineRenderCache.toolMarkdownSlot),
+                              revision: row.revision)
+        }
+        #else
+        nil
+        #endif
     }
 
     @ViewBuilder var body: some View {
@@ -1769,8 +1777,10 @@ struct ToolDetailView: View {
             if let content { CodeBlock(code: String(content.prefix(6000))) }
         case .search(_, let content, let files):
             CodeBlock(code: content ?? files.joined(separator: "\n"))
-        case .fetch(_, let result):
-            if let result { MarkdownView(text: String(result.prefix(4000)), continuousSelection: Self.continuousMarkdown) }
+        case .fetch:
+            if let text = ToolPreview.markdown(d) {
+                ToolMarkdownPreview(text: text, continuousSelection: Self.continuousMarkdown, renderRow: markdownRow)
+            }
         case .subAgent(let description, let log):
             VStack(alignment: .leading, spacing: 4) {
                 if let description { Text(description).font(.ui(size: Theme.base)) }
@@ -1788,16 +1798,86 @@ struct ToolDetailView: View {
                     #endif
                 }
             }
-        case .plainText(_, let text, _):
-            if let text { MarkdownView(text: text, continuousSelection: Self.continuousMarkdown) }
+        case .plainText:
+            if let text = ToolPreview.markdown(d) {
+                ToolMarkdownPreview(text: text, continuousSelection: Self.continuousMarkdown, renderRow: markdownRow)
+            }
         case .plan(let text):
             MarkdownView(text: text)
         case .unknown(let json):
             // 标题已是「查看「…」的状态」这样的一句话时，不再重复「目标会话」。
             UnknownToolDetail(input: json["input"], output: json["output"], raw: json,
                               showsTarget: !(showHeader && row.item.paseoAgentAction != nil),
-                              continuousMarkdown: Self.continuousMarkdown, cache: toolTextCache())
+                              continuousMarkdown: Self.continuousMarkdown, cache: toolTextCache(), markdownRow: markdownRow)
         }
+    }
+}
+
+/// A tool preview's Markdown. In a session timeline on the Mac it is parsed, built and measured off the
+/// main actor in the session's render cache, and draws from there. Until its preparation lands it holds
+/// blank space of about the text's height rather than parse on the main actor: a page of fifty previews
+/// arriving together would otherwise hold it for seconds. A preview that mounts again finds its work
+/// held and draws at once.
+struct ToolMarkdownPreview: View {
+    let text: String
+    let continuousSelection: Bool
+    /// The row's Markdown slot in the session's render cache; nil draws at once and parses here.
+    let renderRow: TimelineRenderRow?
+    /// The text whose preparation this view waited for, so it draws once the cache holds it.
+    @State private var preparedText: String?
+    @Environment(\.findQuery) private var findQuery
+    @Environment(\.self) private var environment
+
+    var body: some View {
+        if let renderRow, preparedText != text, !renderRow.cache.holdsMarkdown(renderRow.key, text: text) {
+            let _ = notePalette(renderRow.cache)
+            #if DEBUG
+            let _ = TimelineScrollMetrics.active?.count("toolMarkdownPlaceholder")
+            #endif
+            Color.clear
+                .frame(maxWidth: .infinity)
+                .frame(height: Self.estimatedHeight(text))
+                // The width the text would be laid out at, for measuring it ahead. The cache is read
+                // by the preparation alone, so the write invalidates no view.
+                .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width in
+                    if width > 0, renderRow.cache.toolWidth != width { renderRow.cache.toolWidth = width }
+                }
+                .task(id: text) {
+                    #if DEBUG
+                    TimelineScrollMetrics.active?.count("toolMarkdownWait")
+                    #endif
+                    await renderRow.cache.prepareToolMarkdown(.init(key: renderRow.key, revision: renderRow.revision,
+                                                                    text: text, reply: true))
+                    #if DEBUG
+                    TimelineScrollMetrics.active?.count(Task.isCancelled ? "toolMarkdownCancelled" : "toolMarkdownReady")
+                    #endif
+                    if !Task.isCancelled { preparedText = text }
+                }
+        } else {
+            MarkdownView(text: text, continuousSelection: continuousSelection)
+                .environment(\.timelineRenderRow, renderRow)
+        }
+    }
+
+    /// The blank space held until the text draws: a line of 22 points per newline or per 100 characters,
+    /// up to the preview's 400-point cap. A long result fills the cap at once, so the group keeps its
+    /// height when the text arrives; only a short one, under about 18 lines, changes height then. A group
+    /// that grew by thousands of points over a few passes lost its place in the lazy column.
+    static func estimatedHeight(_ text: String) -> CGFloat {
+        let lineHeight: CGFloat = 22, cap: CGFloat = 400
+        var lines = 1, run = 0
+        for byte in text.utf8 {
+            if byte == 0x0A { lines += 1; run = 0 } else { run += 1; if run == 100 { lines += 1; run = 0 } }
+            if CGFloat(lines) * lineHeight >= cap { return cap }
+        }
+        return CGFloat(lines) * lineHeight
+    }
+
+    /// The preparation builds documents in the appearance the rows draw in, which a session showing only
+    /// tool previews has not learnt from a reply yet.
+    private func notePalette(_ cache: TimelineRenderCache) {
+        guard findQuery.isEmpty else { return }
+        cache.palette = ReplyPalette.current(for: environment)
     }
 }
 
@@ -1810,6 +1890,8 @@ private struct UnknownToolDetail: View {
     var continuousMarkdown = false
     /// The row's tool text cache, for the input fields drawn as one text on the Mac.
     var cache: ToolTextCache? = nil
+    /// The row's Markdown slot in the session's render cache, for the output.
+    var markdownRow: TimelineRenderRow? = nil
     @Environment(\.agentTitle) private var agentTitle
 
     var body: some View {
@@ -1840,7 +1922,9 @@ private struct UnknownToolDetail: View {
             }
             if let output, output != .null {
                 section("输出") {
-                    if let text = Self.markdownOutput(output) { MarkdownView(text: text, continuousSelection: continuousMarkdown) }
+                    if let text = ToolPreview.markdownOutput(output) {
+                        ToolMarkdownPreview(text: text, continuousSelection: continuousMarkdown, renderRow: markdownRow)
+                    }
                     else { CodeBlock(code: String(pretty(output).prefix(6000))) }
                 }
             }
@@ -1848,14 +1932,6 @@ private struct UnknownToolDetail: View {
                 CodeBlock(code: String(pretty(raw).prefix(4000)))
             }
         }
-    }
-
-    static func markdownOutput(_ output: JSONValue?) -> String? {
-        if let text = output?.stringValue { return String(text.prefix(6_000)) }
-        guard let parts = output?["content"]?.arrayValue?.compactMap({ $0["text"]?.stringValue }), !parts.isEmpty else {
-            return nil
-        }
-        return String(parts.joined(separator: "\n").prefix(6_000))
     }
 
     private func section<C: View>(_ title: String, @ViewBuilder _ content: () -> C) -> some View {
