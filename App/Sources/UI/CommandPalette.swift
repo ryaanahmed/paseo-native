@@ -388,6 +388,7 @@ struct ShortcutsHelpView: View {
             ("u", String(localized: "Back to the list", bundle: AppBuild.resources)),
             ("1…9", String(localized: "Answer the card's option at once", bundle: AppBuild.resources)),
             ("e", String(localized: "Archive the conversation and return to the list", bundle: AppBuild.resources)),
+            ("f", String(localized: "Show or hide the Files and Docs panel", bundle: AppBuild.resources)),
             ("Space / ⇧Space", String(localized: "Page down / up", bundle: AppBuild.resources)),
             ("↓ / ↑", String(localized: "In a conversation, scroll a few lines", bundle: AppBuild.resources)),
             ("↩", String(localized: "Send from the reply or message body, and archive the conversation", bundle: AppBuild.resources)),

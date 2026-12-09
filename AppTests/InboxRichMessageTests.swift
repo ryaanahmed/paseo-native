@@ -234,7 +234,7 @@ See /home/owner/dev/app/App/Sources/UI/InboxView.swift:42 and run `/compact`.
         #expect(model.inbox.files.tabs == [notes, plan])
     }
 
-    @Test func closingATabBringsItsNeighbourAndTheLastClosesThePanel() {
+    @Test func closingATabBringsItsNeighbourAndTheLastBringsBackTheTree() {
         let files = InboxFiles()
         for name in ["a", "b", "c"] { files.open("/w/" + name, line: nil, serverId: "h") }
         let a = InboxFiles.Tab(serverId: "h", path: "/w/a"), b = InboxFiles.Tab(serverId: "h", path: "/w/b")
@@ -245,8 +245,10 @@ See /home/owner/dev/app/App/Sources/UI/InboxView.swift:42 and run `/compact`.
         files.close(c)
         #expect(files.selected == a)
         files.close(a)
-        #expect(!files.isOpen)
+        // The fixed tabs stay: the tree shown last comes to the front and the panel stays open.
+        #expect(files.isOpen)
         #expect(files.tabs.isEmpty)
+        #expect(files.front == .tree(.docs))
 
         for index in 0...InboxFiles.maximumTabs { files.open("/w/\(index)", line: index, serverId: "h") }
         #expect(files.tabs.count == InboxFiles.maximumTabs)

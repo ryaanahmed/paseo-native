@@ -6,6 +6,42 @@ import PaseoKit
 import SwiftUI
 import WebKit
 
+/// The explorer's tabs, by the value the `explorer.tab` setting stores. A value this build does not know, one
+/// stored by a newer build, shows Changes; so does the pull request tab while the workspace has none, and Docs
+/// where the build has no Docs tab.
+enum ExplorerTab: String {
+    case changes, files, docs, outline, pr
+
+    static func shown(_ stored: String, hasPullRequest: Bool) -> ExplorerTab {
+        switch ExplorerTab(rawValue: stored) {
+        case .some(.pr) where !hasPullRequest: return .changes
+        #if !os(macOS)
+        case .some(.docs): return .changes
+        #endif
+        case let tab?: return tab
+        case nil: return .changes
+        }
+    }
+}
+
+/// The explorer's Docs tab: the checkouts under the workspace's directory, each opening onto its docs directory.
+/// A file chosen opens in a tab of the workspace, as one chosen in the Files tab does.
+struct WorkspaceDocsView: View {
+    @Environment(AppModel.self) private var model
+    let host: HostStore
+    let ref: WorkspaceRef
+    let directory: String
+
+    var body: some View {
+        let tree = model.workspaceDocsTree(ref)
+        FileTreeList(tree: tree,
+                     noDirectory: nil,
+                     open: { path in NotificationCenter.default.post(name: .openFileTab, object: (ref, path)) },
+                     refresh: { tree.refresh() })
+            .task(id: directory) { model.showWorkspaceDocs(ref, host: host, directory: directory) }
+    }
+}
+
 struct WorkspaceTabsView: View {
     @Environment(AppModel.self) private var model
     let host: HostStore
@@ -13,7 +49,7 @@ struct WorkspaceTabsView: View {
     @State private var pendingClose: [WorkspaceTab] = []
     @State private var showScripts = false
     @AppStorage("explorer.visible", store: AppDefaults.store) private var explorerVisible = false
-    @AppStorage("explorer.tab", store: AppDefaults.store) private var explorerTab = "changes"
+    @AppStorage("explorer.tab", store: AppDefaults.store) private var explorerTab = ExplorerTab.changes.rawValue
     @AppStorage("explorer.width", store: AppDefaults.store) private var explorerWidth: Double = 360
     @State private var error: String?
     @State private var showSetupLog = false
@@ -301,14 +337,17 @@ struct WorkspaceTabsView: View {
         }
     }
 
-    /// Changes and files beside the chat. Official: screens/workspace/explorer-sidebar.tsx.
+    /// Changes, files and docs beside the chat. Official: screens/workspace/explorer-sidebar.tsx.
     private func explorer(_ workspace: Workspace) -> some View {
         VStack(spacing: 0) {
             Picker("", selection: $explorerTab) {
-                Text("改动").tag("changes")
-                Text("文件").tag("files")
-                Text("大纲").tag("outline")
-                if workspace.pullRequest != nil { Text("PR").tag("pr") }
+                Text("改动").tag(ExplorerTab.changes.rawValue)
+                Text("文件").tag(ExplorerTab.files.rawValue)
+                #if os(macOS)
+                Text("Docs").tag(ExplorerTab.docs.rawValue)
+                #endif
+                Text("大纲").tag(ExplorerTab.outline.rawValue)
+                if workspace.pullRequest != nil { Text("PR").tag(ExplorerTab.pr.rawValue) }
             }
             .pickerStyle(.segmented).labelsHidden()
             .padding(.horizontal, 12).frame(height: Self.paneHeaderHeight)
@@ -317,13 +356,18 @@ struct WorkspaceTabsView: View {
             #else
             Divider()
             #endif
-            if explorerTab == "files" {
+            switch ExplorerTab.shown(explorerTab, hasPullRequest: workspace.pullRequest != nil) {
+            case .files:
                 FilesView(host: host, workspace: workspace)
-            } else if explorerTab == "pr", let pr = workspace.pullRequest {
-                PRPanel(host: host, workspace: workspace, pr: host.prStatus[workspace.directory]?.pullRequest ?? pr)
-            } else if explorerTab == "outline" {
+            case .docs:
+                WorkspaceDocsView(host: host, ref: ref, directory: workspace.directory)
+            case .pr:
+                if let pr = workspace.pullRequest {
+                    PRPanel(host: host, workspace: workspace, pr: host.prStatus[workspace.directory]?.pullRequest ?? pr)
+                }
+            case .outline:
                 OutlineColumn(host: host, agentId: { if case .agent(let id) = selected { id } else { nil } }())
-            } else {
+            case .changes:
                 ChangesView(host: host, workspace: workspace, compact: true)
             }
         }

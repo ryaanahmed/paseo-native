@@ -20,7 +20,8 @@ struct InboxView: View {
         HStack(spacing: 0) {
             page
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-            // A file link in a message opens here, beside the conversation, which stays where it is.
+            // The panel beside the conversation, which stays where it is: the Files and Docs trees, and the files
+            // opened from them or from a link in a message.
             if model.inbox.files.isOpen {
                 PaneResizeHandle(width: $panelWidth, range: 320...960, column: .trailing) {}
                 InboxFilePanel(files: model.inbox.files)
@@ -71,6 +72,7 @@ private struct InboxBackBar: View {
             .foregroundStyle(Theme.accentBright)
             .help("Back to the list (u)")
             Spacer()
+            InboxFilePanelButton()
         }
         .frame(height: 34)
         .modifier(InboxColumn())
@@ -79,7 +81,24 @@ private struct InboxBackBar: View {
 
 // MARK: File panel
 
-/// The files opened from messages: a tab per file over the file view a workspace's file tab shows.
+/// The inbox's control that opens or closes the file panel, as f does.
+private struct InboxFilePanelButton: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        let open = model.inbox.files.isOpen
+        Button { model.toggleInboxFilePanel() } label: {
+            Label("Files", systemImage: "sidebar.right").font(.ui(size: 13))
+                .foregroundStyle(open ? Theme.accentBright : Color.primary)
+        }
+        .buttonStyle(.plain)
+        .help(open ? "Hide the Files and Docs panel (f)" : "Show the Files and Docs panel (f)")
+        .accessibilityAddTraits(open ? .isSelected : [])
+    }
+}
+
+/// The panel's strip: the fixed Files and Docs tabs, then a tab per opened file, over the tree or the file view a
+/// workspace's file tab shows.
 private struct InboxFilePanel: View {
     let files: InboxFiles
     @Environment(AppModel.self) private var model
@@ -88,6 +107,11 @@ private struct InboxFilePanel: View {
         VStack(spacing: 0) {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 4) {
+                    InboxTreeTabChip(tree: .files, selected: files.front == .tree(.files))
+                    InboxTreeTabChip(tree: .docs, selected: files.front == .tree(.docs))
+                    if !files.tabs.isEmpty {
+                        Rectangle().fill(Theme.border).frame(width: 1, height: 16).padding(.horizontal, 4)
+                    }
                     ForEach(files.tabs) { tab in
                         InboxFileTabChip(tab: tab, selected: tab == files.selected, files: files)
                     }
@@ -96,18 +120,46 @@ private struct InboxFilePanel: View {
             }
             .frame(height: 34)
             PaneDivider(.horizontal)
-            if let tab = files.selected, let host = model.host(tab.serverId) {
-                let line = files.lines[tab]
-                FileViewer(host: host, cwd: (tab.path as NSString).deletingLastPathComponent,
-                           path: (tab.path as NSString).lastPathComponent, line: line)
-                    // A link opened again reads the file again and returns to its line.
-                    .id(tab.id + ":" + String(line ?? 0) + ":" + String(files.opens))
-            } else {
-                Spacer()
+            switch files.front {
+            case .tree(let tree):
+                FileTreeList(tree: files.tree(tree),
+                             noDirectory: String(localized: "No seat's directory is known yet", bundle: AppBuild.resources),
+                             open: { model.openInboxTreeFile($0, from: tree) },
+                             refresh: { model.refreshInboxTree(tree) })
+                    .id(tree)
+            case .file(let tab):
+                if let host = model.host(tab.serverId) {
+                    let line = files.lines[tab]
+                    FileViewer(host: host, cwd: (tab.path as NSString).deletingLastPathComponent,
+                               path: (tab.path as NSString).lastPathComponent, line: line)
+                        // A link opened again reads the file again and returns to its line.
+                        .id(tab.id + ":" + String(line ?? 0) + ":" + String(files.opens))
+                } else {
+                    Spacer()
+                }
             }
         }
         .frame(maxHeight: .infinity)
         .background(Theme.surface0)
+    }
+}
+
+/// Files or Docs: a fixed tab, which has no close button.
+private struct InboxTreeTabChip: View {
+    let tree: InboxFiles.Tree
+    let selected: Bool
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        Button { model.showInboxTree(tree) } label: {
+            Label(tree == .files ? "Files" : "Docs", systemImage: tree == .files ? "folder" : "books.vertical")
+                .font(.ui(size: 12, weight: selected ? .medium : .regular)).lineLimit(1)
+        }
+        .buttonStyle(.plain)
+        .help(tree == .files ? "The seats' directory" : "Each checkout's docs directory")
+        .padding(.horizontal, 8).padding(.vertical, 4)
+        .background(selected ? Theme.surface2 : Color.clear, in: RoundedRectangle(cornerRadius: 6))
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }
 
@@ -169,6 +221,7 @@ private struct InboxIndexView: View {
                     .onSubmit { leaveFilter(clearing: false) }
                     .onExitCommand { leaveFilter(clearing: true) }
                 Spacer()
+                InboxFilePanelButton()
                 Button { model.inbox.newMessage() } label: {
                     Label("Write", systemImage: "square.and.pencil").font(.ui(size: 13))
                 }

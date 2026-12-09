@@ -83,6 +83,8 @@ enum NavAction: Equatable {
     case answer(Int)
     /// e in the reader: closes the conversation and returns to the index.
     case archive
+    /// f in the Inbox, its index or its reader: opens or closes the file panel beside it.
+    case toggleFilePanel
     /// Opens the next (+1) or previous (-1) session in the sidebar that has something new for him.
     case nextAttention(Int)
     /// The last `nextAttention` again.
@@ -174,6 +176,7 @@ enum NavKeys {
             case "o": return pane == .main ? .activate : nil
             case "/": return .filterIndex
             case "d": return .toggleDone
+            case "f": return .toggleFilePanel
             default: return nil
             }
         }
@@ -181,6 +184,7 @@ enum NavKeys {
             switch key.characters {
             case "u": return .backToIndex
             case "e": return reader ? .archive : nil
+            case "f": return .toggleFilePanel
             case "1", "2", "3", "4", "5", "6", "7", "8", "9": return reader ? .answer(Int(key.characters)!) : nil
             default: return nil
             }

@@ -80,8 +80,8 @@ struct FilesView: View {
     @State private var error: String?
     @State private var opened: FileEntry?
     @State private var quickLook: URL?
-    @AppStorage("files.showHidden", store: AppDefaults.store) private var showHidden = false
-    @AppStorage("files.sort", store: AppDefaults.store) private var sort = "name"
+    @AppStorage(FileTreeOrder.showHiddenKey, store: AppDefaults.store) private var showHidden = false
+    @AppStorage(FileTreeOrder.sortKey, store: AppDefaults.store) private var sort = "name"
 
     private struct Row: Identifiable { let entry: FileEntry; let depth: Int; var id: String { entry.id } }
 
@@ -106,24 +106,7 @@ struct FilesView: View {
                 let e = row.entry
                 let content = FileTreeRowContent(name: e.name, isDirectory: e.isDirectory,
                                                  expanded: expanded.contains(e.path), loading: loadingDirs.contains(e.path))
-                HStack(spacing: 6) {
-                    Group {
-                        switch content.leading {
-                        case .loading:
-                            ProgressView().controlSize(.mini)
-                        case .caret(let isExpanded):
-                            Image(systemName: "chevron.right").rotationEffect(.degrees(isExpanded ? 90 : 0))
-                                .font(.ui(size: 9, weight: .semibold)).foregroundStyle(Theme.extraMuted)
-                        case .fileIcon(let symbol):
-                            Image(systemName: symbol).foregroundStyle(Theme.muted)
-                        }
-                    }
-                    .frame(width: 16)
-                    Text(content.name).lineLimit(1).foregroundStyle(content.muted ? Theme.muted : Theme.foreground)
-                    Spacer()
-                }
-                .font(.ui(size: 13))
-                .padding(.leading, CGFloat(row.depth) * 14)
+                FileTreeRowView(content: content, depth: row.depth)
                 .tag(e.id)
                 #if os(macOS)
                 .if(!e.isDirectory) { $0.hostFileDrag(host: host, path: workspace.directory + "/" + e.path) }
@@ -186,14 +169,7 @@ struct FilesView: View {
 
     /// Directories first, then the chosen order; dotfiles hidden unless enabled (client-side, like the official app).
     private func sorted(_ entries: [FileEntry]) -> [FileEntry] {
-        entries.filter { showHidden || !$0.name.hasPrefix(".") }.sorted { a, b in
-            if a.isDirectory != b.isDirectory { return a.isDirectory }
-            switch sort {
-            case "modified": return (a.modifiedAt ?? .distantPast) > (b.modifiedAt ?? .distantPast)
-            case "size": return a.size > b.size
-            default: return a.name.localizedStandardCompare(b.name) == .orderedAscending
-            }
-        }
+        FileTreeOrder(showHidden: showHidden, sort: sort).sorted(entries)
     }
 
     private func open(_ e: FileEntry?) {
@@ -233,43 +209,6 @@ struct FilesView: View {
     private func reloadAll() async {
         await load(".")
         for d in expanded { await load(d) }
-    }
-}
-
-/// What a files-tree row shows, as in the stock tree: one leading mark and the name. A folder's mark is its
-/// disclosure caret; a file's is its file-type icon. Rows carry no size, date or other metadata.
-struct FileTreeRowContent: Equatable {
-    enum Leading: Equatable {
-        case caret(expanded: Bool)
-        case loading
-        case fileIcon(String)
-    }
-
-    let leading: Leading
-    let name: String
-    /// Dotfiles draw in the muted colour.
-    let muted: Bool
-
-    init(name: String, isDirectory: Bool, expanded: Bool, loading: Bool) {
-        if isDirectory {
-            leading = loading ? .loading : .caret(expanded: expanded)
-        } else {
-            leading = .fileIcon(Self.icon(for: name))
-        }
-        self.name = name
-        muted = name.hasPrefix(".")
-    }
-
-    static func icon(for name: String) -> String {
-        switch (name as NSString).pathExtension.lowercased() {
-        case "png", "jpg", "jpeg", "gif", "webp", "svg", "heic": "photo"
-        case "md", "txt": "doc.text"
-        case "json", "yml", "yaml", "toml", "plist": "curlybraces"
-        case "swift", "ts", "tsx", "js", "py", "go", "rs", "java", "kt", "c", "h", "m", "rb", "sh": "chevron.left.forwardslash.chevron.right"
-        case "pdf": "doc.richtext"
-        case "zip", "gz", "tar": "archivebox"
-        default: "doc"
-        }
     }
 }
 
