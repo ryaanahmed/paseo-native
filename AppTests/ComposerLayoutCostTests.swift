@@ -136,6 +136,83 @@ import Testing
         #expect(ComposerTextMeasurement.layouts == 4)
     }
 
+    @Test(arguments: [8, 20]) func growingComposerWhileFollowingRichReplies(turns: Int) async throws {
+        try await withFullTimelineDetail {
+            let timeline = longMixedSession(turns: turns)
+            let fixture = try TimelineScrollFixture(timeline: timeline)
+            defer { fixture.close() }
+            var seq = timeline.rows.count
+            @MainActor func stream(_ item: JSONValue) throws {
+                let result = fixture.host.timelines[fixture.agent.id]?.applyStream(
+                    ["epoch": "fixture", "seq": .number(Double(seq)), "event": ["type": "timeline", "item": item]])
+                try #require(result == .applied)
+                seq += 1
+            }
+
+            // Mount a reply with a drawn table and a code block at the followed end.
+            let code = (1...80).map { "let value\($0) = \($0)" }.joined(separator: "\n")
+            let reply = studyTable(columns: 8, rows: 32) + "\n\n```swift\n" + code + "\n```"
+            try stream(["type": "assistant_message", "text": .string(reply)])
+            try #require(await fixture.settle { !tableViews(in: fixture.view).isEmpty && fixture.reading.atBottom })
+            await fixture.pump(.milliseconds(300))
+            let editor = try #require(Self.composerText(in: fixture.view))
+            let initial = TimelineFollowCounters.geometry.viewport
+            let itemsBeforeSend = fixture.display.mountedRange.count
+            let writesBeforeTyping = StallRecorder.shared.viewportHeightSample().writes
+            defer { TimelineScrollMetrics.active = nil }
+
+            // Isolate the viewport changes from arrivals and from the scroll after a send.
+            let growth = TimelineScrollMetrics()
+            TimelineScrollMetrics.active = growth
+            ComposerTextMeasurement.calls = 0
+            ComposerTextMeasurement.layouts = 0
+            fixture.resetHold()
+            await fixture.pump(.milliseconds(10))
+            for _ in 0..<10 {
+                let end = NSRange(location: (editor.string as NSString).length, length: 0)
+                editor.insertText("line\n", replacementRange: end)
+                await fixture.pump(.milliseconds(50))
+            }
+            let smaller = TimelineFollowCounters.geometry.viewport
+            let growthHold = fixture.longestHold
+            let viewport = StallRecorder.shared.viewportHeightSample()
+            print("DRAFT growth items=\(itemsBeforeSend) viewport=\(initial)->\(smaller)"
+                  + " writes=\(viewport.writes - writesBeforeTyping) heights=\(viewport.heights) hold=\(growthHold)"
+                  + " calls=\(ComposerTextMeasurement.calls) layouts=\(ComposerTextMeasurement.layouts) \(growth.summary)")
+            #expect(smaller < initial - 50)
+            #expect(fixture.reading.atBottom)
+
+            // Clear the draft as at send and publish the echoed message through the timeline.
+            let arrivals = TimelineScrollMetrics()
+            TimelineScrollMetrics.active = arrivals
+            ComposerTextMeasurement.calls = 0
+            ComposerTextMeasurement.layouts = 0
+            TimelineFollowCounters.scrolls = 0
+            fixture.resetHold()
+            await fixture.pump(.milliseconds(10))
+            let draft = editor.string
+            editor.insertText("", replacementRange: NSRange(location: 0, length: (draft as NSString).length))
+            try stream(["type": "user_message", "messageId": "sent-draft", "text": .string(draft)])
+            fixture.wheel(-40)
+            for i in 0..<4 {
+                try stream(["type": "tool_call", "callId": .string("build-result-\(i)"), "name": "shell",
+                            "status": "completed", "detail": ["type": "shell", "command": "swift build", "output": "ok", "exitCode": 0]])
+                try stream(["type": "assistant_message", "text": .string("Result \(i)\n\n" + reply)])
+                await fixture.pump(.milliseconds(80))
+            }
+            await fixture.pump(.milliseconds(400))
+            let restored = TimelineFollowCounters.geometry.viewport
+            print("DRAFT arrivals viewport=\(restored) hold=\(fixture.longestHold)"
+                  + " calls=\(ComposerTextMeasurement.calls) layouts=\(ComposerTextMeasurement.layouts)"
+                  + " scrolls=\(TimelineFollowCounters.scrolls) items=\(fixture.display.mountedRange.count) \(arrivals.summary)")
+            #expect(fixture.display.mountedRange.count > itemsBeforeSend)
+            #expect(abs(initial - restored) <= 1)
+            #expect(TimelineFollowCounters.scrolls > 0)
+            #expect(fixture.reading.atBottom)
+            #expect(max(growthHold, fixture.longestHold) < .seconds(10))
+        }
+    }
+
     private static func composerText(in view: NSView) -> NSTextView? {
         if let text = view as? NSTextView, text.isEditable { return text }
         for child in view.subviews { if let found = composerText(in: child) { return found } }
