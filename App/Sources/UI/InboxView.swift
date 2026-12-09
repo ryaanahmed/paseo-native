@@ -279,7 +279,7 @@ private struct InboxIndexView: View {
                 .font(.ui(size: 16, weight: selected ? .medium : .regular))
                 .foregroundStyle(selected ? Color.primary : Theme.muted)
         }
-        .help(showsDone ? "Closed conversations (d)" : "Open conversations (d)")
+        .help(showsDone ? "Closed conversations (a, or d to switch)" : "Open conversations (i, or d to switch)")
         .accessibilityAddTraits(selected ? .isSelected : [])
         #if DEBUG
         if InboxListButtonProbe.recording {
@@ -454,18 +454,27 @@ private struct InboxConversationView: View {
             Rectangle().fill(Theme.borderAccent).frame(height: 1)
             composer(question: question)
         }
-        // A send of his, by key or button, shows his message: one scroll per send. It also ends text mode as Esc
-        // does. The index then replaces the reader (`InboxModel.afterSend`). The draft is empty after a send, so
-        // nothing is lost. A failed send counts nothing and keeps the box focused.
+        // A send of his, by key or button, shows his message: one scroll per send. A Command-Return send keeps the
+        // reader and the keys in the reply box, which the store has emptied, for the next message. Any other send
+        // ends text mode as Esc does, and the index then replaces the reader (`InboxModel.send`). The draft is
+        // empty after a send, so nothing is lost. A failed send counts nothing and keeps the box focused.
         // An answer removes the option buttons, so a focused one goes without a focus change to report: the
         // control's hold on the keys is let go here, as Esc lets go of it.
         .onChange(of: model.inbox.sends) {
             scrollToNewest()
+            if model.inbox.lastSendKind == .keeping {
+                focus = .text
+                return
+            }
             focus = nil
             model.keyboard.controlHoldsKeys = false
             model.performNav(.leaveText)
         }
-        .onAppear { model.keyboard.showReader(keyScrolls) }
+        .onAppear {
+            model.keyboard.showReader(keyScrolls)
+            // The conversation a Command-Return send from the new message form started opens ready for the next.
+            if model.inbox.takeReplyFocus(conversation.id) { focus = .text }
+        }
         .onDisappear { model.keyboard.hideReader(keyScrolls) }
         .inboxKeyboard($focus, focused: focused, order: tabOrder(question: question), press: press, step: { _, _ in false })
         .inboxNavKeys($focus, focused: focused)
@@ -491,7 +500,7 @@ private struct InboxConversationView: View {
     private func press(_ target: InboxFocus) -> Bool {
         switch target {
         case .option(let n): answer(n)
-        case .send: if canSend { reply() } else { return false }
+        case .send: if canSend { reply(.archiving) } else { return false }
         case .done: close()
         case .to, .subject, .text: return false
         }
@@ -521,7 +530,7 @@ private struct InboxConversationView: View {
                 focus: $focus, send: reply)
                 .modifier(InboxColumnProbe(target: .replyBox))
             HStack(spacing: 10) {
-                InboxSendButton(enabled: canSend, busy: model.inbox.busy, focus: $focus) { reply() }
+                InboxSendButton(enabled: canSend, busy: model.inbox.busy, focus: $focus) { reply(.archiving) }
                 Spacer()
                 if conversation.state != .closed {
                     Button("Archive") { close() }
@@ -546,10 +555,11 @@ private struct InboxConversationView: View {
         position.scrollTo(id: Self.bottomID, anchor: .bottom)
     }
 
-    /// Sends the reply box; the conversation then closes into Archive and the index shows.
-    private func reply() {
+    /// Sends the reply box. An archiving send moves the conversation to Archive and shows the index; a keeping
+    /// send leaves it where it is, with the reader on it.
+    private func reply(_ kind: InboxSendKind) {
         guard canSend, !inputMethodComposing() else { return }
-        model.sendFromInbox { await $0.reply(client: $1) }
+        model.sendFromInbox { await $0.reply(kind, client: $1) }
     }
 
     private func answer(_ n: Int) {
@@ -1191,7 +1201,8 @@ private struct InboxMessageView: View {
     }
 }
 
-/// The Send button. Every send joins the seat's running turn and moves the conversation to Archive.
+/// The Send button. Every send joins the seat's running turn; the button's sends move the conversation to Archive,
+/// as Return in the text box does. Command-Return, which keeps the conversation, belongs to the text box alone.
 private struct InboxSendButton: View {
     let enabled: Bool
     let busy: Bool
@@ -1200,23 +1211,23 @@ private struct InboxSendButton: View {
 
     var body: some View {
         Button(action: send) { Text("Send").font(.ui(size: 13, weight: .medium)) }
-            .keyboardShortcut(.return, modifiers: .command)
             .buttonStyle(.borderedProminent).tint(Theme.accent)
             .disabled(!enabled || busy)
             .help(String(localized: "The seat sees it within seconds and keeps working", bundle: AppBuild.resources) + " "
-                  + String(localized: "Return or Command-Return to send. Shift-Return for a new line.", bundle: AppBuild.resources))
+                  + String(localized: "Return sends and archives the conversation. Command-Return sends and keeps it open for another message. Shift-Return starts a new line.", bundle: AppBuild.resources))
             .focusable()
             .focused(focus, equals: .send)
     }
 }
 
-/// A multi-line text box with a placeholder.
+/// A multi-line text box with a placeholder. Return sends and archives, Command-Return sends and keeps the
+/// conversation, Shift-Return is a new line.
 private struct InboxTextBox: View {
     @Binding var text: String
     let placeholder: String
     var focus: FocusState<InboxFocus?>.Binding
     var minHeight: CGFloat = 64
-    let send: () -> Void
+    let send: (InboxSendKind) -> Void
 
     var body: some View {
         ZStack(alignment: .topLeading) {
@@ -1232,7 +1243,7 @@ private struct InboxTextBox: View {
                 .onKeyPress(keys: [.return], phases: [.down, .repeat]) { key in
                     // Leave Shift-Return and marked text to the editor, as the session composer does.
                     guard !key.modifiers.contains(.shift), !inputMethodComposing() else { return .ignored }
-                    send()
+                    send(key.modifiers.contains(.command) ? .keeping : .archiving)
                     return .handled
                 }
         }
@@ -1316,7 +1327,7 @@ struct InboxWriteView: View {
             InboxTextBox(text: field(\.text), placeholder: String(localized: "Message", bundle: AppBuild.resources),
                          focus: $focus, minHeight: 160, send: send)
             HStack(spacing: 10) {
-                InboxSendButton(enabled: hasMessage, busy: model.inbox.busy, focus: $focus) { send() }
+                InboxSendButton(enabled: hasMessage, busy: model.inbox.busy, focus: $focus) { send(.archiving) }
                 Spacer()
             }
             Spacer()
@@ -1356,7 +1367,7 @@ struct InboxWriteView: View {
     private func press(_ target: InboxFocus) -> Bool {
         switch target {
         case .to: field(\.seat).wrappedValue = cycledChoice(seatChoices, from: draft.seat, by: 1)
-        case .send: if hasMessage && !model.inbox.busy { send() } else { return false }
+        case .send: if hasMessage && !model.inbox.busy { send(.archiving) } else { return false }
         case .subject, .text, .done, .option: return false
         }
         return true
@@ -1369,10 +1380,11 @@ struct InboxWriteView: View {
         return true
     }
 
-    /// Sends the new message; the conversation it starts closes into Archive and the index shows.
-    private func send() {
+    /// Sends the new message. An archiving send files the conversation it starts in Archive and shows the index; a
+    /// keeping send opens its reader in the inbox, with the keys in the reply box.
+    private func send(_ kind: InboxSendKind) {
         guard hasMessage, !model.inbox.busy, !inputMethodComposing() else { return }
-        model.sendFromInbox { await $0.write(client: $1) }
+        model.sendFromInbox { await $0.write(kind, client: $1) }
     }
 }
 

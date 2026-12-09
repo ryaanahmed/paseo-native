@@ -53,8 +53,10 @@ struct NavKeyPress: Equatable {
 
 /// What a key does in nav mode.
 enum NavAction: Equatable {
-    /// i: the Inbox's index, from any page, the reader included.
+    /// i: the index on the Inbox list, from any page, the reader included, whichever list was showing.
     case openInbox
+    /// a: the index on the Archive list, from any page, the reader included.
+    case openArchive
     case openSeats
     /// Moves the focused list's highlight by this many rows.
     case move(Int)
@@ -152,6 +154,7 @@ enum NavKeys {
 
         switch key.characters {
         case "i": return .openInbox
+        case "a": return .openArchive
         case "s": return .openSeats
         case "j": return reader ? .nextConversation(1) : row(1, pane: pane, main: main)
         case "k": return reader ? .nextConversation(-1) : row(-1, pane: pane, main: main)

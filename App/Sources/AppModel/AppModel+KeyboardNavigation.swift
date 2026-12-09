@@ -27,14 +27,9 @@ extension AppModel {
         let keys = keyboard
         switch action {
         case .openInbox:
-            // Always the index: a conversation open in the reader closes, and the index highlights it. From the
-            // reader the Inbox is already in front, so nothing is opened or polled.
-            guard inbox.isShown else { return }
-            if case .conversation(let id) = inbox.selection { keys.inboxRow = "c:" + id }
-            if inbox.selection != nil { inbox.showIndex() }
-            if destination != .inbox { openInbox() }
-            keys.pane = .main
-            if keys.inboxRow == nil { keys.inboxRow = defaultInboxRow() }
+            showInboxList(archive: false)
+        case .openArchive:
+            showInboxList(archive: true)
         case .openSeats:
             guard inbox.isShown else { return }
             openSeats()
@@ -148,6 +143,27 @@ extension AppModel {
     private func navRowIsSelected(_ row: NavSidebarRow) -> Bool {
         guard let agent = self.agent(row.ref) else { return false }
         return navIsSelected(serverId: row.ref.serverId, agent: agent)
+    }
+
+    /// i and a: the index on the Inbox or the Archive list. A conversation open in the reader closes, and the index
+    /// highlights it when it is on that list. Changing lists drops the highlight, as d does, so the first j or k
+    /// starts at the top. Archive's No response filter stays as it was. From the reader the Inbox is already in
+    /// front, so nothing is opened or polled.
+    private func showInboxList(archive: Bool) {
+        guard inbox.isShown else { return }
+        let keys = keyboard
+        let listChanges = inbox.showDone != archive
+        var row = listChanges ? nil : keys.inboxRow
+        if case .conversation(let id) = inbox.selection {
+            // A conversation still loading has no state to place it by; it is highlighted only on an unchanged list.
+            let onList = inbox.open.map { $0.id == id && inbox.isInInbox($0) != archive } ?? !listChanges
+            if onList { row = "c:" + id }
+        }
+        inbox.showDone = archive
+        if inbox.selection != nil { inbox.showIndex() }
+        if destination != .inbox { openInbox() }
+        keys.pane = .main
+        keys.inboxRow = row ?? (listChanges ? nil : defaultInboxRow())
     }
 
     /// The Inbox's highlight when the keys first reach it: the open conversation, else the first row.
