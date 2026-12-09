@@ -74,6 +74,7 @@ import StallSampling
         recorder.selection(true)
         recorder.programmaticScroll()
         recorder.programmaticScroll()
+        for _ in 0..<9 { recorder.composerMeasurement() }
         Self.holdMainThread(for: .seconds(6))
 
         // The recovery is written at the background thread's next tick.
@@ -104,6 +105,7 @@ import StallSampling
         #expect(stall.longestExpandedToolGroup == 2)
         #expect(stall.diffLinesOffered == 12)
         #expect(stall.toolInputFieldsOffered == 3)
+        #expect(stall.composerMeasurements == 9)
         #expect(stall.followingBottom == true)
         #expect(stall.textSelected)
         #expect(stall.lastAction == .programmaticScroll)
@@ -117,6 +119,7 @@ import StallSampling
         #expect(recovery.mainThreadStack == nil)
         #expect(recovery.seconds >= 6 && recovery.seconds < 8)
         #expect(recovery.counts == expected)
+        #expect(recovery.composerMeasurements == 9)
 
         // The heartbeat after the stall started the counts again.
         try await Task.sleep(for: .seconds(1.5))
