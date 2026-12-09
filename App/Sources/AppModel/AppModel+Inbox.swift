@@ -77,7 +77,7 @@ extension AppModel {
     /// of the open conversation, and the index made from them. Walks every host's sessions.
     func makeInboxGroups() -> InboxGroups {
         let prompts = InboxGroups.prompts(in: hosts.map { ($0.id, $0.label, Array($0.agents.values)) }, workerRuns: seats.workerRuns)
-        var groups = InboxGroups.make(conversations: inbox.list.conversations, prompts: prompts)
+        var groups = InboxGroups.make(conversations: inbox.list.conversations, prompts: prompts, kept: Set(inbox.kept.keys))
         if let open = inbox.open {
             let agents = inboxHost?.agents ?? [:]
             groups.seatStatuses[open.id] = InboxGroups.seatStatus(of: open, seats: inbox.list.seats, agents: agents)
@@ -127,17 +127,22 @@ extension AppModel {
         sendFromInbox { await $0.answer(option, client: $1) }
     }
 
-    /// A send from the Mac's reader or new message form: a reply, a new message or a card answer. The store shows
-    /// the index (`InboxModel.afterSend`); the index then has the keys, with the conversation after the one sent
-    /// from highlighted, else the one before it, as e leaves it.
+    /// A send from the Mac's reader or new message form: a reply, a new message or a card answer. After an
+    /// archiving send the store shows the index, which then has the keys, with the conversation after the one sent
+    /// from highlighted, else the one before it, as e leaves it. After a keeping send the reader stays on the
+    /// conversation and the index's highlight moves to it, so u and i return to it.
     func sendFromInbox(_ send: @escaping @MainActor (InboxModel, InboxClient) async -> Bool) {
         guard let client = inboxClient() else { return }
         let from: String? = if case .conversation(let id) = inbox.selection { id } else { nil }
         let next = from.flatMap { InboxIndex.neighbour(of: $0, in: inboxGroups.index.conversationIds) }.map { "c:" + $0 }
         Task {
-            guard await send(inbox, client), inbox.selection == nil else { return }
+            guard await send(inbox, client) else { return }
             keyboard.pane = .main
-            keyboard.inboxRow = next
+            switch inbox.selection {
+            case nil: keyboard.inboxRow = next
+            case .conversation(let id): keyboard.inboxRow = "c:" + id
+            case .write: break
+            }
         }
     }
 

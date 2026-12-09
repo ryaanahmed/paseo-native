@@ -486,6 +486,87 @@ import Testing
         #expect(await plugin.calls.allSatisfy { $0.method != "close" })
     }
 
+    @Test func commandReturnSendsAndKeepsTheReaderWithTheKeysInTheEmptiedReplyBox() async throws {
+        let plugin = InboxNavigationTests.plugin()
+        let (model, monitor, window, view) = await Self.inbox(plugin)
+        defer { window.contentView = nil }
+        let editor = try await Self.replying("a", "ok", model: model, monitor: monitor, window: window, view: view)
+
+        // Command-Return sends: the reader stays on a, the box is empty and keeps the keys, in text mode.
+        await Self.commandReturn(monitor, window)
+        #expect(await InboxKeyboardTests.until { model.inbox.sends == 1 })
+        #expect(await plugin.calls.contains { $0.method == "send" && $0.input["id"] == "a" && $0.input["text"] == "ok" })
+        #expect(model.inbox.lastSendKind == .keeping)
+        #expect(await InboxKeyboardTests.until { editor.string.isEmpty })
+        #expect(model.inbox.selection == .conversation("a"))
+        #expect(model.inbox.open?.messages.last?.text == "ok")
+        #expect(InboxKeyboardTests.editor(in: view) === editor)
+        #expect(window.firstResponder === editor)
+        #expect(monitor.mode(of: window, controlHoldsKeys: model.keyboard.controlHoldsKeys) == .text)
+        #expect(model.keyboard.inboxRow == "c:a")
+        // a stays in the inbox, in its place by time.
+        #expect(await InboxKeyboardTests.until { model.inboxGroups.waitingOnYou.contains { $0.id == "a" && $0.state == .waitingOnSeat } })
+        #expect(model.inboxGroups.index.ids == ["c:b", "c:a", "c:d", "c:c"])
+
+        // The next message is typed at once and goes the same way.
+        await Self.type(monitor, window, "more")
+        #expect(await InboxKeyboardTests.until { editor.string == "more" })
+        await Self.commandReturn(monitor, window)
+        #expect(await InboxKeyboardTests.until { model.inbox.sends == 2 })
+        #expect(await plugin.calls.contains { $0.method == "send" && $0.input["text"] == "more" })
+        #expect(await InboxKeyboardTests.until { editor.string.isEmpty })
+        #expect(window.firstResponder === editor)
+
+        // Return sends and archives as before: the index has the keys with d highlighted, and a is in Archive.
+        await Self.type(monitor, window, "last")
+        #expect(await InboxKeyboardTests.until { editor.string == "last" })
+        await Self.press(monitor, window, "\r", keyCode: NavKeyPress.returnKeyCode)
+        #expect(await InboxKeyboardTests.until { model.inbox.sends == 3 })
+        #expect(model.inbox.lastSendKind == .archiving)
+        #expect(await InboxKeyboardTests.until { Self.indexHoldsTheKeys(model, monitor, window, view, highlighting: "c:d") })
+        #expect(await InboxKeyboardTests.until { model.inboxGroups.index.ids == ["c:b", "c:d", "c:c"] })
+        #expect(model.inbox.kept.isEmpty)
+        #expect(await plugin.calls.allSatisfy { $0.method != "close" })
+    }
+
+    @Test func commandReturnInANewMessageOpensItsReaderWithTheKeysInTheReplyBox() async throws {
+        let conversation = InboxNavigationTests.conversation("new", "waiting_on_seat", "12:00")
+        let plugin = FakeInboxPlugin([
+            "list": InboxModelTests.listJSON([]),
+            "send": IndexInboxPlugin.json(conversation, messages: true),
+            "get": IndexInboxPlugin.json(conversation, messages: true),
+        ])
+        let (model, monitor, window, view) = await Self.inbox(plugin)
+        defer {
+            model.inbox.drafts.setNewMessage(InboxNewMessageDraft())
+            window.contentView = nil
+        }
+        model.inbox.drafts.setNewMessage(InboxNewMessageDraft(seat: "Engine", subject: "Subject", text: "Ready"))
+        model.inbox.newMessage()
+        try #require(await InboxKeyboardTests.until { InboxKeyboardTests.editor(in: view) != nil })
+        let form = try #require(InboxKeyboardTests.editor(in: view))
+        window.makeFirstResponder(form)
+        form.setSelectedRange(NSRange(location: 5, length: 0))
+
+        await Self.commandReturn(monitor, window)
+        #expect(await plugin.calls.contains { $0.method == "send" && $0.input["subject"] == "Subject" && $0.input["text"] == "Ready" })
+        // The new conversation's reader replaces the form, with the keys in its empty reply box.
+        #expect(await InboxKeyboardTests.until { model.inbox.open?.id == "new" })
+        #expect(await InboxKeyboardTests.until {
+            guard let reply = InboxKeyboardTests.editor(in: view), reply !== form else { return false }
+            return window.firstResponder === reply && reply.string.isEmpty
+        })
+        #expect(model.inbox.selection == .conversation("new"))
+        #expect(model.inbox.lastSendKind == .keeping)
+        #expect(model.inbox.replyFocusPending == nil)
+        #expect(model.inbox.drafts.newMessage.isEmpty)
+        #expect(monitor.mode(of: window, controlHoldsKeys: model.keyboard.controlHoldsKeys) == .text)
+        #expect(model.keyboard.inboxRow == "c:new")
+        // It shows in the inbox, not Archive.
+        #expect(await InboxKeyboardTests.until { model.inboxGroups.index.ids == ["c:new"] })
+        #expect(await plugin.calls.allSatisfy { $0.method != "close" })
+    }
+
     @Test func aReplySentWithTheSendButtonLeavesTheIndexHoldingTheKeys() async throws {
         let plugin = InboxNavigationTests.plugin()
         let (model, monitor, window, view) = await Self.inbox(plugin)
@@ -538,7 +619,10 @@ import Testing
         #expect(await plugin.calls.contains { $0.method == "send" })
         #expect(model.inbox.sends == 0)
 
-        // Still text mode in the reply box, with the text kept: j types a letter there and opens nothing.
+        // Still text mode in the reply box, with the text kept: j types a letter there and opens nothing. Nothing
+        // is kept in the inbox, and the conversation is where it was.
+        #expect(model.inbox.kept.isEmpty)
+        #expect(model.inbox.selection == .conversation("a"))
         #expect(window.firstResponder === editor)
         #expect(monitor.mode(of: window, controlHoldsKeys: model.keyboard.controlHoldsKeys) == .text)
         #expect(model.inbox.drafts.reply("a") == "ok")
