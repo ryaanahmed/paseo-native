@@ -66,17 +66,27 @@ import UIKit
         #expect(model.inbox.drafts.reply("mobile-archived").isEmpty)
     }
 
-    @Test func seatsListUsesReadoutOrderAndPlanProgress() async throws {
+    @Test func seatsListRendersSingleAndSplitSeatsInReadoutOrder() async throws {
         let (model, _) = try await fixture()
         let host = try #require(model.hosts.first)
-        host.agents["build"] = try #require(Agent(["id": "build", "status": "running", "title": "Build"]))
+        host.agents["design"] = try #require(Agent(["id": "design", "status": "idle"]))
+        host.agents["build"] = try #require(Agent(["id": "build", "status": "running", "model": "decision-model"]))
+        host.agents["dispatch"] = try #require(Agent(["id": "dispatch", "status": "idle", "model": "dispatch-model"]))
         host.childSummaries["worker"] = ChildSessionSummary(id: "worker", parentAgentId: "build", status: .running, bucket: .running)
+        host.childSummaries["other-worker"] = ChildSessionSummary(id: "other-worker", parentAgentId: "dispatch",
+                                                                  status: .running, bucket: .running)
         await model.seats.refresh(client: model.inboxClient())
         let page = model.makeSeatsPage()
         #expect(page.cards.map(\.name) == ["Design", "Build"])
+        let design = try #require(page.cards.first)
+        #expect(design.primarySession.session?.agentId == "design")
+        #expect(design.coordinatorSession == nil)
         let build = try #require(page.cards.last)
+        #expect(build.primarySession.session?.agentId == "build")
+        #expect(build.coordinatorSession?.session?.agentId == "dispatch")
+        #expect(model.inbox.seatAgentIds == ["build"])
         #expect(build.conversations.map(\.id) == ["older", "mobile-card", "with-seat"])
-        #expect(build.runningWorkers == 1)
+        #expect(build.runningWorkers == 2)
         let plan = try #require(build.plans.first)
         #expect(plan.name == "release.md")
         #expect((plan.progress?.total.bar.onMain ?? 0) > 0)
@@ -148,12 +158,13 @@ private actor MobileInboxPlugin: InboxTransport {
             { "id": "with-john", "subject": "Review the release", "seat": "Design", "state": "waiting_on_you",
               "to": "hanley" },
             { "id": "mobile-archived", "subject": "Past release", "seat": "Build", "state": "closed" }
-          ], "seats": [{ "name": "Design" }, { "name": "Build" }] }
+          ], "seats": [{ "name": "Design" },
+                       { "name": "Build", "agentId": "build", "coordinatorAgentId": "dispatch" }] }
         """)
         seatState = try JSONValue.parse("""
         { "schema": "seat.state.v1", "seats": [
-            { "seat": "Design", "plans": [] },
-            { "seat": "Build", "agentId": "build", "plans": [{
+            { "seat": "Design", "agentId": "design", "plans": [] },
+            { "seat": "Build", "agentId": "build", "coordinator": {"agentId": "dispatch"}, "plans": [{
                 "root": "docs/release.md", "kind": "file", "progress": [
                   { "file": "docs/release.md", "onMain": 1, "atGate": 0, "built": 4, "running": 2, "notStarted": 3 }
                 ]

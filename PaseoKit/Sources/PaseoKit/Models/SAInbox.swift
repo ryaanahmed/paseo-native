@@ -138,6 +138,13 @@ public struct InboxSeat: Sendable, Equatable, Identifiable {
     public var id: String { name }
     public let name: String
     public let agentId: String?
+    public let coordinatorAgentId: String?
+
+    init(name: String, agentId: String?, coordinatorAgentId: String? = nil) {
+        self.name = name
+        self.agentId = agentId
+        self.coordinatorAgentId = coordinatorAgentId
+    }
 }
 
 /// The `list` result: conversations without messages, newest first, and the seats he can write to.
@@ -155,7 +162,9 @@ public struct InboxList: Sendable, Equatable {
         conversations = rows.compactMap(InboxConversation.init)
         seats = (v["seats"]?.arrayValue ?? []).compactMap { s in
             guard let name = s["name"]?.stringValue else { return nil }
-            return InboxSeat(name: name, agentId: s["agentId"]?.stringValue)
+            let coordinatorId = s["coordinatorAgentId"]?.stringValue
+            return InboxSeat(name: name, agentId: s["agentId"]?.stringValue,
+                             coordinatorAgentId: coordinatorId == "" ? nil : coordinatorId)
         }
     }
 }

@@ -32,14 +32,11 @@ enum SeatCheckButton: Equatable {
 struct SeatCard: Identifiable, Equatable {
     var id: String { name }
     let name: String
-    /// The seat's session, which its name opens; nil when no connected host has it.
-    let session: AgentRef?
+    let primarySession: SeatSessionLine
+    let coordinatorSession: SeatSessionLine?
     /// The seat's agent id from the readout or the inbox, which relative plan paths are resolved against.
     let agentId: String?
-    /// The session's status mark; nil without a session.
-    let bucket: StatusBucket?
-    /// "mid-turn since 09:42", "idle since 08:10", "no session".
-    let status: String
+    let workerParents: [SeatWorkerParents]
     let runningWorkers: Int
     /// "2 workers running"; nil when none run.
     let workers: String?
@@ -48,6 +45,23 @@ struct SeatCard: Identifiable, Equatable {
     let check: SeatCheckButton
     /// The plugin's answer when the last check did not start.
     let checkError: String?
+}
+
+/// The text, mark and destination for one session line on a seat card.
+struct SeatSessionLine: Equatable {
+    let title: String
+    let session: AgentRef?
+    let bucket: StatusBucket?
+    let status: String
+    let model: String?
+    let context: String?
+}
+
+/// The parent sessions whose workers appear together in a host's worker list.
+struct SeatWorkerParents: Identifiable, Equatable {
+    var id: String { serverId }
+    let serverId: String
+    var agentIds: [String]
 }
 
 /// An open inbox conversation with the seat.
@@ -169,22 +183,32 @@ enum SeatCheck: Equatable {
 }
 
 enum SeatsPage {
-    /// A seat in the readout's order: its name, its agent id and its record. Without a readout, the seats the
-    /// inbox's `list` returned, so the page still shows each seat's session, workers and mail.
     struct Seat: Equatable {
         let name: String
         let agentId: String?
+        let coordinatorAgentId: String?
         let record: SeatRecord?
     }
 
     static func seats(state: SeatState?, inboxSeats: [InboxSeat]) -> [Seat] {
-        if let state {
-            return state.seats.map { record in
-                let agentId = record.agentId ?? inboxSeats.first { $0.name == record.seat }?.agentId
-                return Seat(name: record.seat, agentId: agentId, record: record)
+        guard let state else {
+            return inboxSeats.map {
+                Seat(name: $0.name, agentId: $0.agentId, coordinatorAgentId: $0.coordinatorAgentId, record: nil)
             }
         }
-        return inboxSeats.map { Seat(name: $0.name, agentId: $0.agentId, record: nil) }
+
+        // Keep the readout's order and plans. The inbox names the coordinator the sidebar hides.
+        let inboxByName = Dictionary(inboxSeats.map { ($0.name, $0) }, uniquingKeysWith: { first, _ in first })
+        let names = Set(state.seats.map(\.seat))
+        return state.seats.map { record in
+            let inbox = inboxByName[record.seat]
+            return Seat(name: record.seat, agentId: record.agentId ?? inbox?.agentId,
+                        coordinatorAgentId: inbox?.coordinatorAgentId ?? record.coordinatorAgentId, record: record)
+        } + inboxSeats.compactMap { seat in
+            // A newer inbox list can name a split seat the last readout does not have yet.
+            guard let coordinatorId = seat.coordinatorAgentId, !names.contains(seat.name) else { return nil }
+            return Seat(name: seat.name, agentId: seat.agentId, coordinatorAgentId: coordinatorId, record: nil)
+        }
     }
 
     /// The page from its inputs. `session` finds a seat's session by agent id; `runningWorkers` counts a session's
@@ -196,13 +220,30 @@ enum SeatsPage {
                         session: (String?) -> (serverId: String, agent: Agent)?, runningWorkers: (AgentRef) -> Int,
                         now: Date) -> SeatsPageContent {
         let cards = seats(state: state, inboxSeats: inboxSeats).map { seat in
-            let found = session(seat.agentId)
-            let ref = found.map { AgentRef(serverId: $0.serverId, agentId: $0.agent.id) }
-            let running = ref.map(runningWorkers) ?? 0
+            let split = seat.coordinatorAgentId != nil
+            let primary = sessionLine(title: split ? String(localized: "Decider", bundle: AppBuild.resources) : seat.name,
+                                      found: session(seat.agentId), showDetails: split, now: now)
+            let coordinator = seat.coordinatorAgentId.map { id in
+                sessionLine(title: String(localized: "Coordinator", bundle: AppBuild.resources),
+                            found: session(id), showDetails: true, now: now)
+            }
+
+            // Deduplicate parents before counting, and pass the same parents to the worker list.
+            var parents: [SeatWorkerParents] = []
+            var running = 0
+            for ref in [primary.session, coordinator?.session].compactMap({ $0 }) {
+                if let index = parents.firstIndex(where: { $0.serverId == ref.serverId }) {
+                    guard !parents[index].agentIds.contains(ref.agentId) else { continue }
+                    parents[index].agentIds.append(ref.agentId)
+                } else {
+                    parents.append(SeatWorkerParents(serverId: ref.serverId, agentIds: [ref.agentId]))
+                }
+                running += runningWorkers(ref)
+            }
+
             return SeatCard(
-                name: seat.name, session: ref, agentId: seat.agentId, bucket: found?.agent.bucket,
-                status: found.map { statusText(activity(of: $0.agent), now: now) }
-                    ?? String(localized: "no session", bundle: AppBuild.resources),
+                name: seat.name, primarySession: primary, coordinatorSession: coordinator,
+                agentId: seat.agentId, workerParents: parents,
                 runningWorkers: running, workers: workersText(running),
                 conversations: conversationLines(seat: seat.name, conversations: conversations),
                 plans: (seat.record?.plans ?? []).map {
@@ -214,6 +255,28 @@ enum SeatsPage {
         return SeatsPageContent(cards: cards,
                                 readAt: readAt.map { String(localized: "read \(clock($0, now: now, seconds: true))", bundle: AppBuild.resources) },
                                 error: stateError)
+    }
+
+    private static func sessionLine(title: String, found: (serverId: String, agent: Agent)?,
+                                    showDetails: Bool, now: Date) -> SeatSessionLine {
+        guard let (serverId, agent) = found else {
+            return SeatSessionLine(title: title, session: nil, bucket: nil,
+                                   status: String(localized: "no session", bundle: AppBuild.resources),
+                                   model: nil, context: nil)
+        }
+        let model = showDetails ? (agent.model ?? String(localized: "默认模型", bundle: AppBuild.resources)) : nil
+        return SeatSessionLine(title: title, session: AgentRef(serverId: serverId, agentId: agent.id),
+                               bucket: agent.bucket, status: statusText(activity(of: agent), now: now),
+                               model: model, context: showDetails ? contextText(agent.lastUsage) : nil)
+    }
+
+    private static func contextText(_ usage: Usage?) -> String? {
+        guard let used = usage?.contextWindowUsedTokens, let capacity = usage?.contextWindowMaxTokens,
+              used.isFinite, used >= 0, capacity.isFinite, capacity > 0 else { return nil }
+        let fraction = used / capacity
+        guard fraction.isFinite else { return nil }
+        let percent = fraction.formatted(.percent.precision(.fractionLength(0)))
+        return String(localized: "Context \(percent)", bundle: AppBuild.resources)
     }
 
     /// The seat's session by its agent id: on the preferred host (the one with the plugin) first, then any other.

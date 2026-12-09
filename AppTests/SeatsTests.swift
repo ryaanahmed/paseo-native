@@ -67,6 +67,18 @@ import SwiftUI
         #expect(seat.plans == [SeatPlan(root: "StrengthArchitect-/docs/plans/engine-command-calls", kind: .directory, staleRows: nil)])
     }
 
+    @Test func decodesAnOptionalCoordinator() throws {
+        let state = try #require(SeatState(try JSONValue.parse("""
+        {"schema":"seat.state.v1","seats":[
+          {"seat":"Build","agentId":"build","coordinator":{"agentId":"dispatch"}},
+          {"seat":"Review","agentId":"review"},
+          {"seat":"Release","agentId":"release","coordinator":{"agentId":17}}
+        ]}
+        """)))
+        #expect(state.seats.map(\.agentId) == ["build", "review", "release"])
+        #expect(state.seats.map(\.coordinatorAgentId) == ["dispatch", nil, nil])
+    }
+
     @Test func decodesTheResultsNotYetInThePlanAndIgnoresTheUnreadList() throws {
         let plans = try #require(SeatRecord(try JSONValue.parse("""
         { "seat": "Tooling", "plans": [
@@ -136,9 +148,9 @@ import SwiftUI
         #expect(seats.state == nil)
         #expect(seats.stateError == "seat state: no such command")
         let blocks = SeatsPage.seats(state: seats.state, inboxSeats: Self.inboxSeats)
-        #expect(blocks == [SeatsPage.Seat(name: "Ustad", agentId: "ustad", record: nil),
-                           SeatsPage.Seat(name: "Engine", agentId: "engine-old", record: nil),
-                           SeatsPage.Seat(name: "Decisions", agentId: "decisions", record: nil)])
+        #expect(blocks == [SeatsPage.Seat(name: "Ustad", agentId: "ustad", coordinatorAgentId: nil, record: nil),
+                           SeatsPage.Seat(name: "Engine", agentId: "engine-old", coordinatorAgentId: nil, record: nil),
+                           SeatsPage.Seat(name: "Decisions", agentId: "decisions", coordinatorAgentId: nil, record: nil)])
     }
 
     @Test func aReadoutSetsTheSeatsAndTheirOrderAndALaterFailureKeepsIt() async throws {
@@ -427,8 +439,72 @@ import SwiftUI
         SeatsPage.content(state: state, progress: SeatsPage.progress(state), stateError: nil, readAt: nil, inboxSeats: [],
                           conversations: conversations,
                           checks: checks, confirming: confirming,
-                          session: { id in id.flatMap { sessions[$0] }.map { (serverId: "winbox", agent: $0) } },
+                          session: { id in id.flatMap { sessions[$0] }.map { (serverId: "host", agent: $0) } },
                           runningWorkers: { running[$0.agentId] ?? 0 }, now: now)
+    }
+
+    @Test func aSplitSeatShowsBothSessionsAndCountsTheirWorkers() async throws {
+        let host = InboxConversationTests.host()
+        host.agents["build"] = InboxModelTests.session("build", [
+            "model": "decision-model", "status": "running",
+            "lastUsage": ["contextWindowUsedTokens": 30_000, "contextWindowMaxTokens": 100_000],
+        ])
+        host.agents["dispatch"] = InboxModelTests.session("dispatch", [
+            "model": "dispatch-model", "status": "error", "requiresAttention": true, "attentionReason": "error",
+            "lastUsage": ["contextWindowUsedTokens": 80_000, "contextWindowMaxTokens": 100_000],
+        ])
+        for (id, parent) in [("worker-1", "build"), ("worker-2", "dispatch"), ("worker-3", "dispatch"),
+                             ("unrelated", "other")] {
+            host.childSummaries[id] = ChildSessionSummary(id: id, parentAgentId: parent, status: .running, bucket: .running)
+        }
+        let model = AppModel(testHosts: [host])
+        let plugin = FakeInboxPlugin(["seat_state": try JSONValue.parse("""
+        {"schema":"seat.state.v1","seats":[{"seat":"Build","agentId":"build","coordinator":{"agentId":"dispatch"}}]}
+        """)])
+        await model.seats.refresh(client: InboxClient(transport: plugin))
+
+        let page = model.makeSeatsPage(now: Self.now)
+        #expect(page.cards.map(\.name) == ["Build"])
+        let card = try #require(page.cards.first)
+        let coordinator = try #require(card.coordinatorSession)
+        let decider = AgentRef(serverId: host.id, agentId: "build")
+        let dispatcher = AgentRef(serverId: host.id, agentId: "dispatch")
+        let deciderContext = 0.3.formatted(.percent.precision(.fractionLength(0)))
+        let coordinatorContext = 0.8.formatted(.percent.precision(.fractionLength(0)))
+        #expect(card.primarySession == SeatSessionLine(
+            title: String(localized: "Decider", bundle: AppBuild.resources),
+            session: decider, bucket: .running, status: SeatsPage.statusText(.running(turnStartedAt: nil), now: Self.now),
+            model: "decision-model", context: String(localized: "Context \(deciderContext)", bundle: AppBuild.resources)))
+        #expect(coordinator == SeatSessionLine(
+            title: String(localized: "Coordinator", bundle: AppBuild.resources),
+            session: dispatcher, bucket: .failed, status: SeatsPage.statusText(.failed, now: Self.now),
+            model: "dispatch-model", context: String(localized: "Context \(coordinatorContext)", bundle: AppBuild.resources)))
+        #expect(card.runningWorkers == 3)
+        #expect(card.workers == SeatsPage.workersText(3))
+        #expect(card.workerParents == [SeatWorkerParents(serverId: host.id, agentIds: ["build", "dispatch"])])
+
+        model.openSeatSession(card.primarySession.session)
+        #expect(model.destination == .agent(decider))
+        model.openSeatSession(coordinator.session)
+        #expect(model.destination == .agent(dispatcher))
+    }
+
+    @Test func theInboxFillsInCoordinatorsWhileTheReadoutCatchesUp() throws {
+        let inboxSeats = [InboxSeat(name: "Build", agentId: "build", coordinatorAgentId: "dispatch"),
+                          InboxSeat(name: "Review", agentId: "review", coordinatorAgentId: "review-dispatch")]
+        let stale = try #require(SeatState(try JSONValue.parse("""
+        {"schema":"seat.state.v1","seats":[{"seat":"Build","agentId":"build","coordinator":{"agentId":"old-dispatch"}}]}
+        """)))
+        let sessions = ["dispatch": InboxModelTests.session("dispatch"),
+                        "review-dispatch": InboxModelTests.session("review-dispatch")]
+        for state in [nil, stale] as [SeatState?] {
+            let page = SeatsPage.content(state: state, progress: [:], stateError: nil, readAt: nil, inboxSeats: inboxSeats,
+                                         conversations: [], checks: [:], confirming: nil,
+                                         session: { id in id.flatMap { sessions[$0] }.map { ("host", $0) } },
+                                         runningWorkers: { _ in 0 }, now: Self.now)
+            #expect(page.cards.map(\.name) == ["Build", "Review"])
+            #expect(page.cards.map { $0.coordinatorSession?.session?.agentId } == ["dispatch", "review-dispatch"])
+        }
     }
 
     @Test func aBlockShowsTheSeatItsConversationsAndItsPlans() throws {
@@ -443,8 +519,13 @@ import SwiftUI
         #expect(page.cards.map(\.name) == ["Engine", "Tooling"])
 
         let card = page.cards[0]
-        #expect(card.session == AgentRef(serverId: "winbox", agentId: "engine"))
-        #expect(card.status == SeatsPage.statusText(.running(turnStartedAt: SeatStateRecordTests.date("2026-12-04T09:42:00Z")), now: Self.now))
+        #expect(card.primarySession.session == AgentRef(serverId: "host", agentId: "engine"))
+        #expect(card.primarySession.status == SeatsPage.statusText(.running(turnStartedAt: SeatStateRecordTests.date("2026-12-04T09:42:00Z")), now: Self.now))
+        #expect(card.primarySession.title == card.name)
+        #expect(card.primarySession.model == nil)
+        #expect(card.primarySession.context == nil)
+        #expect(card.coordinatorSession == nil)
+        #expect(card.workerParents == [SeatWorkerParents(serverId: "host", agentIds: ["engine"])])
         #expect(card.runningWorkers == 2)
         #expect(card.workers == SeatsPage.workersText(2))
         // Waiting on him first; closed ones left out; another seat's not here.
@@ -471,9 +552,9 @@ import SwiftUI
 
         // Tooling has no session on a connected host, and its readout has no `staleRows`.
         let tooling = page.cards[1]
-        #expect(tooling.session == nil)
-        #expect(tooling.bucket == nil)
-        #expect(tooling.status == String(localized: "no session", bundle: AppBuild.resources))
+        #expect(tooling.primarySession.session == nil)
+        #expect(tooling.primarySession.bucket == nil)
+        #expect(tooling.primarySession.status == String(localized: "no session", bundle: AppBuild.resources))
         #expect(tooling.workers == nil)
         #expect(tooling.conversations.map(\.id) == ["w-2"])
         #expect(tooling.plans.map(\.stale) == [[]])
@@ -521,7 +602,7 @@ import SwiftUI
         host.childSummaries["w"] = ChildSessionSummary(id: "w", parentAgentId: "engine", parentServerId: nil, status: .running, bucket: .running)
         #expect(await InboxConversationTests.until { model.seatsPage.cards[0].runningWorkers == 1 })
         host.agents["engine"] = InboxModelTests.session("engine")
-        #expect(await InboxConversationTests.until { model.seatsPage.cards[0].status == String(localized: "idle", bundle: AppBuild.resources) })
+        #expect(await InboxConversationTests.until { model.seatsPage.cards[0].primarySession.status == String(localized: "idle", bundle: AppBuild.resources) })
         model.seats.askToCheck("Engine")
         #expect(await InboxConversationTests.until { model.seatsPage.cards[0].check == .confirming })
         await model.seats.startCheck(seat: "Engine", client: InboxClient(transport: plugin))
@@ -955,7 +1036,9 @@ import SwiftUI
                 }
                 return ["root": .string(root), "kind": .string(i % 3 == 0 ? "file" : "directory"), "staleRows": .array(stale)]
             }
-            return ["seat": .string(seat), "agentId": .string(seat.lowercased()), "plans": .array(plans)]
+            var record: [String: JSONValue] = ["seat": .string(seat), "agentId": .string(seat.lowercased()), "plans": .array(plans)]
+            if seat == "Engine" { record["coordinator"] = ["agentId": "dispatcher"] }
+            return .object(record)
         }
         return ["schema": "seat.state.v1", "seats": .array(seats)]
     }
@@ -966,6 +1049,10 @@ import SwiftUI
             host.agents[seat] = InboxModelTests.session(seat, ["status": seat == "engine" ? "running" : "idle",
                                                                "updatedAt": "2026-12-04T08:00:00Z"])
         }
+        host.agents["dispatcher"] = InboxModelTests.session("dispatcher", [
+            "model": "dispatch-model", "status": "running",
+            "lastUsage": ["contextWindowUsedTokens": 30_000, "contextWindowMaxTokens": 100_000],
+        ])
         host.childSummaries["w1"] = ChildSessionSummary(id: "w1", parentAgentId: "engine", status: .running, bucket: .running)
         let model = AppModel(testHosts: [host])
         let plugin = FakeInboxPlugin(["list": InboxModelTests.listJSON([("w-1", "waiting_on_you"), ("w-2", "waiting_on_seat")]),
@@ -991,6 +1078,7 @@ import SwiftUI
         #expect(Date().timeIntervalSince(started) < 10)
         #expect(await InboxConversationTests.until { model.seatsPage.cards.count == 4 })
         #expect(model.seatsPage.cards.map(\.plans.count) == [6, 6, 6, 6])
+        #expect(model.seatsPage.cards[0].coordinatorSession?.session?.agentId == "dispatcher")
         #expect(model.seatsPage.cards[1].check != .ready)
 
         // The blocks fill more than the window, and the page holds still once laid out: no layout writes state.

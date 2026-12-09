@@ -208,6 +208,8 @@ public struct SeatRecord: Sendable, Equatable, Identifiable {
     public let seat: String
     /// The seat's current Paseo session, from the seat table.
     public let agentId: String?
+    /// The coordinator's session id, when the seat has a separate coordinator.
+    public let coordinatorAgentId: String?
     /// The bound roots in the seat's order.
     public let plans: [SeatPlan]
     public let openRuns: [SeatRun]
@@ -218,6 +220,7 @@ public struct SeatRecord: Sendable, Equatable, Identifiable {
         guard let seat = v["seat"]?.stringValue, !seat.isEmpty else { return nil }
         self.seat = seat
         agentId = v["agentId"]?.stringValue
+        coordinatorAgentId = nonEmpty(v["coordinator"]?["agentId"])
         plans = (v["plans"]?.arrayValue ?? []).compactMap(SeatPlan.init)
         openRuns = (v["openRuns"]?.arrayValue ?? []).compactMap(SeatRun.init)
         settledRuns24h = (v["settledRuns24h"]?.arrayValue ?? []).compactMap(SeatRun.init)

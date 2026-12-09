@@ -114,11 +114,12 @@ actor FakeInboxPlugin: InboxTransport {
               "createdAt": "2026-12-03T14:20:00Z", "updatedAt": "2026-12-03T14:20:00Z", "snippet": "Which morning?" },
             { "id": "w-1", "kind": "mail", "subject": "a", "seat": "Engine", "seatAgentId": "e", "state": "waiting_on_you",
               "createdAt": "2026-12-03T14:02:00Z", "updatedAt": "2026-12-03T14:16:00Z", "snippet": "Opening the Lift page" } ],
-          "seats": [ { "name": "Engine", "agentId": "e" }, { "name": "App", "agentId": "a" }, { "name": "Ustad", "agentId": "u" } ] }
+          "seats": [ { "name": "Engine", "agentId": "e", "coordinatorAgentId": "dispatch" },
+                     { "name": "App", "agentId": "a" }, { "name": "Ustad", "agentId": "u" } ] }
         """)))
         #expect(list.conversations.map(\.id) == ["w-2", "w-1"])
-        #expect(list.seats == [InboxSeat(name: "Engine", agentId: "e"), InboxSeat(name: "App", agentId: "a"),
-                               InboxSeat(name: "Ustad", agentId: "u")])
+        #expect(list.seats == [InboxSeat(name: "Engine", agentId: "e", coordinatorAgentId: "dispatch"),
+                               InboxSeat(name: "App", agentId: "a"), InboxSeat(name: "Ustad", agentId: "u")])
         #expect(InboxList(try JSONValue.parse(#"{"seats":[]}"#)) == nil)
     }
 
