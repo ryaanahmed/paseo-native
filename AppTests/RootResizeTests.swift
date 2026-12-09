@@ -194,6 +194,7 @@ import Testing
         let before = try #require(SessionOpenPhases.footprintMB())
         var peak = before
         var rowsPerStep: [Int] = []
+        let textViewsBefore = Self.count(ReplyTextHostView.self, in: window.host)
         window.resetPeak()
         for step in 0..<60 {
             let rows = metrics.rows
@@ -204,14 +205,37 @@ import Testing
             peak = max(peak, try #require(SessionOpenPhases.footprintMB()))
         }
         let display = model.sessionDisplayCaches.cache(for: ref)
+        // Markdown previews are prepared off the main actor and draw when their preparation lands; the
+        // hold counts until every one is prepared and every preview that waited has drawn or gone.
+        if arrival == .markdown {
+            func held() -> Int {
+                (host.timelines[id]?.rows ?? []).filter { row in
+                    guard case .toolCall(_, _, _, let detail, _, _) = row.item, let text = ToolPreview.markdown(detail) else { return false }
+                    return display.renders.holdsMarkdown(.init(rowID: row.id, slot: TimelineRenderCache.toolMarkdownSlot), text: text)
+                }.count
+            }
+            let settled = await window.until {
+                held() == count
+                    && metrics.count(of: "toolMarkdownReady") + metrics.count(of: "toolMarkdownCancelled")
+                        == metrics.count(of: "toolMarkdownWait")
+            }
+            #expect(settled, "markdown \(count): \(held()) previews prepared, \(metrics.summary)")
+            peak = max(peak, try #require(SessionOpenPhases.footprintMB()))
+        }
+        if arrival != .messages {
+            let textViews = Self.count(ReplyTextHostView.self, in: window.host) - textViewsBefore
+            print("MOUNTED \(arrival) \(count): \(textViews) text views, geometry \(TimelineFollowCounters.geometry), "
+                  + "follow \(TimelineFollowCounters.log.suffix(6))")
+        }
         #expect(host.timelines[id]?.rows.count == count + 1)
         #expect(display.list().count == (arrival == .messages ? count + 1 : 2))
         #expect(metrics.rows > 0)
         if arrival == .messages { #expect(metrics.rows < count) }
         #expect(StallRecorder.shared.timelineIsFollowingBottom() == true)
         let arrivalHold = window.longestHold
-        print("PAGE \(arrival) \(count) hold=\(arrivalHold) stepCPUms=\(window.longestHoldCPU) "
-              + "footprint=\(before)..\(peak) rows=\(rowsPerStep) \(metrics.summary)")
+        print("PAGE \(arrival) \(count) hold=\(arrivalHold) at \(window.longestStep) stepCPUms=\(window.longestHoldCPU) "
+              + "footprint=\(before)..\(peak) toolWidth=\(display.renders.toolWidth.map { "\($0)" } ?? "none") "
+            + "rows=\(rowsPerStep) \(metrics.summary)")
 
         // Release the session's representables while the enclosing window still exists, and measure it.
         window.resetPeak()
@@ -230,19 +254,20 @@ import Testing
         // the process: each preview is one text view however many lines or fields it draws, and a
         // Markdown preview adds one only for each code block.
         if arrival != .messages {
+            #expect(arrivalHold < .milliseconds(500), "\(arrival) \(count) arrival held \(arrivalHold)")
             if arrival == .markdown {
-                // Markdown parses, builds and measures on the main actor as each preview mounts, about
-                // 40 ms for this preview, so twenty or more arriving together still hold past the bound.
-                withKnownIssue("Markdown tool previews are prepared on the main actor", isIntermittent: true) {
-                    #expect(arrivalHold < .milliseconds(500), "\(arrival) \(count) arrival held \(arrivalHold)")
-                }
-            } else {
-                #expect(arrivalHold < .milliseconds(500), "\(arrival) \(count) arrival held \(arrivalHold)")
+                // Each preview's Markdown was parsed and its document built off the main actor.
+                #expect(metrics.count(of: "markdown") == 0, "markdown \(count): \(metrics.summary)")
+                #expect(metrics.count(of: "document") == 0, "markdown \(count): \(metrics.summary)")
             }
             #expect(peak - before < 150, "\(arrival) \(count) arrival grew \(before)..\(peak) MB")
             #expect(unmountHold < .milliseconds(500), "\(arrival) \(count) unmount held \(unmountHold)")
             #expect(unmountPeak - mounted < 150, "\(arrival) \(count) unmount grew \(mounted)..\(unmountPeak) MB")
         }
+    }
+
+    private static func count<V: NSView>(_ type: V.Type, in view: NSView) -> Int {
+        (view is V ? 1 : 0) + view.subviews.reduce(0) { $0 + count(type, in: $1) }
     }
 
     private func seedTimeline(for id: String, in host: HostStore, reply: String, prose: String) {
@@ -307,7 +332,7 @@ import Testing
     /// The inbox reader's own text work (building, measuring, laying out) during the longest step.
     private var longestHoldText: Duration = .zero
     private var longestHoldTextParts = ""
-    private var longestStep = ""
+    private(set) var longestStep = ""
     private var mostComposerProposals = 0
     private var mostComposerLayouts = 0
     private var mostComposerStep = ""

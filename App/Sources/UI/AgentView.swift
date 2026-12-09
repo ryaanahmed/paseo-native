@@ -114,6 +114,14 @@ struct AgentView: View {
                            collapse: collapseTurns, separateReasoning: autoExpandReasoning)
     }
 
+    /// What `items` draw, as the stall record and the render cache read it: the expansion choices and
+    /// the two settings that open tool groups by default.
+    private func toolPreviews(_ items: [DisplayItem]) -> ToolPreviewWindow {
+        ToolPreviewWindow(items: items, expanded: reading.expanded,
+                          fullDetail: timelineDetail == TimelineDetail.full.rawValue,
+                          autoExpandReasoning: autoExpandReasoning)
+    }
+
     /// Prepares the rows `next` mounts off the main actor, then replaces the mounted window under
     /// the reader and holds the row they read where it was, so the rows it adds parse and measure
     /// nothing as they are drawn. Cancelled with the rest check that asked for it, before anything
@@ -122,7 +130,7 @@ struct AgentView: View {
     /// ends scrolled the list to the bottom.
     private func changeWindow(to next: TimelineWindow) async {
         let from = reading.window
-        await displayCache.renders.prepare(displayCache.rows(addedBy: next, to: from),
+        await displayCache.renders.prepare(toolPreviews(displayCache.items(addedBy: next, to: from)).rowsDrawn(),
                                            streaming: streamingRowID(of: timeline), whole: true)
         guard !Task.isCancelled, reading.historyWindow == nil, reading.window == from, pendingHold == nil else { return }
         let anchor = viewport.anchor
@@ -500,9 +508,7 @@ struct AgentView: View {
         // writes a stall line. Reading the expansion choices makes this body run again on a toggle.
         StallRecorder.shared.noteTimeline(session: agentId, displayItems: itemCount,
                                          mountedRange: mountedRange, followingBottom: atBottom,
-                                         tools: ToolPreviewWindow(items: items, expanded: reading.expanded,
-                                                                  fullDetail: timelineDetail == TimelineDetail.full.rawValue,
-                                                                  autoExpandReasoning: autoExpandReasoning))
+                                         tools: toolPreviews(items))
         let attached = live && reading.window.attached
         let reader = env?.fileReader
         let detail = TimelineDetail(rawValue: timelineDetail) ?? .collapseTurns
@@ -701,19 +707,22 @@ struct AgentView: View {
                 #endif
             }
         }
-        // Replies that arrive or are mounted are parsed, built and measured off the main actor before
-        // they are drawn: the history window's rows, or the reply and message rows the window mounts.
+        // Replies and Markdown tool previews that arrive or are mounted are parsed, built and measured
+        // off the main actor: the history window's rows, or the rows the mounted window draws. A
+        // preview mounted before its preparation lands waits for it rather than parse.
         .task(id: PrepareKey(revision: displayedTimeline?.revision, window: live ? reading.window : nil)) {
             StallRecorder.shared.count(.timelineRevision)
-            if reading.historyWindow != nil {
-                guard let rows = displayedTimeline?.rows else { return }
+            if let window = reading.historyWindow {
+                // The history holds the whole conversation, so the rows it draws are collected off the
+                // main actor.
+                let previews = toolPreviews(historyItems(window))
+                let rows = await Task.detached(priority: .utility) { previews.rowsDrawn() }.value
+                guard !Task.isCancelled else { return }
                 await displayCache.renders.prepare(rows, streaming: streamingRowID(of: displayedTimeline))
                 return
             }
             liveItems()
-            let rows = displayCache.mounted(reading.window).compactMap { item -> TimelineRow? in
-                if case .row(let row, _, _) = item { row } else { nil }
-            }
+            let rows = toolPreviews(displayCache.mounted(reading.window)).rowsDrawn()
             await displayCache.renders.prepare(rows, streaming: streamingRowID(of: timeline))
         }
         // Items arrived, went or were regrouped: the window takes them in, trims back to the tail while

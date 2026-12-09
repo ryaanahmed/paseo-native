@@ -2,20 +2,27 @@ import PaseoKit
 import SwiftUI
 
 /// What one session's reply rows computed to draw themselves: parsed Markdown, attributed text and
-/// measured sizes, kept by row id and slot so they outlive the row's view. A tool row keeps its
-/// preview text in slot 1. A row that the lazy stack
+/// measured sizes, kept by row id and slot so they outlive the row's view. A reply or a message uses
+/// slot 0; a tool row keeps its preview text in `toolTextSlot` and its Markdown preview in
+/// `toolMarkdownSlot`. A row that the lazy stack
 /// let go and mounts again finds its work here. Each entry records the row revision it was last asked
 /// for; a new revision rebuilds incrementally from what the entry holds (a streamed reply reparses its
 /// open tail), and sizes are kept per document and width.
 ///
-/// Bounded: past `limit` entries, the least recently used quarter is dropped. Replies that arrive are
-/// prepared off the main actor (`prepare`), newest first, up to `preparedLimit` at a time.
+/// Bounded: past `limit` entries, the least recently used quarter is dropped. Replies and Markdown tool
+/// previews that arrive are prepared off the main actor (`prepare`), newest first, up to
+/// `preparedLimit` at a time.
 @MainActor final class TimelineRenderCache {
     struct Key: Hashable {
         let rowID: String
         /// Which Markdown view of the row; a reply has one.
         let slot: Int
     }
+
+    /// A tool row's preview text: a diff, input fields or a log.
+    nonisolated static let toolTextSlot = 1
+    /// A tool row's Markdown preview: a fetch result, a plain-text result or an unknown tool's output.
+    nonisolated static let toolMarkdownSlot = 2
 
     @MainActor final class Entry {
         fileprivate(set) var revision: Int
@@ -26,10 +33,13 @@ import SwiftUI
         private var documentCaches: [Int: ReplyDocumentCache] = [:]
         private var sizeCaches: [Int: ReplyTextSizes] = [:]
         fileprivate weak var cache: TimelineRenderCache?
+        /// Whether this entry's text is a tool preview's, laid out at the tool preview width.
+        private let toolPreview: Bool
 
-        fileprivate init(revision: Int, cache: TimelineRenderCache) {
+        fileprivate init(revision: Int, cache: TimelineRenderCache, toolPreview: Bool) {
             self.revision = revision
             self.cache = cache
+            self.toolPreview = toolPreview
         }
 
         /// The document cache of a text section, by the section's index in the reply.
@@ -44,6 +54,7 @@ import SwiftUI
             if let sizes = sizeCaches[section] { return sizes }
             let sizes = ReplyTextSizes()
             sizes.cache = cache
+            sizes.measuresToolPreview = toolPreview
             sizeCaches[section] = sizes
             return sizes
         }
@@ -53,10 +64,24 @@ import SwiftUI
     let preparedLimit: Int
     /// The width the latest reply was measured at: the reading column, for measuring ahead.
     var replyWidth: CGFloat?
+    /// The width the latest Markdown tool preview was laid out at: a tool group's column, narrower than
+    /// the reply column, for measuring previews ahead.
+    var toolWidth: CGFloat?
     /// The palette the latest reply was built with, for building ahead in the same appearance.
     var palette: ReplyPalette?
     private var entries: [Key: Entry] = [:]
     private var uses = 0
+
+    /// A preparation running off the main actor, and the slots it will fill.
+    private struct Batch {
+        let serial: Int
+        let task: Task<Void, Never>
+    }
+    private var batches: [Key: Batch] = [:]
+    private var batchSerial = 0
+    /// Tool previews that asked to be prepared since the last flush, and the flush that will take them.
+    private var requested: [Pending] = []
+    private var flush: Task<Void, Never>?
 
     init(limit: Int = 1_000, preparedLimit: Int = 200) {
         self.limit = limit
@@ -73,7 +98,7 @@ import SwiftUI
             if entry.revision != revision { entry.revision = revision }
             return entry
         }
-        let entry = Entry(revision: revision, cache: self)
+        let entry = Entry(revision: revision, cache: self, toolPreview: key.slot == Self.toolMarkdownSlot)
         entry.lastUse = uses
         entries[key] = entry
         if entries.count > limit { evict() }
@@ -82,6 +107,10 @@ import SwiftUI
 
     /// Whether the slot holds work for this revision of its row.
     func holds(_ key: Key, revision: Int) -> Bool { entries[key]?.revision == revision }
+
+    /// Whether the slot holds the Markdown of `text` parsed. It reads no entry as used and changes no
+    /// revision, so a preview can ask before it decides whether to draw.
+    func holdsMarkdown(_ key: Key, text: String) -> Bool { entries[key]?.markdown.holds(text) == true }
 
     /// Drops the least recently used quarter, so eviction runs once per `limit / 4` new entries.
     private func evict() {
@@ -92,8 +121,9 @@ import SwiftUI
 
     // MARK: Preparing replies that arrive
 
-    /// A row to prepare, as it stands at one revision: a reply, or a sent message, which only needs
-    /// its Markdown (its bubble looks for a table).
+    /// A row to prepare, as it stands at one revision. `reply`: its text sections are built and measured
+    /// and its tables laid out, as a reply or a Markdown tool preview draws them; false for a sent
+    /// message, which only needs its Markdown (its bubble looks for a table).
     struct Pending: Sendable {
         let key: Key
         let revision: Int
@@ -101,9 +131,10 @@ import SwiftUI
         let reply: Bool
     }
 
-    /// The replies and messages to prepare for this revision of the rows, newest first. It walks back from the
-    /// end and stops after eight replies in a row that the cache already holds, so a streamed chunk or
-    /// an appended row costs a few lookups, not a walk of the session; at most `preparedLimit` rows.
+    /// The replies, messages and Markdown tool previews to prepare for this revision of the rows, newest
+    /// first. The caller passes the tool rows it draws expanded. It walks back from the end and stops
+    /// after eight rows in a row that the cache already holds, so a streamed chunk or an appended row
+    /// costs a few lookups, not a walk of the session; at most `preparedLimit` rows.
     /// `streaming` is the id of the session's newest row while its reply may still stream: that row is
     /// left to its view, which parses its open tail as it grows. It is named by id, not taken to be the
     /// last of `rows`, because `rows` may be a slice that ends well above the session's end, such as the
@@ -117,32 +148,119 @@ import SwiftUI
             let row = rows[index]
             index -= 1
             if row.id == streaming { continue }
-            let text: String, reply: Bool
             switch row.item {
-            case .assistantMessage(let message, _): text = message; reply = true
-            case .userMessage(let message, _): text = message; reply = false
-            default: continue
+            case .assistantMessage(let text, _):
+                let key = Key(rowID: row.id, slot: 0)
+                if holds(key, revision: row.revision) { heldInARow += 1; continue }
+                heldInARow = 0
+                result.append(Pending(key: key, revision: row.revision, text: text, reply: true))
+            case .userMessage(let text, _):
+                let key = Key(rowID: row.id, slot: 0)
+                if holds(key, revision: row.revision) { heldInARow += 1; continue }
+                heldInARow = 0
+                result.append(Pending(key: key, revision: row.revision, text: text, reply: false))
+            #if os(macOS)
+            case .toolCall(_, _, _, let detail, _, _):
+                // A tool row's revision moves with its status, so its preview is held by its text.
+                guard let text = ToolPreview.markdown(detail) else { continue }
+                let key = Key(rowID: row.id, slot: Self.toolMarkdownSlot)
+                if holdsMarkdown(key, text: text) { heldInARow += 1; continue }
+                heldInARow = 0
+                result.append(Pending(key: key, revision: row.revision, text: text, reply: true))
+            #endif
+            default:
+                continue
             }
-            let key = Key(rowID: row.id, slot: 0)
-            if holds(key, revision: row.revision) { heldInARow += 1; continue }
-            heldInARow = 0
-            result.append(Pending(key: key, revision: row.revision, text: text, reply: reply))
         }
         return result
     }
 
-    /// Parses, builds and measures the replies `pending` finds, off the main actor, and keeps them.
-    /// Documents need the palette and sizes the reply width, both learnt from the first reply drawn;
-    /// until then only the Markdown is prepared.
+    /// Parses, builds and measures the rows `pending` finds, off the main actor, and keeps them. Rows
+    /// already in a running preparation are left to it. Documents need the palette and sizes a width:
+    /// the reply width for replies and the tool width for tool previews, each learnt from the first one
+    /// drawn; until then only the Markdown is prepared.
     func prepare(_ rows: [TimelineRow], streaming: String?, whole: Bool = false) async {
-        let pending = pending(rows, streaming: streaming, whole: whole)
+        let pending = pending(rows, streaming: streaming, whole: whole).filter { batches[$0.key] == nil }
         guard !pending.isEmpty else { return }
-        let palette = palette, width = replyWidth
-        let work = Task.detached(priority: .utility) {
-            TimelineRenderPreparation.prepare(pending, palette: palette, width: width)
+        let batch = start(pending, priority: .utility)
+        await withTaskCancellationHandler { await batch.value } onCancel: { batch.cancel() }
+    }
+
+    /// Returns once a tool preview's Markdown is prepared: at once when the slot holds it, otherwise
+    /// after the preparation that has it in hand, or a new one. Previews that ask in the same pass are
+    /// prepared together. It waits at most three times, so a preparation that installs nothing for
+    /// this text (a newer revision arrived meanwhile) cannot keep it waiting.
+    func prepareToolMarkdown(_ row: Pending) async {
+        for _ in 0..<3 {
+            if Task.isCancelled || holdsMarkdown(row.key, text: row.text) { return }
+            if let batch = batches[row.key] {
+                await batch.task.value
+                continue
+            }
+            if !requested.contains(where: { $0.key == row.key }) { requested.append(row) }
+            await (flush ?? startFlush()).value
         }
-        let prepared = await withTaskCancellationHandler { await work.value } onCancel: { work.cancel() }
-        install(prepared)
+    }
+
+    /// Prepares the previews that asked, once the rest of the previews mounting in this pass have asked
+    /// too: their tasks start one after another, and the flush yields behind them.
+    private func startFlush() -> Task<Void, Never> {
+        let flush = Task { @MainActor [weak self] in
+            await Task.yield()
+            guard let self else { return }
+            self.flush = nil
+            let rows = self.requested.filter { self.batches[$0.key] == nil && !self.holdsMarkdown($0.key, text: $0.text) }
+            self.requested = []
+            guard !rows.isEmpty else { return }
+            await self.start(rows, priority: .userInitiated).value
+        }
+        self.flush = flush
+        return flush
+    }
+
+    /// Starts one preparation off the main actor for `pending` and installs what it makes, a round of
+    /// rows at a time (one row per core). Each round is installed as it finishes and wakes the previews
+    /// waiting for its rows, so the views that draw them mount over several passes rather than all in
+    /// one: fifty Markdown previews swapping in together held the main thread for 0.66 s. Its rows are
+    /// marked as in hand until their round ends, so a preview or a second walk waits for it instead of
+    /// preparing them again. Cancelling the returned task cancels every round; a round installs what it
+    /// finished.
+    private func start(_ pending: [Pending], priority: TaskPriority) -> Task<Void, Never> {
+        batchSerial += 1
+        let serial = batchSerial
+        let size = TimelineRenderPreparation.roundSize
+        var rounds: [Task<Void, Never>] = []
+        for first in stride(from: 0, to: pending.count, by: size) {
+            let rows = Array(pending[first..<min(first + size, pending.count)])
+            let previous = rounds.last
+            let round = Task { @MainActor [weak self] in
+                if let previous { await previous.value }
+                guard let self else { return }
+                defer { for row in rows where self.batches[row.key]?.serial == serial { self.batches[row.key] = nil } }
+                guard !Task.isCancelled else { return }
+                // The first previews to mount report the tool column's width as their layout ends, which
+                // can come after this task was started; one turn of the main actor lets that report land.
+                if self.toolWidth == nil, rows.contains(where: { $0.key.slot == Self.toolMarkdownSlot }) {
+                    await Task.yield()
+                }
+                let palette = self.palette, width = self.replyWidth, toolWidth = self.toolWidth
+                let work = Task.detached(priority: priority) {
+                    TimelineRenderPreparation.prepare(rows, palette: palette, width: width, toolWidth: toolWidth)
+                }
+                let prepared = await withTaskCancellationHandler { await work.value } onCancel: { work.cancel() }
+                self.install(prepared)
+            }
+            for row in rows { batches[row.key] = Batch(serial: serial, task: round) }
+            rounds.append(round)
+        }
+        let all = rounds
+        return Task { @MainActor in
+            await withTaskCancellationHandler {
+                for round in all { await round.value }
+            } onCancel: {
+                for round in all { round.cancel() }
+            }
+        }
     }
 
     func install(_ prepared: [TimelineRenderPreparation.Prepared]) {
@@ -168,8 +286,8 @@ import SwiftUI
     }
 }
 
-/// The work `TimelineRenderCache.prepare` does off the main actor: a reply's Markdown parsed, its text
-/// sections built and measured, and on the Mac its tables shaped and laid out.
+/// The work `TimelineRenderCache.prepare` does off the main actor: a reply's or a tool preview's
+/// Markdown parsed, its text sections built and measured, and on the Mac its tables shaped and laid out.
 enum TimelineRenderPreparation {
     struct Section: @unchecked Sendable {
         let id: Int
@@ -190,54 +308,77 @@ enum TimelineRenderPreparation {
         #endif
     }
 
-    /// Stops early when cancelled; what it finished is still valid for its revisions.
+    /// The rows prepared side by side: one per core.
+    nonisolated static var roundSize: Int { max(1, ProcessInfo.processInfo.activeProcessorCount) }
+
+    /// Prepares each row on its own core, as many rows at a time as there are cores, so a page of fifty
+    /// tool previews takes about the time of a few. Rows in the tool preview slot are measured at
+    /// `toolWidth`, the rest at `width`. Stops after the round it is in when cancelled; what it finished
+    /// is still valid for its revisions.
     nonisolated static func prepare(_ pending: [TimelineRenderCache.Pending], palette: ReplyPalette?,
-                                    width: CGFloat?) -> [Prepared] {
-        #if os(macOS)
-        let layout = ReplyTextLayout()
-        #endif
+                                    width: CGFloat?, toolWidth: CGFloat? = nil) -> [Prepared] {
+        let round = roundSize
         var result: [Prepared] = []
-        for reply in pending {
-            if Task.isCancelled { break }
-            let blocks = MarkdownBlock.parse(reply.text)
-            #if os(macOS)
-            var shaped: [TableCellText.Key: TableCellText.Shaped] = [:]
-            var geometries: [Int: TableGeometry] = [:]
-            if reply.reply {
-                let fontSize = TableCellText.fontSize
-                for (section, block) in blocks.enumerated() {
-                    guard case .table(let rows, _) = block else { continue }
-                    geometries[section] = TableGeometry.build(rows: rows, width: width?.rounded(), fontSize: fontSize,
-                                                             shaped: &shaped)
-                }
+        var first = 0
+        while first < pending.count, !Task.isCancelled {
+            let rows = Array(pending[first..<min(first + round, pending.count)])
+            let made = UnsafeMutableBufferPointer<Prepared?>.allocate(capacity: rows.count)
+            made.initialize(repeating: nil)
+            DispatchQueue.concurrentPerform(iterations: rows.count) { index in
+                let row = rows[index]
+                let rowWidth = row.key.slot == TimelineRenderCache.toolMarkdownSlot ? toolWidth : width
+                made[index] = prepare(row, palette: palette, width: rowWidth)
             }
-            #endif
-            var sections: [Section] = []
-            if let palette, reply.reply {
-                for section in ReplyTextSection.split(blocks) where section.isText {
-                    #if os(macOS)
-                    guard let document = ReplyDocumentBuilder.prepared(section.blocks, palette: palette,
-                                                                        section: section.id, geometries: geometries) else { continue }
-                    var size: CGSize?
-                    if let width {
-                        layout.setText(document.text)
-                        size = layout.size(width: width)
-                    }
-                    #else
-                    guard let document = ReplyDocumentBuilder.prepared(section.blocks, palette: palette) else { continue }
-                    let size: CGSize? = nil
-                    #endif
-                    sections.append(Section(id: section.id, blocks: section.blocks, document: document, size: size))
-                }
-            }
-            #if os(macOS)
-            result.append(Prepared(pending: reply, blocks: blocks, palette: palette, width: width, sections: sections,
-                                   tables: (shaped, geometries)))
-            #else
-            result.append(Prepared(pending: reply, blocks: blocks, palette: palette, width: width, sections: sections))
-            #endif
+            result += made.compactMap { $0 }
+            _ = made.deinitialize()
+            made.deallocate()
+            first += round
         }
         return result
+    }
+
+    /// One row's Markdown parsed, its text sections built and measured at `width`, and on the Mac its
+    /// tables shaped and laid out. It touches nothing shared, so rows can be prepared side by side.
+    nonisolated private static func prepare(_ reply: TimelineRenderCache.Pending, palette: ReplyPalette?,
+                                            width: CGFloat?) -> Prepared {
+        let blocks = MarkdownBlock.parse(reply.text)
+        #if os(macOS)
+        var shaped: [TableCellText.Key: TableCellText.Shaped] = [:]
+        var geometries: [Int: TableGeometry] = [:]
+        if reply.reply {
+            let fontSize = TableCellText.fontSize
+            for (section, block) in blocks.enumerated() {
+                guard case .table(let rows, _) = block else { continue }
+                geometries[section] = TableGeometry.build(rows: rows, width: width?.rounded(), fontSize: fontSize,
+                                                         shaped: &shaped)
+            }
+        }
+        let layout = ReplyTextLayout()
+        #endif
+        var sections: [Section] = []
+        if let palette, reply.reply {
+            for section in ReplyTextSection.split(blocks) where section.isText {
+                #if os(macOS)
+                guard let document = ReplyDocumentBuilder.prepared(section.blocks, palette: palette,
+                                                                    section: section.id, geometries: geometries) else { continue }
+                var size: CGSize?
+                if let width {
+                    layout.setText(document.text)
+                    size = layout.size(width: width)
+                }
+                #else
+                guard let document = ReplyDocumentBuilder.prepared(section.blocks, palette: palette) else { continue }
+                let size: CGSize? = nil
+                #endif
+                sections.append(Section(id: section.id, blocks: section.blocks, document: document, size: size))
+            }
+        }
+        #if os(macOS)
+        return Prepared(pending: reply, blocks: blocks, palette: palette, width: width, sections: sections,
+                        tables: (shaped, geometries))
+        #else
+        return Prepared(pending: reply, blocks: blocks, palette: palette, width: width, sections: sections)
+        #endif
     }
 }
 

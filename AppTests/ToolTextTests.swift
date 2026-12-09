@@ -272,6 +272,36 @@ import Testing
         #expect(folded == ToolPreviewWindow.Counts(longestExpandedGroup: 4, diffLines: 403, inputFields: 5))
     }
 
+    /// A Markdown preview waiting for its preparation holds about its text's height: a line per newline or per
+    /// 100 characters, and the preview's full 400 points for a long result.
+    @Test func markdownPreviewHoldsAboutItsHeightUntilItDraws() {
+        #expect(ToolMarkdownPreview.estimatedHeight("**done**") == 22)
+        #expect(ToolMarkdownPreview.estimatedHeight("one\ntwo\nthree") == 66)
+        #expect(ToolMarkdownPreview.estimatedHeight(String(repeating: "a", count: 250)) == 66)
+        #expect(ToolMarkdownPreview.estimatedHeight((0..<380).map { "- item \($0)" }.joined(separator: "\n")) == 400)
+    }
+
+    /// The rows prepared ahead are the ones the items draw: rows of their own, and the rows of groups drawn
+    /// expanded, including those in a folded turn the reader opened.
+    @Test func rowsDrawnLeaveOutCollapsedGroups() {
+        let output: JSONValue = ["output": "**done**"]
+        let reply = TimelineRow(id: "r0", turnId: nil, timestamp: nil, item: .assistantMessage(text: "Done.", messageId: nil),
+                                isStreaming: false, isPending: false)
+        let items: [DisplayItem] = [
+            .row(reply, footer: false),
+            .group(id: "g-a0", rows: [Self.row("a0", .unknown(output)), Self.row("a1", .unknown(output))]),
+            .group(id: "g-b0", rows: [Self.row("b0", .unknown(output))]),
+            .row(Self.row("c0", .unknown(output)), footer: false),
+            .turnSummary(id: "turn-x", label: "Worked", hidden: [.group(id: "g-d0", rows: [Self.row("d0", .unknown(output))])]),
+            .turnSummary(id: "turn-y", label: "Worked", hidden: [.group(id: "g-e0", rows: [Self.row("e0", .unknown(output))])]),
+        ]
+        let full = ToolPreviewWindow(items: items, expanded: ["tools-b0": false, "turn-x": true],
+                                     fullDetail: true, autoExpandReasoning: true)
+        #expect(full.rowsDrawn().map(\.id) == ["r0", "a0", "a1", "c0", "d0"])
+        let folded = ToolPreviewWindow(items: items, expanded: ["tools-a0": true], fullDetail: false, autoExpandReasoning: true)
+        #expect(folded.rowsDrawn().map(\.id) == ["r0", "a0", "a1"])
+    }
+
     /// A folded group keeps the images its reads showed in a strip that scrolls sideways. However many
     /// images the group read, the strip mounts and loads only the thumbnails within its width.
     @Test func imageStripLoadsOnlyTheThumbnailsInView() async throws {

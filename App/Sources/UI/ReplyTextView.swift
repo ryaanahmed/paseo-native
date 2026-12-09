@@ -534,9 +534,11 @@ enum ReplyDocumentBuilder {
 @MainActor final class ReplyTextSizes {
     private var text: NSAttributedString?
     private var sizes: [CGFloat: CGSize] = [:]
-    /// The session's render cache, told the width replies are laid out at so arriving replies can be
-    /// measured at it ahead of time.
+    /// The session's render cache, told the width replies (or tool previews) are laid out at so the
+    /// ones that arrive can be measured at it ahead of time.
     weak var cache: TimelineRenderCache?
+    /// The text is a tool preview's, laid out in a tool group's column rather than the reply column.
+    var measuresToolPreview = false
 
     func size(of text: NSAttributedString, width: CGFloat) -> CGSize? {
         text === self.text ? sizes[width] : nil
@@ -549,7 +551,7 @@ enum ReplyDocumentBuilder {
         }
         if sizes.count >= 4 { sizes.removeAll(keepingCapacity: true) }
         sizes[width] = size
-        cache?.replyWidth = width
+        if measuresToolPreview { cache?.toolWidth = width } else { cache?.replyWidth = width }
     }
 }
 
