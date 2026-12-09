@@ -65,6 +65,36 @@ import Testing
         #expect(model.sidebarListsSession("calc-child", on: host))
     }
 
+    @Test func anInboxCoordinatorAndItsWorkerAreHidden() async throws {
+        let (model, host) = await Self.model()
+        let coordinator = Self.session("dispatch", workspace: "root")
+        let worker = Self.session("worker", workspace: "lane", parent: coordinator.id)
+        let unrelated = Self.session("reader", workspace: "root")
+        host.agents[coordinator.id] = coordinator
+        host.agents[worker.id] = worker
+        host.agents[unrelated.id] = unrelated
+        let plugin = FakeInboxPlugin(["list": [
+            "conversations": [],
+            "seats": [["name": "Engine", "agentId": "engine", "coordinatorAgentId": "dispatch"]],
+        ]])
+        await model.inbox.refresh(target: host.id, client: InboxClient(transport: plugin))
+
+        let filter = try #require(model.seatSidebarFilter())
+        #expect(filter.seatIds == ["engine", "dispatch"])
+        #expect(filter.hides(coordinator, on: host.id, workspaces: host.workspaces))
+        #expect(filter.hides(worker, on: host.id, workspaces: host.workspaces))
+        #expect(!filter.hides(unrelated, on: host.id, workspaces: host.workspaces))
+
+        let index = model.sidebarSessionIndex()
+        #expect(index[host.id + "|root"]?.contains { $0.id == coordinator.id } == false)
+        #expect(index[host.id + "|lane"] == nil)
+        #expect(index[host.id + "|root"]?.contains { $0.id == unrelated.id } == true)
+
+        await plugin.set("list", InboxModelTests.listJSON([]))
+        await model.inbox.refresh(target: host.id, client: InboxClient(transport: plugin))
+        #expect(model.seatSidebarFilter()?.seatIds == ["engine"])
+    }
+
     @Test func withNoSessionsOfHisTheProjectStillCarriesTheSeats() async {
         let (model, _) = await Self.model(adHoc: false)
         let groups = model.groups

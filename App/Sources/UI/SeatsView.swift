@@ -86,7 +86,20 @@ struct SeatCardView: View {
         let _ = DailyUseBodyCounters.counts?.seatCard += 1
         #endif
         VStack(alignment: .leading, spacing: 10) {
-            stateLine
+            if let coordinator = card.coordinatorSession {
+                HStack(alignment: .firstTextBaseline, spacing: 10) {
+                    Text(card.name).font(.ui(size: 15, weight: .medium))
+                    workerButton
+                    Spacer(minLength: 10)
+                    checkButton
+                }
+                VStack(alignment: .leading, spacing: 4) {
+                    sessionButton(card.primarySession)
+                    sessionButton(coordinator)
+                }
+            } else {
+                stateLine
+            }
             if let error = card.checkError {
                 Text("The plan check did not start: \(error)")
                     .font(.ui(size: 12)).foregroundStyle(Theme.destructive).lineLimit(2).textSelection(.enabled)
@@ -121,29 +134,43 @@ struct SeatCardView: View {
     // MARK: The seat
 
     private var stateLine: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 10) {
-            if let bucket = card.bucket { StatusDot(bucket: bucket) } else { Circle().stroke(Theme.muted).frame(width: 7, height: 7) }
-            Button { model.openSeatSession(card) } label: {
-                Text(card.name).font(.ui(size: 15, weight: .medium))
+        let line = card.primarySession
+        return HStack(alignment: .firstTextBaseline, spacing: 10) {
+            SeatStatusMark(bucket: line.bucket)
+            Button { model.openSeatSession(line.session) } label: {
+                Text(line.title).font(.ui(size: 15, weight: .medium))
             }
             .buttonStyle(.plain)
-            .disabled(card.session == nil)
-            .help(card.session == nil ? String(localized: "No session for this seat on a connected host", bundle: AppBuild.resources)
+            .disabled(line.session == nil)
+            .help(line.session == nil ? String(localized: "No session for this seat on a connected host", bundle: AppBuild.resources)
                                       : String(localized: "Open the seat's session", bundle: AppBuild.resources))
-            Text(card.status).font(.ui(size: 13)).foregroundStyle(Theme.muted).lineLimit(1)
-            if let workers = card.workers, let session = card.session {
-                Text(verbatim: "·").font(.ui(size: 13)).foregroundStyle(Theme.muted)
-                Button { showWorkers.toggle() } label: { Text(workers).font(.ui(size: 13)) }
-                    .buttonStyle(.plain).foregroundStyle(Theme.muted)
-                    .help("Show the seat's workers")
-                    .popover(isPresented: $showWorkers, arrowEdge: .bottom) {
-                        if let host = model.host(session.serverId) {
-                            SessionWorkersList(host: host, parentIds: [session.agentId]) { showWorkers = false }.compactPopover()
-                        }
-                    }
-            }
+            Text(line.status).font(.ui(size: 13)).foregroundStyle(Theme.muted).lineLimit(1)
+            workerButton
             Spacer(minLength: 10)
             checkButton
+        }
+    }
+
+    private func sessionButton(_ line: SeatSessionLine) -> some View {
+        Button { model.openSeatSession(line.session) } label: {
+            SeatSessionLabel(line: line)
+                .font(.ui(size: 13))
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(line.session == nil)
+    }
+
+    @ViewBuilder private var workerButton: some View {
+        if let workers = card.workers {
+            Text(verbatim: "·").font(.ui(size: 13)).foregroundStyle(Theme.muted)
+            Button { showWorkers.toggle() } label: { Text(workers).font(.ui(size: 13)) }
+                .buttonStyle(.plain).foregroundStyle(Theme.muted)
+                .help("Show the seat's workers")
+                .popover(isPresented: $showWorkers, arrowEdge: .bottom) {
+                    SeatWorkersList(parents: card.workerParents) { showWorkers = false }.compactPopover()
+                }
         }
     }
 

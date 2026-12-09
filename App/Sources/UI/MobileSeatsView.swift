@@ -45,26 +45,38 @@ private struct MobileSeatState: View {
     @State private var showingWorkers = false
 
     var body: some View {
-        if card.session != nil {
+        let primary = card.primarySession
+        if let coordinator = card.coordinatorSession {
+            sessionButton(primary)
+            sessionButton(coordinator)
+        } else if let session = primary.session {
             Button {
-                model.openSeatSession(card)
+                model.openSeatSession(session)
             } label: {
-                Label(card.status, systemImage: "bubble.left")
+                Label(primary.status, systemImage: "bubble.left")
             }
         } else {
-            Text(card.status).foregroundStyle(.secondary)
+            Text(primary.status).foregroundStyle(.secondary)
         }
-        if let workers = card.workers, let session = card.session, let host = model.host(session.serverId) {
+
+        if let workers = card.workers {
             Button {
                 showingWorkers = true
             } label: {
                 Label(workers, systemImage: "person.2")
             }
             .sheet(isPresented: $showingWorkers) {
-                SessionWorkersList(host: host, parentIds: [session.agentId]) { showingWorkers = false }
+                SeatWorkersList(parents: card.workerParents) { showingWorkers = false }
                     .presentationDetents([.medium, .large])
             }
         }
+    }
+
+    private func sessionButton(_ line: SeatSessionLine) -> some View {
+        Button { model.openSeatSession(line.session) } label: {
+            SeatSessionLabel(line: line)
+        }
+        .disabled(line.session == nil)
     }
 }
 

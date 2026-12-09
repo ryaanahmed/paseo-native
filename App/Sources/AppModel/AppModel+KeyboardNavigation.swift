@@ -212,7 +212,7 @@ extension AppModel {
             openInboxRow(row)
         case .seats:
             guard let card = seatsPage.cards.first(where: { $0.id == keys.seatRow }) else { return }
-            openSeatSession(card)
+            openSeatSession(card.primarySession.session)
         case .timeline, .inboxReader, .other:
             break
         }

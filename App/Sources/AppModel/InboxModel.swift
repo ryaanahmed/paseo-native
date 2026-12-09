@@ -305,7 +305,21 @@ final class InboxModel {
     /// From launch until the remembered host's first `list` call ends, or that host cannot answer. The sidebar draws
     /// no sessions meanwhile: the seat list in that answer decides which sessions it groups and leaves out.
     private(set) var awaitingFirstList = false
-    private(set) var list = InboxList()
+    private(set) var list = InboxList() {
+        didSet {
+            guard oldValue.seats != list.seats else { return }
+            var ids = Set<String>()
+            for seat in list.seats {
+                if let id = seat.agentId { ids.insert(id) }
+                #if os(macOS)
+                if let id = seat.coordinatorAgentId { ids.insert(id) }
+                #endif
+            }
+            seatAgentIds = ids
+        }
+    }
+    /// The inbox host's seat IDs for the sidebar. Only Mac also treats coordinators as seats in the sidebar.
+    private(set) var seatAgentIds: Set<String> = []
     private(set) var lastError: String?
     var selection: InboxSelection?
     /// The open conversation with its messages.
@@ -511,9 +525,6 @@ final class InboxModel {
         selection = .write
         newMessageRequests += 1
     }
-
-    /// The agent ids of the seats `list` names, on the inbox's host.
-    var seatAgentIds: Set<String> { Set(list.seats.compactMap(\.agentId)) }
 
     /// Loads a conversation's messages and shows it.
     func select(_ id: String, client: InboxClient?) async {

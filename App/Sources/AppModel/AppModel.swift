@@ -977,8 +977,7 @@ final class AppModel {
         return agent.archivedAt == nil && !agent.isScheduledRun && !host.isNested(agent)
     }
 
-    /// What the sidebar leaves out of the Strength Architect project, from the inbox's seat list. Mac only: the
-    /// Seats page, where seat sessions open, is not on iOS, so there the sidebar lists them as before.
+    /// The Mac sidebar leaves out the seats and coordinators named by the inbox, and workers in their projects.
     func seatSidebarFilter() -> SeatSidebarFilter? {
         #if os(macOS)
         guard let host = inboxHost else { return nil }

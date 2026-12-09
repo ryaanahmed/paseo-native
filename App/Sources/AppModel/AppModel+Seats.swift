@@ -89,8 +89,8 @@ extension AppModel {
         }
     }
 
-    func openSeatSession(_ card: SeatCard) {
-        guard let session = card.session else { return }
+    func openSeatSession(_ session: AgentRef?) {
+        guard let session else { return }
         open(session)
         revealDetail += 1
     }
