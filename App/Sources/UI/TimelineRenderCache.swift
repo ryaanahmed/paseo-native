@@ -2,7 +2,8 @@ import PaseoKit
 import SwiftUI
 
 /// What one session's reply rows computed to draw themselves: parsed Markdown, attributed text and
-/// measured sizes, kept by row id and slot so they outlive the row's view. A row that the lazy stack
+/// measured sizes, kept by row id and slot so they outlive the row's view. A tool row keeps its
+/// preview text in slot 1. A row that the lazy stack
 /// let go and mounts again finds its work here. Each entry records the row revision it was last asked
 /// for; a new revision rebuilds incrementally from what the entry holds (a streamed reply reparses its
 /// open tail), and sizes are kept per document and width.
@@ -20,6 +21,8 @@ import SwiftUI
         fileprivate(set) var revision: Int
         fileprivate var lastUse = 0
         let markdown = MarkdownRenderCache()
+        /// A tool row's preview text (a diff, input fields or a log), made when a tool row first asks.
+        private(set) lazy var toolText = ToolTextCache()
         private var documentCaches: [Int: ReplyDocumentCache] = [:]
         private var sizeCaches: [Int: ReplyTextSizes] = [:]
         fileprivate weak var cache: TimelineRenderCache?

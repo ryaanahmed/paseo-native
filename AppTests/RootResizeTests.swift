@@ -115,6 +115,136 @@ import Testing
         if let mounted { #expect(mounted.display.mountedRange == mounted.range) }
     }
 
+    private enum Arrival: String {
+        case edits, fields, markdown, messages
+
+        func entries(count: Int) -> [JSONValue] {
+            (1...count).map { index in
+                let item: JSONValue
+                switch self {
+                case .messages:
+                    item = ["type": "user_message", "messageId": .string("message-\(index)"),
+                            "text": .string("Inspect module \(index).")]
+                case .edits, .fields, .markdown:
+                    let detail: JSONValue
+                    if self == .markdown {
+                        // A list of 380 items and ten fenced code blocks: each item was its own view, and
+                        // each code block still is.
+                        var text = (0..<380).map { "- item \(index)_\($0) of the tool's report" }
+                        for block in 0..<10 { text.append("```\nlet block\(index)_\(block) = 1\nprint(block)\n```") }
+                        detail = ["type": "plain_text", "label": "Report", "text": .string(text.joined(separator: "\n"))]
+                    } else if self == .edits {
+                        let lines = (0..<400).map { "+let field\(index)_\($0) = \($0)" }
+                        detail = ["type": "edit", "filePath": "Module.swift", "unifiedDiff": .string(lines.joined(separator: "\n"))]
+                    } else {
+                        var fields: [String: JSONValue] = [:]
+                        for key in 0..<400 { fields["field\(index)_\(key)"] = .string("value") }
+                        detail = ["type": "custom", "input": .object(fields)]
+                    }
+                    item = ["type": "tool_call", "callId": .string("call-\(index)"), "name": .string(rawValue),
+                            "status": "completed", "detail": detail]
+                }
+                let seq = JSONValue.number(Double(index))
+                return ["seqStart": seq, "seqEnd": seq, "item": item]
+            }
+        }
+    }
+
+    @Test(arguments: [1, 5, 20, 50]) func expandedToolPage(count: Int) async throws {
+        try await withFullTimelineDetail {
+            for arrival in [Arrival.fields, .edits, .markdown] {
+                try await measurePage(arrival, count: count)
+            }
+        }
+    }
+
+    @Test func separateMessagesInOnePage() async throws {
+        try await withFullTimelineDetail { try await measurePage(.messages, count: 200) }
+    }
+
+    private func measurePage(_ arrival: Arrival, count: Int) async throws {
+        // Open the session at the bottom before delivering one catch-up page.
+        let model = try SidebarTestFixture.model(projects: 22)
+        let host = try #require(model.hosts.first)
+        let id = "p0-w0-s0"
+        let ref = AgentRef(serverId: host.id, agentId: id)
+        for agent in host.agents.values {
+            host.childSummaries["child-" + agent.id] = SessionActivityTests.child("child-" + agent.id, of: agent.id, .running, .running)
+        }
+        var timeline = AgentTimeline()
+        timeline.applyPage(["direction": "tail", "epoch": "measure", "endCursor": ["seq": 0],
+                            "entries": [["seqStart": 0, "seqEnd": 0, "item": ["type": "user_message", "text": "Review the changes."]]]])
+        host.timelines[id] = timeline
+        model.open(ref)
+        let window = ResizeWindow(model: model, page: .session)
+        defer { window.close() }
+        try #require(await window.until {
+            window.sidebarShown && model.keyboard.timeline(ref) != nil && TimelineFollowCounters.geometry.viewport > 0
+                && StallRecorder.shared.timelineIsFollowingBottom() == true
+        })
+        for _ in 0..<20 { await window.pass() }
+        try #require(TimelineFollowCounters.geometry.nearBottom && StallRecorder.shared.timelineIsFollowingBottom() == true)
+        let page: JSONValue = ["direction": "after", "epoch": "measure", "entries": .array(arrival.entries(count: count)),
+                               "endCursor": ["seq": .number(Double(count))]]
+
+        // Sample each main-actor turn through the deferred follow corrections.
+        let metrics = TimelineScrollMetrics()
+        TimelineScrollMetrics.active = metrics
+        defer { TimelineScrollMetrics.active = nil }
+        let before = try #require(SessionOpenPhases.footprintMB())
+        var peak = before
+        var rowsPerStep: [Int] = []
+        window.resetPeak()
+        for step in 0..<60 {
+            let rows = metrics.rows
+            await window.pass("page \(step)") {
+                if step == 0 { host.timelines[id]?.applyPage(page) }
+            }
+            rowsPerStep.append(metrics.rows - rows)
+            peak = max(peak, try #require(SessionOpenPhases.footprintMB()))
+        }
+        let display = model.sessionDisplayCaches.cache(for: ref)
+        #expect(host.timelines[id]?.rows.count == count + 1)
+        #expect(display.list().count == (arrival == .messages ? count + 1 : 2))
+        #expect(metrics.rows > 0)
+        if arrival == .messages { #expect(metrics.rows < count) }
+        #expect(StallRecorder.shared.timelineIsFollowingBottom() == true)
+        let arrivalHold = window.longestHold
+        print("PAGE \(arrival) \(count) hold=\(arrivalHold) stepCPUms=\(window.longestHoldCPU) "
+              + "footprint=\(before)..\(peak) rows=\(rowsPerStep) \(metrics.summary)")
+
+        // Release the session's representables while the enclosing window still exists, and measure it.
+        window.resetPeak()
+        let mounted = try #require(SessionOpenPhases.footprintMB())
+        var unmountPeak = mounted
+        window.host.rootView = AnyView(EmptyView())
+        for _ in 0..<5 {
+            await window.pass("unmount")
+            unmountPeak = max(unmountPeak, try #require(SessionOpenPhases.footprintMB()))
+        }
+        let unmountHold = window.longestHold
+        print("UNMOUNT \(arrival) \(count) hold=\(unmountHold) stepCPUms=\(window.longestHoldCPU) "
+              + "footprint=\(mounted)..\(unmountPeak)")
+
+        // One expanded group of tool calls arrives and leaves without holding the main thread or growing
+        // the process: each preview is one text view however many lines or fields it draws, and a
+        // Markdown preview adds one only for each code block.
+        if arrival != .messages {
+            if arrival == .markdown {
+                // Markdown parses, builds and measures on the main actor as each preview mounts, about
+                // 40 ms for this preview, so twenty or more arriving together still hold past the bound.
+                withKnownIssue("Markdown tool previews are prepared on the main actor", isIntermittent: true) {
+                    #expect(arrivalHold < .milliseconds(500), "\(arrival) \(count) arrival held \(arrivalHold)")
+                }
+            } else {
+                #expect(arrivalHold < .milliseconds(500), "\(arrival) \(count) arrival held \(arrivalHold)")
+            }
+            #expect(peak - before < 150, "\(arrival) \(count) arrival grew \(before)..\(peak) MB")
+            #expect(unmountHold < .milliseconds(500), "\(arrival) \(count) unmount held \(unmountHold)")
+            #expect(unmountPeak - mounted < 150, "\(arrival) \(count) unmount grew \(mounted)..\(unmountPeak) MB")
+        }
+    }
+
     private func seedTimeline(for id: String, in host: HostStore, reply: String, prose: String) {
         var timeline = AgentTimeline()
         let entries: [JSONValue] = (0..<79).map { i in
@@ -172,8 +302,8 @@ import Testing
     /// test Mac when opened or resized.
     private let limit: Duration
     private let clock = SuspendingClock()
-    private var longestHold: Duration = .zero
-    private var longestHoldCPU: Double = 0
+    private(set) var longestHold: Duration = .zero
+    private(set) var longestHoldCPU: Double = 0
     /// The inbox reader's own text work (building, measuring, laying out) during the longest step.
     private var longestHoldText: Duration = .zero
     private var longestHoldTextParts = ""
@@ -192,6 +322,8 @@ import Testing
         recorder.start()
         chrome = ChromeWindow(model, dark: false, stallRecorder: recorder)
     }
+
+    func resetPeak() { longestHold = .zero }
 
     var sidebarShown: Bool {
         func hasSidebar(_ view: NSView) -> Bool {
