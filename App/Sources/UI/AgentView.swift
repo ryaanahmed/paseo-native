@@ -689,6 +689,8 @@ struct AgentView: View {
                         ComposerView(host: host, agentId: agentId, workspace: workspace).equatable()
                     }
                 }
+                // The stacks above ask the composer's size many times in one layout; it lays out once per width.
+                .composerSizeBoundary()
                 #if os(macOS)
                 // Pin the chip above the inset so follow changes leave the scroll viewport the same size.
                 .overlay(alignment: .top) {
