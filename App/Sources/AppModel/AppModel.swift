@@ -270,6 +270,9 @@ final class AppModel {
     var seatsPage = SeatsPageContent()
     /// The inbox loop is waiting for a host to list the plugin.
     @ObservationIgnored var watchingInboxPlugins = false
+    /// The explorer's Docs tree of each workspace shown, kept for the app's run so its checkouts and expansion
+    /// survive switching tabs. Each is a store a view observes; the dictionary itself is not.
+    @ObservationIgnored var workspaceDocsTrees: [WorkspaceRef: FileTree] = [:]
     /// The window-held loops: each runs once while any main window is open.
     @ObservationIgnored let inboxLoop = WindowLoop()
     @ObservationIgnored let seatsLoop = WindowLoop()

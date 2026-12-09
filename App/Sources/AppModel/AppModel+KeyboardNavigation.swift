@@ -114,6 +114,8 @@ extension AppModel {
             answerInboxCard(option)
         case .archive:
             archiveInboxConversation()
+        case .toggleFilePanel:
+            toggleInboxFilePanel()
         case .showShortcuts:
             NotificationCenter.default.post(name: .showShortcuts, object: nil)
         case .leaveText:
