@@ -219,8 +219,36 @@ struct FileViewer: View {
     let path: String
     /// 1-based line to scroll to and highlight (links like `Foo.swift:42`).
     var line: Int? = nil
+    #if os(macOS)
+    @State private var viewer: FileViewerStore
+    @Environment(\.self) private var environment
+    @Environment(\.fileViewerCache) private var viewerCache
+    @State private var windowFocused = false
+
+    init(host: HostStore, cwd: String, path: String, line: Int? = nil, viewer: FileViewerStore = FileViewerStore()) {
+        self.host = host
+        self.cwd = cwd
+        self.path = path
+        self.line = line
+        _viewer = State(initialValue: viewer)
+    }
+
+    private var source: FileViewerStore.Source {
+        .init(host: host, cwd: cwd, path: path, palette: ReplyPalette.current(for: environment))
+    }
+    private var content: FileContent? { viewer.content }
+    private var fileText: String? { viewer.text }
+    private var error: String? { viewer.error }
+    private var lineCount: Int { viewer.lineCount }
+    private var fileRevision: UUID { viewer.revision }
+    @State private var sourceJump = UUID()
+    #else
     @State private var content: FileContent?
     @State private var error: String?
+    @State private var fileRevision = UUID()
+    @State private var lineCount = 0
+    private var fileText: String? { content?.text }
+    #endif
     @State private var creationError: String?
     @State private var creating = false
     /// Markdown and HTML: rendered (true) or source.
@@ -232,8 +260,6 @@ struct FileViewer: View {
     @State private var searchIndex = FileSearchIndex()
     @State private var foundLines: [Int] = []
     @State private var completedQuery = ""
-    @State private var fileRevision = UUID()
-    @State private var lineCount = 0
     private struct SearchRequest: Equatable { let file: UUID; let query: String }
     private var matchLines: [Int] { completedQuery == query ? foundLines : [] }
     private var currentMatch: Int? { matchLines.isEmpty ? nil : matchLines[min(matchIndex, matchLines.count - 1)] }
@@ -247,7 +273,7 @@ struct FileViewer: View {
             HStack {
                 Text(name).font(.ui(size: 13, weight: .medium))
                 if let line { Text("第 \(line) 行").font(.ui(size: 12)).foregroundStyle(Theme.muted) }
-                if let c = content, c.kind == .text, c.text != nil {
+                if let c = content, c.kind == .text, fileText != nil {
                     Text(String(localized: "\(lineCount) 行 · \(ByteCountFormatter.string(fromByteCount: Int64(c.size), countStyle: .file))", bundle: AppBuild.resources))
                         .font(.ui(size: 11)).foregroundStyle(Theme.extraMuted)
                 }
@@ -260,9 +286,11 @@ struct FileViewer: View {
                     Button { finding.toggle(); if !finding { query = "" } } label: { Image(systemName: "magnifyingglass") }
                         .buttonStyle(.plain).help("在文件中查找（⌘F）").keyboardShortcut("f", modifiers: .command)
                 }
-                if let c = content, let text = c.text { Button { Pasteboard.copy(text) } label: { Image(systemName: "doc.on.doc") }.buttonStyle(.plain).help("复制内容") }
+                if let text = fileText { Button { Pasteboard.copy(text) } label: { Image(systemName: "doc.on.doc") }.buttonStyle(.plain).help("复制内容") }
                 #if os(macOS)
                 if let c = content { Button { download(c) } label: { Image(systemName: "arrow.down.circle") }.buttonStyle(.plain).help("下载到本机") }
+                Button("Refresh File", systemImage: "arrow.clockwise", action: reload)
+                    .labelStyle(.iconOnly).buttonStyle(.plain).help("Refresh File").disabled(creating)
                 #endif
                 Button { Pasteboard.copy(cwd + "/" + path) } label: { Image(systemName: "link") }.buttonStyle(.plain).help("复制路径")
             }
@@ -270,12 +298,12 @@ struct FileViewer: View {
             if finding {
                 HStack(spacing: 8) {
                     TextField("查找", text: $query).textFieldStyle(.roundedBorder).frame(maxWidth: 260)
-                        .onSubmit { matchIndex = matchLines.isEmpty ? 0 : (matchIndex + 1) % matchLines.count }
+                        .onSubmit { moveMatch(by: 1) }
                     Text(matchLines.isEmpty ? (query.isEmpty ? "" : completedQuery != query ? "查找中…" : "无结果") : "\(min(matchIndex, matchLines.count - 1) + 1)/\(matchLines.count) 行")
                         .font(.ui(size: 12)).foregroundStyle(Theme.muted).monospacedDigit()
-                    Button { matchIndex = (matchIndex - 1 + max(matchLines.count, 1)) % max(matchLines.count, 1) } label: { Image(systemName: "chevron.up") }
+                    Button { moveMatch(by: -1) } label: { Image(systemName: "chevron.up") }
                         .buttonStyle(.plain).disabled(matchLines.isEmpty)
-                    Button { matchIndex = (matchIndex + 1) % max(matchLines.count, 1) } label: { Image(systemName: "chevron.down") }
+                    Button { moveMatch(by: 1) } label: { Image(systemName: "chevron.down") }
                         .buttonStyle(.plain).disabled(matchLines.isEmpty)
                     Spacer()
                 }
@@ -298,7 +326,7 @@ struct FileViewer: View {
                             }
                         }
                         if let creationError { Text(creationError).foregroundStyle(Theme.destructive).textSelection(.enabled) }
-                        Button("重新加载") { Task { await loadFile() } }.disabled(creating)
+                        Button("重新加载", action: reload).disabled(creating)
                     }.padding()
                 } else if let c = content {
                     switch c.kind {
@@ -306,15 +334,25 @@ struct FileViewer: View {
                         if ["md", "markdown"].contains(ext) && line == nil && preview {
                             ScrollView {
                                 #if os(macOS)
-                                MarkdownView(text: c.text ?? "", continuousSelection: true).padding(20)
+                                MarkdownView(text: fileText ?? "", continuousSelection: true)
+                                    .environment(\.fileMarkdown, viewer.markdown)
+                                    .padding(20)
                                 #else
-                                MarkdownView(text: c.text ?? "").padding(20)
+                                MarkdownView(text: fileText ?? "").padding(20)
                                 #endif
                             }
                         } else if ["html", "htm"].contains(ext) && line == nil && preview {
-                            HTMLPreview(html: c.text ?? "")
+                            #if os(macOS)
+                            FileHTMLPreview(document: viewer.html ?? "", revision: fileRevision)
+                            #else
+                            HTMLPreview(html: fileText ?? "")
+                            #endif
                         } else {
-                            FileSourceView(text: c.text ?? "", language: name, target: currentMatch ?? line)
+                            #if os(macOS)
+                            FileSourceView(text: fileText ?? "", language: name, target: currentMatch ?? line, jump: sourceJump)
+                            #else
+                            FileSourceView(text: fileText ?? "", language: name, target: currentMatch ?? line)
+                            #endif
                         }
                     case .image:
                         ScrollView {
@@ -335,17 +373,65 @@ struct FileViewer: View {
         }
         .task(id: SearchRequest(file: fileRevision, query: query)) {
             let requested = query
-            guard let text = content?.text else { return }
+            guard let text = fileText else { return }
             do {
                 let found = try await searchIndex.matches(in: text, query: requested)
                 guard !Task.isCancelled else { return }
-                foundLines = found; completedQuery = requested; matchIndex = 0
+                #if os(macOS)
+                if completedQuery != requested {
+                    matchIndex = 0
+                    sourceJump = UUID()
+                }
+                #else
+                matchIndex = 0
+                #endif
+                foundLines = found; completedQuery = requested
             } catch is CancellationError { }
             catch { assertionFailure("文件搜索失败：\(error)") }
         }
+        #if os(macOS)
+        .background {
+            FileViewerWindowFocus { focused in
+                windowFocused = focused
+                viewer.setFocused(focused, source: source)
+            }
+        }
+        .task {
+            let source = source
+            if let viewerCache {
+                let selected = viewerCache.activate(source, viewer: viewer)
+                if viewer !== selected {
+                    viewer.stop()
+                    viewer = selected
+                }
+            }
+            viewer.request(.open, source: source)
+            if windowFocused { viewer.setFocused(true, source: source) }
+        }
+        .onDisappear { viewer.stop() }
+        #else
         .task { await loadFile() }
+        #endif
     }
 
+    private func moveMatch(by offset: Int) {
+        let count = max(matchLines.count, 1)
+        matchIndex = (min(matchIndex, count - 1) + offset + count) % count
+        #if os(macOS)
+        sourceJump = UUID()
+        #endif
+    }
+
+    private func reload() {
+        #if os(macOS)
+        creationError = nil
+        viewer.request(.reload, source: source)
+        #else
+        Task { await loadFile() }
+        #endif
+    }
+
+    #if os(iOS)
     private func loadFile() async {
         do {
             let loaded = try await host.readFile(cwd: cwd, path: path, maxBytes: 16 * 1024 * 1024)
@@ -358,6 +444,7 @@ struct FileViewer: View {
             self.error = "\(error)"
         }
     }
+    #endif
 
     private func createFile() async {
         guard !creating, let error, EmptyFileCreation.isMissing(error) else { return }
@@ -365,7 +452,11 @@ struct FileViewer: View {
         defer { creating = false }
         do {
             try await host.createEmptyFile(cwd: cwd, path: path)
+            #if os(macOS)
+            reload()
+            #else
             await loadFile()
+            #endif
         } catch { creationError = "\(error)" }
     }
 
@@ -382,15 +473,7 @@ struct FileViewer: View {
 }
 
 /// Static HTML file preview inside the visualization sandbox: inline scripts run, nothing loads from the network.
-#if os(macOS)
-private struct HTMLPreview: NSViewRepresentable {
-    let html: String
-    // The controller is the web view's navigation delegate (held weakly), so the coordinator keeps it alive.
-    func makeCoordinator() -> VisualizationWebController { VisualizationWebController(html: html) }
-    func makeNSView(context: Context) -> WKWebView { context.coordinator.webView }
-    func updateNSView(_ v: WKWebView, context: Context) {}
-}
-#else
+#if os(iOS)
 private struct HTMLPreview: UIViewRepresentable {
     let html: String
     func makeCoordinator() -> VisualizationWebController { VisualizationWebController(html: html) }

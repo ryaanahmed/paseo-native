@@ -15,14 +15,29 @@ struct MarkdownView: View {
     @State private var localRenderCache = MarkdownRenderCache()
     @Environment(\.findQuery) private var findQuery
     @Environment(\.timelineRenderRow) private var renderRow
+    #if os(macOS)
+    @Environment(\.fileMarkdown) private var fileMarkdown
+    #endif
 
     /// A timeline row's reply parses into the session's render cache, which outlives this view.
-    private var renderCache: MarkdownRenderCache { renderRow?.entry.markdown ?? localRenderCache }
+    private var renderCache: MarkdownRenderCache {
+        #if os(macOS)
+        if let fileMarkdown { return fileMarkdown.markdown }
+        #endif
+        return renderRow?.entry.markdown ?? localRenderCache
+    }
+
+    private var sections: [ReplyTextSection] {
+        #if os(macOS)
+        if let fileMarkdown { return fileMarkdown.sections }
+        #endif
+        return ReplyTextSection.split(renderCache.blocks(text))
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             if continuousSelection {
-                ForEach(ReplyTextSection.split(renderCache.blocks(text))) { section in
+                ForEach(sections) { section in
                     if section.isText { ReplyTextView(blocks: section.blocks, section: section.id, markdown: renderCache) }
                     else { view(for: section.blocks[0], section: section.id) }
                 }
@@ -914,7 +929,7 @@ struct CodeBlock: View {
     }
 }
 
-enum MarkdownBlock: Equatable {
+enum MarkdownBlock: Equatable, Sendable {
     /// 转义的竖线属于单元格内容，不能把它拆成新列。
     static func tableCells(_ line: String) -> [String] {
         var cells: [String] = [], cell = "", escaped = false
@@ -941,7 +956,7 @@ enum MarkdownBlock: Equatable {
         }
     }
 
-    struct ListItem: Equatable { let marker: String; let text: String; let indent: Int }
+    struct ListItem: Equatable, Sendable { let marker: String; let text: String; let indent: Int }
     case heading(Int, String)
     case paragraph(String)
     case list([ListItem])

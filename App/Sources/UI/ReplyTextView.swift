@@ -9,7 +9,7 @@ import UIKit
 #endif
 
 /// 每个连续文字区只有一个原生文本容器；媒体保留原有独立交互。
-struct ReplyTextSection: Identifiable {
+struct ReplyTextSection: Identifiable, Sendable {
     let id: Int
     var blocks: [MarkdownBlock]
     var isText: Bool
@@ -47,6 +47,9 @@ struct ReplyTextView: View {
     @Environment(\.openURL) private var openURL
     @Environment(\.linkActions) private var links
     @Environment(\.timelineRenderRow) private var renderRow
+    #if os(macOS)
+    @Environment(\.fileMarkdown) private var fileMarkdown
+    #endif
     @State private var cache = ReplyDocumentCache()
     @State private var selecting = false
 
@@ -54,7 +57,11 @@ struct ReplyTextView: View {
         // A timeline reply keeps its document and measured sizes in the session's render cache, so
         // they outlive this view when the lazy stack lets the row go.
         let entry = renderRow?.entry
+        #if os(macOS)
+        let documents = fileMarkdown?.document(for: section) ?? entry?.documents(section: section) ?? cache
+        #else
         let documents = entry?.documents(section: section) ?? cache
+        #endif
         let _ = notePalette()
         let document = documents.document(blocks, query: query, environment: environment,
                                           section: section, markdown: markdown)
@@ -657,11 +664,15 @@ enum ReplyTextEdit {
     #else
     var tablePalette: ReplyPalette?
     var tableQuery = ""
+    var preservesFileSelection = false
     #endif
     var applying = false
     var selecting = false
     weak var view: ReplyNativeTextView?
     private var appliedText: NSAttributedString?
+    #if os(macOS)
+    private var appliedFileDocument: ReplyDocument?
+    #endif
 
     func update(_ document: ReplyDocument) {
         guard let view else { return }
@@ -687,18 +698,26 @@ enum ReplyTextEdit {
         appliedText = document.text.copy() as? NSAttributedString
         applying = true
         #if os(macOS)
-        let selection = view.selectedRanges.filter { $0.rangeValue.length > 0 }
-        let keepSelection = !selection.isEmpty && selection.allSatisfy { NSMaxRange($0.rangeValue) <= prefix }
+        var selection = view.selectedRanges.filter { $0.rangeValue.length > 0 }
+        if preservesFileSelection, let old = appliedFileDocument {
+            selection = selection.filter {
+                let range = $0.rangeValue
+                return NSMaxRange(range) <= document.text.length && old.copyText(in: range) == document.copyText(in: range)
+            }
+        } else if selection.contains(where: { NSMaxRange($0.rangeValue) > prefix }) {
+            selection = []
+        }
         #endif
         // The storage holds the applied text, so its first `prefix` characters already match.
         ReplyTextEdit.replaceTail(of: view.replyStorage, from: prefix, with: document.text)
         #if os(macOS)
-        if keepSelection {
+        if !selection.isEmpty {
             if view.selectedRanges != selection { view.selectedRanges = selection }
         } else {
             view.replySelectedRange = NSRange(location: 0, length: 0)
         }
         view.updateDocument(document, unchangedPrefix: prefix, coordinator: self)
+        if preservesFileSelection { appliedFileDocument = document }
         #else
         view.replySelectedRange = NSRange(location: 0, length: 0)
         #endif
@@ -731,6 +750,7 @@ enum ReplyTextEdit {
 
 #if os(macOS)
 struct NativeReplyText: NSViewRepresentable {
+    @Environment(\.fileMarkdown) private var fileMarkdown
     let document: ReplyDocument
     /// Sizes measured for this document, kept by the session's render cache; nil outside a timeline.
     var sizes: ReplyTextSizes? = nil
@@ -748,6 +768,7 @@ struct NativeReplyText: NSViewRepresentable {
         context.coordinator.selectionChanged = selectionChanged
         context.coordinator.tablePalette = palette
         context.coordinator.tableQuery = query
+        context.coordinator.preservesFileSelection = fileMarkdown != nil
         host.openInApp = openInApp
         host.update(document)
     }

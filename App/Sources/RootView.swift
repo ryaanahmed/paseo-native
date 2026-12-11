@@ -9,6 +9,9 @@ struct RootView: View {
     }
 
     @Environment(AppModel.self) private var model
+    #if os(macOS)
+    @State private var fileViewers = FileViewerCache()
+    #endif
     @State private var columns: NavigationSplitViewVisibility = .all
     /// iPhone: the split view collapses to one column; choosing something shows the content column. A launch opens
     /// on the inbox, so the first screen is the content column.
@@ -92,6 +95,7 @@ struct RootView: View {
             withAnimation { columns = columns == .detailOnly ? .all : .detailOnly }
         }
         #if os(macOS)
+        .environment(\.fileViewerCache, fileViewers)
         .frame(minWidth: 900, minHeight: 600)
         // A nonzero layout here is the first root size SwiftUI delivered.
         .onGeometryChange(for: Bool.self) { $0.size.width > 0 && $0.size.height > 0 } action: { laidOut in
