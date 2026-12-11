@@ -25,10 +25,11 @@ struct FileTransfer {
     var size = 0
     var encoding = ""
     var revision: String?
+    fileprivate var modifiedAt: JSONValue?
     var data = Data()
     var started = false
     let path: String
-    let continuation: CheckedContinuation<FileContent, Error>
+    fileprivate let continuation: CheckedContinuation<(content: FileContent, modifiedAt: JSONValue?), Error>
 }
 
 extension HostStore {
@@ -66,6 +67,7 @@ extension HostStore {
                 t.size = Int(meta?["size"]?.doubleValue ?? 0)
                 t.encoding = meta?["encoding"]?.stringValue ?? "binary"
                 t.revision = meta?["revision"]?.stringValue
+                t.modifiedAt = meta?["modifiedAt"]
                 t.started = true
                 t.data.reserveCapacity(t.size)
                 fileTransfers[requestId] = t
@@ -80,7 +82,8 @@ extension HostStore {
                 }
                 let kind: FileContent.Kind = t.mime.hasPrefix("image/") ? .image
                     : (t.encoding == "utf-8" || t.mime.hasPrefix("text/") || t.mime == "application/json") ? .text : .binary
-                t.continuation.resume(returning: FileContent(path: t.path, kind: kind, mimeType: t.mime, data: t.data, size: t.size, revision: t.revision))
+                let content = FileContent(path: t.path, kind: kind, mimeType: t.mime, data: t.data, size: t.size, revision: t.revision)
+                t.continuation.resume(returning: (content, t.modifiedAt))
             }
         default:
             break
@@ -100,8 +103,9 @@ extension HostStore {
                 let content = f["content"]?.stringValue ?? ""
                 let data = enc == "base64" ? (Data(base64Encoded: content) ?? Data()) : Data(content.utf8)
                 let kind: FileContent.Kind = f["kind"]?.stringValue == "image" ? .image : f["kind"]?.stringValue == "binary" ? .binary : .text
-                t.continuation.resume(returning: FileContent(path: t.path, kind: kind, mimeType: f["mimeType"]?.stringValue ?? "",
-                                                             data: data, size: Int(f["size"]?.doubleValue ?? 0), revision: f["revision"]?.stringValue))
+                let file = FileContent(path: t.path, kind: kind, mimeType: f["mimeType"]?.stringValue ?? "",
+                                       data: data, size: Int(f["size"]?.doubleValue ?? 0), revision: f["revision"]?.stringValue)
+                t.continuation.resume(returning: (file, f["modifiedAt"]))
             } else {
                 t.continuation.resume(throwing: ActionError.rejected(String(localized: "读取失败", bundle: .module)))
             }
@@ -174,6 +178,25 @@ extension HostStore {
         return (r["payload"]?["directory"]?["entries"]?.arrayValue ?? []).compactMap(FileEntry.init)
     }
 
+    #if os(macOS)
+    /// Inspect just the named entry without decoding every sibling's metadata.
+    public func fileEntry(cwd: String, path: String) async throws -> FileEntry? {
+        try await Self.fileEntry(connection: conn(), cwd: cwd, path: path)
+    }
+
+    nonisolated private static func fileEntry(connection: DaemonConnection, cwd: String, path: String) async throws -> FileEntry? {
+        let parent = (path as NSString).deletingLastPathComponent
+        let name = (path as NSString).lastPathComponent
+        let response = try await connection.request("file_explorer_request", [
+            "cwd": .string(cwd), "path": .string(parent.isEmpty ? "." : parent), "mode": "list",
+        ])
+        let payload = response["payload"]
+        if let error = payload?["error"]?.stringValue { throw ActionError.rejected(error) }
+        let entry = payload?["directory"]?["entries"]?.arrayValue?.first { $0["name"]?.stringValue == name }
+        return entry.flatMap(FileEntry.init)
+    }
+    #endif
+
     /// 复用服务端独占创建（wx）；并发出现同名文件时失败，不覆盖内容。
     public func createEmptyFile(cwd: String, path: String) async throws {
         let request = try EmptyFileCreation.request(cwd: cwd, path: path)
@@ -187,6 +210,23 @@ extension HostStore {
 
     /// Reads a file over binary frames (0x10/0x11/0x12); a JSON reply only arrives on error.
     public func readFile(cwd: String, path: String, maxBytes: Int = 64 * 1024 * 1024) async throws -> FileContent {
+        try await receiveFile(cwd: cwd, path: path, maxBytes: maxBytes).content
+    }
+
+    #if os(macOS)
+    public func readFileWithModifiedTime(cwd: String, path: String, maxBytes: Int) async throws
+        -> (content: FileContent, modifiedAt: Date?)
+    {
+        let (content, modifiedAt) = try await receiveFile(cwd: cwd, path: path, maxBytes: maxBytes)
+        return (content, await Self.modifiedTime(modifiedAt))
+    }
+
+    nonisolated private static func modifiedTime(_ value: JSONValue?) async -> Date? { value?.dateValue }
+    #endif
+
+    private func receiveFile(cwd: String, path: String, maxBytes: Int) async throws
+        -> (content: FileContent, modifiedAt: JSONValue?)
+    {
         let c = try conn()
         let requestId = UUID().uuidString.lowercased()
         let text = try JSONValue.object(["type": "session", "message": [

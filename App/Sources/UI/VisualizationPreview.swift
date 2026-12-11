@@ -1,7 +1,7 @@
 import SwiftUI
 import WebKit
 
-struct VisualizationReference: Equatable {
+struct VisualizationReference: Equatable, Sendable {
     let path: String
     let wide: Bool
     let marker: String
@@ -109,16 +109,19 @@ struct VisualizationPreview: View {
     var failed = false
     var expanded = false
 
-    init(html: String) {
-        let configuration = WKWebViewConfiguration()
+    convenience init(html: String) {
+        self.init(document: Self.document(html), configuration: WKWebViewConfiguration())
+    }
+
+    init(document: String, configuration: WKWebViewConfiguration) {
         configuration.websiteDataStore = .nonPersistent()
         webView = WKWebView(frame: .zero, configuration: configuration)
         super.init()
         webView.navigationDelegate = self
-        webView.loadHTMLString(Self.document(html), baseURL: nil)
+        webView.loadHTMLString(document, baseURL: nil)
     }
 
-    static func document(_ html: String) -> String {
+    nonisolated static func document(_ html: String) -> String {
         // srcdoc 使用不带 allow-same-origin 的 sandbox，页面脚本不能触及外层文档。
         // CSP 随 srcdoc 继承，禁止联网、表单提交及读取相对/本地资源。
         let inner = "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><style>:root{color-scheme:light dark}body{margin:0}</style>" + html

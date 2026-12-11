@@ -77,16 +77,25 @@ struct FileSourceView: View {
     let text: String
     let language: String
     var target: Int?
+    #if os(macOS)
+    var jump: UUID? = nil
+    #endif
     @State private var document: FileSourceDocument?
 
     var body: some View {
         Group {
             if let document {
+                #if os(macOS)
+                NativeFileSource(document: document, language: language, target: target, jump: jump)
+                #else
                 NativeFileSource(document: document, language: language, target: target)
+                #endif
             } else { ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity) }
         }
         .task(id: text) {
+            #if os(iOS)
             document = nil
+            #endif
             let fontName = AppFont.platform(size: Theme.code).fontName
             let fontSize = Theme.code
             let task = Task.detached(priority: .userInitiated) { try FileSourceDocument(text, fontName: fontName, fontSize: fontSize) }
@@ -120,26 +129,61 @@ typealias SourceTextView = UITextView
     var target: Int?
     private var numberedRange = 0..<0
     var observer: NSObjectProtocol?
+    #if os(macOS)
+    private var jump: UUID?
+    private var restoreScroll: Task<Void, Never>?
+    #endif
 
     func stop() {
         task?.cancel()
         visibleTask?.cancel()
         visibleTask = nil
+        #if os(macOS)
+        restoreScroll?.cancel()
+        #endif
         if let observer { NotificationCenter.default.removeObserver(observer) }
         observer = nil
     }
 
-    func update(_ document: FileSourceDocument, language: String, target: Int?) {
+    func update(_ document: FileSourceDocument, language: String, target: Int?, jump: UUID? = nil) {
         guard let view else { return }
-        if self.document?.id != document.id || self.language != language {
+        let replaced = self.document?.id != document.id || self.language != language
+        #if os(macOS)
+        let shouldJump = self.document == nil || (jump == nil ? self.target != target : self.jump != jump)
+        self.jump = jump
+        #endif
+        let previousTarget = replaced ? nil : self.target
+        if replaced {
             task?.cancel()
             self.document = document; self.language = language
             worker = FileSourceHighlighter(lines: document.lines, language: language)
             requested = 0; applied = 0; self.target = nil; numberedRange = 0..<0
             #if os(macOS)
+            let scroll = view.enclosingScrollView
+            let position = scroll?.contentView.bounds.origin
+            let oldText = view.string as NSString
+            let newText = document.text as NSString
+            let oldSelections = view.selectedRanges.filter { $0.rangeValue.length > 0 }
+            let selections = oldSelections.filter {
+                let range = $0.rangeValue
+                return NSMaxRange(range) <= newText.length
+                    && newText.compare(oldText.substring(with: range), options: .literal, range: range) == .orderedSame
+            }
             view.string = document.text
             view.font = .init(name: document.fontName, size: document.fontSize)
             view.textColor = PlatformColor(Theme.foreground)
+            if !selections.isEmpty { view.selectedRanges = selections }
+            else if !oldSelections.isEmpty { view.setSelectedRange(NSRange(location: 0, length: 0)) }
+            if !shouldJump, let scroll, let position {
+                restoreScroll?.cancel()
+                restoreScroll = Task { [weak scroll] in
+                    guard !Task.isCancelled, let scroll else { return }
+                    scroll.layoutSubtreeIfNeeded()
+                    let clip = scroll.contentView
+                    clip.scroll(to: clip.constrainBoundsRect(CGRect(origin: position, size: clip.bounds.size)).origin)
+                    scroll.reflectScrolledClipView(clip)
+                }
+            }
             #else
             view.text = document.text
             view.font = .init(name: document.fontName, size: document.fontSize)
@@ -147,8 +191,13 @@ typealias SourceTextView = UITextView
             #endif
         }
         let storage: NSTextStorage? = view.textStorage
-        if self.target != target {
-            if let old = self.target, document.ranges.indices.contains(old - 1) {
+        #if os(macOS)
+        let updateTarget = replaced || shouldJump || self.target != target
+        #else
+        let updateTarget = self.target != target
+        #endif
+        if updateTarget {
+            if let old = previousTarget, document.ranges.indices.contains(old - 1) {
                 storage?.removeAttribute(.backgroundColor, range: document.ranges[old - 1])
             }
             self.target = target
@@ -156,7 +205,10 @@ typealias SourceTextView = UITextView
                 let range = document.ranges[target - 1]
                 storage?.addAttribute(.backgroundColor, value: PlatformColor(Theme.dotWarning).withAlphaComponent(0.2), range: range)
                 #if os(macOS)
-                view.scrollRangeToVisible(range)
+                if shouldJump {
+                    restoreScroll?.cancel()
+                    view.scrollRangeToVisible(range)
+                }
                 #else
                 // 远距离定位需要真实纵坐标；仅布局目标片段会使 UITextView 按估算位置复位偏移。
                 view.layoutManager.ensureLayout(forCharacterRange: NSRange(location: 0, length: NSMaxRange(range)))
@@ -244,6 +296,7 @@ struct NativeFileSource: NSViewRepresentable {
     let document: FileSourceDocument
     let language: String
     let target: Int?
+    var jump: UUID? = nil
     func makeCoordinator() -> FileSourceCoordinator { FileSourceCoordinator() }
     func makeNSView(context: Context) -> NSScrollView {
         let scroll = NSScrollView()
@@ -269,7 +322,7 @@ struct NativeFileSource: NSViewRepresentable {
         return scroll
     }
     func updateNSView(_ scroll: NSScrollView, context: Context) {
-        context.coordinator.update(document, language: language, target: target)
+        context.coordinator.update(document, language: language, target: target, jump: jump)
     }
     static func dismantleNSView(_ view: NSScrollView, coordinator: FileSourceCoordinator) { coordinator.stop() }
 }

@@ -83,7 +83,7 @@ import Testing
         }
     }
 
-    @Test func openingPlanParsesAndBuildsOnce() async throws {
+    @Test func openingPlanPreparesMarkdownBeforeRendering() async throws {
         try await withPreview(Self.planDocument(minimumBytes: 60_000)) { mount, host in
             let metrics = TimelineScrollMetrics()
             TimelineScrollMetrics.active = metrics
@@ -92,13 +92,112 @@ import Testing
             _ = try await settle(mount) { textViews(in: mount).first }
             await mount.layout()
             #expect(textViews(in: mount).count == 1)
-            #expect(metrics.count(of: "markdown") == 1)
-            #expect(metrics.count(of: "document") == 1)
+            #expect(metrics.count(of: "markdown") == 0)
+            #expect(metrics.count(of: "document") == 0)
             let preview = try #require(InboxKeyboardTests.find(NSScrollView.self, in: mount.view))
             let viewCount = allViews(in: preview).count
             print("MARKDOWN_PREVIEW_VIEWS \(viewCount)")
             #expect(viewCount < 100)
         }
+    }
+
+    @Test func metadataRefreshPreservesScrollAndUnchangedSelection() async throws {
+        let original = Self.planDocument(minimumBytes: 15_000)
+        try await withFile(original) { mount, host, daemon in
+            let viewer = FileViewerStore()
+            let source = source(for: host)
+            mount.show(FileViewer(host: host, cwd: source.cwd, path: source.path, viewer: viewer))
+            let reply = try await settle(mount) { textViews(in: mount).first }
+            let scroll = try #require(reply.enclosingScrollView)
+            let selection = (reply.string as NSString).range(of: "Section 3")
+            try #require(selection.location != NSNotFound)
+            reply.setSelectedRange(selection)
+            scroll.contentView.scroll(to: NSPoint(x: 0, y: 460))
+            scroll.reflectScrolledClipView(scroll.contentView)
+            let position = scroll.contentView.bounds.origin.y
+            try #require(position > 0)
+
+            // A same-size rewrite must be detected by its modified time.
+            let revised = original.replacingOccurrences(of: "Plan document", with: "Next document")
+            await daemon.changeFile(revised, modifiedAt: "2026-12-03T15:00:00.125Z")
+            viewer.setFocused(true, source: source)
+            _ = try await settle(mount) { reply.string.hasPrefix("Next document") ? true : nil }
+            await mount.layout()
+            #expect(abs(scroll.contentView.bounds.origin.y - position) < 1)
+            #expect(reply.selectedRange() == selection)
+
+            // This rewrite changes the selected text and the size, keeping the last modified time.
+            let changed = revised.replacingOccurrences(of: "Section 3\n", with: "Updated 3\n") + "\nMore text."
+            await daemon.changeFile(changed)
+            _ = try await settle(mount) { reply.string.contains("More text.") ? true : nil }
+            await mount.layout()
+            #expect(abs(scroll.contentView.bounds.origin.y - position) < 1)
+            #expect(reply.selectedRange().length == 0)
+            #expect(await daemon.fileReads == 3)
+        }
+    }
+
+    @Test func unchangedFocusedFileOnlyListsMetadataAndHiddenFileStops() async throws {
+        try await withFile("# A document") { mount, host, daemon in
+            let viewer = FileViewerStore()
+            let source = source(for: host)
+            let cache = FileViewerCache()
+            mount.show(FileViewer(host: host, cwd: source.cwd, path: source.path, viewer: viewer)
+                .environment(\.fileViewerCache, cache))
+            _ = try await settle(mount) { viewer.content }
+            #expect(await daemon.fileLists == 0)
+            viewer.setFocused(true, source: source)
+            try await waitForLists(2, on: daemon)
+            #expect(await daemon.fileReads == 1)
+
+            mount.show(EmptyView())
+            await mount.layout()
+            try await Task.sleep(for: .milliseconds(2100))
+            #expect(await daemon.fileLists == 2)
+            #expect(await daemon.fileReads == 1)
+
+            mount.show(FileViewer(host: host, cwd: source.cwd, path: source.path)
+                .environment(\.fileViewerCache, cache))
+            _ = try await settle(mount) { textViews(in: mount).first }
+            viewer.setFocused(true, source: source)
+            try await waitForLists(3, on: daemon)
+            #expect(await daemon.fileReads == 1)
+        }
+    }
+
+    @Test func slowCheckSkipsTicksAndManualRefreshReadsUnconditionally() async throws {
+        try await withFile("# A document") { mount, host, daemon in
+            let viewer = FileViewerStore()
+            let source = source(for: host)
+            mount.show(FileViewer(host: host, cwd: source.cwd, path: source.path, viewer: viewer))
+            _ = try await settle(mount) { viewer.content }
+            await daemon.holdFileList()
+            viewer.setFocused(true, source: source)
+            try await waitForLists(1, on: daemon)
+            viewer.request(.reload, source: source)
+            try await Task.sleep(for: .milliseconds(2100))
+            #expect(await daemon.fileLists == 1)
+            #expect(await daemon.fileReads == 1)
+
+            await daemon.changeFile("# B document")
+            try await daemon.releaseFileList()
+            _ = try await settle(mount) { viewer.text == "# B document" ? true : nil }
+            viewer.setFocused(false, source: source)
+            #expect(await daemon.fileReads == 2)
+            #expect(await daemon.fileLists == 1)
+        }
+    }
+
+    private func source(for host: HostStore) -> FileViewerStore.Source {
+        .init(host: host, cwd: "/fixture", path: "plan.md", palette: ReplyPalette.current(for: EnvironmentValues()))
+    }
+
+    private func waitForLists(_ count: Int, on daemon: DailyUseDaemon) async throws {
+        let deadline = ContinuousClock.now + .seconds(5)
+        while await daemon.fileLists < count, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        try #require(await daemon.fileLists == count)
     }
 
     @Test func openingLargestFixtureMeasuresMainThreadCPU() async throws {
@@ -123,6 +222,10 @@ import Testing
     }
 
     private func withPreview(_ text: String, _ test: (TableTestMount, HostStore) async throws -> Void) async throws {
+        try await withFile(text) { mount, host, _ in try await test(mount, host) }
+    }
+
+    private func withFile(_ text: String, _ test: (TableTestMount, HostStore, DailyUseDaemon) async throws -> Void) async throws {
         let daemon = try DailyUseDaemon(id: "preview-test", historySize: 0, fileText: text)
         let host = HostStore(offer: .direct(serverId: daemon.id, endpoint: "localhost:1", useTls: false, password: nil),
                              label: daemon.id, clientId: "preview-test", appVersion: "test")
@@ -136,7 +239,7 @@ import Testing
         let mount = TableTestMount(width: 900, height: 800)
         defer { mount.close() }
         _ = try await settle(mount) { host.agents["agent-0"] }
-        try await test(mount, host)
+        try await test(mount, host, daemon)
     }
 
     private func settle<T>(_ mount: TableTestMount, until ready: () -> T?) async throws -> T {

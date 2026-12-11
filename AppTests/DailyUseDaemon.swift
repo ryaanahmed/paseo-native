@@ -13,7 +13,12 @@ actor DailyUseDaemon: FrameTransport {
     private let wholeTurns: Bool
     private let history: @Sendable (Range<Int>, Bool) throws -> String
     private let epoch: String
-    private let fileText: String?
+    private var fileText: String?
+    private var fileModifiedAt = "2026-12-03T15:00:00.000Z"
+    private var pendingFileList: JSONValue?
+    private var holdingFileList = false
+    private(set) var fileReads = 0
+    private(set) var fileLists = 0
     private(set) var timelineRequests: [JSONValue] = []
     private(set) var timelineBytesServed = 0
     private var incoming: [WireFrame] = []
@@ -110,6 +115,21 @@ actor DailyUseDaemon: FrameTransport {
         .text(try JSONValue.object(["type": "session", "message": ["type": .string(type), "payload": payload]]).serialized())
     }
 
+    func changeFile(_ text: String, modifiedAt: String? = nil) {
+        fileText = text
+        if let modifiedAt { fileModifiedAt = modifiedAt }
+    }
+
+    func holdFileList() { holdingFileList = true }
+
+    func releaseFileList() throws {
+        holdingFileList = false
+        if let pendingFileList {
+            deliver(try Self.push("file_explorer_response", pendingFileList))
+            self.pendingFileList = nil
+        }
+    }
+
     func send(_ frame: WireFrame) throws {
         guard !closed else { throw TransportClosed(code: 1001, reason: "fixture closed") }
         guard case .text(let text) = frame else { return }
@@ -129,10 +149,24 @@ actor DailyUseDaemon: FrameTransport {
         counts[type, default: 0] += 1
         guard let requestID = request["requestId"]?.stringValue else { return }
         if type == "file_explorer_request", let fileText {
-            deliver(try Self.push("file_explorer_response", [
-                "requestId": .string(requestID),
-                "file": ["kind": "text", "content": .string(fileText), "size": .number(Double(fileText.utf8.count))],
-            ]))
+            let size = JSONValue.number(Double(fileText.utf8.count))
+            let modifiedAt = JSONValue.string(fileModifiedAt)
+            if request["mode"]?.stringValue == "list" {
+                fileLists += 1
+                let response: JSONValue = [
+                    "requestId": .string(requestID), "mode": "list",
+                    "directory": ["entries": [["name": "plan.md", "path": "plan.md", "kind": "file",
+                                               "size": size, "modifiedAt": modifiedAt]]],
+                ]
+                if holdingFileList { pendingFileList = response }
+                else { deliver(try Self.push("file_explorer_response", response)) }
+            } else {
+                fileReads += 1
+                deliver(try Self.push("file_explorer_response", [
+                    "requestId": .string(requestID), "mode": "file",
+                    "file": ["kind": "text", "content": .string(fileText), "size": size, "modifiedAt": modifiedAt],
+                ]))
+            }
             return
         }
         let page = Int(request["page"]?["cursor"]?.stringValue ?? "0") ?? -1

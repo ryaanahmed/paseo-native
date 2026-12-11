@@ -15112,6 +15112,22 @@
         }
       }
     },
+    "Refresh File": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Refresh File"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "刷新文件"
+          }
+        }
+      }
+    },
     "No checkout here holds a docs directory": {
       "localizations": {
         "en": {
