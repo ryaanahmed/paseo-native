@@ -20,6 +20,7 @@ actor DailyUseDaemon: FrameTransport {
     private(set) var fileReads = 0
     private(set) var fileLists = 0
     private(set) var timelineRequests: [JSONValue] = []
+    private(set) var archivedAgentIds: [String] = []
     private(set) var timelineBytesServed = 0
     private var incoming: [WireFrame] = []
     private var receiver: CheckedContinuation<WireFrame, Error>?
@@ -167,6 +168,11 @@ actor DailyUseDaemon: FrameTransport {
                     "file": ["kind": "text", "content": .string(fileText), "size": size, "modifiedAt": modifiedAt],
                 ]))
             }
+            return
+        }
+        if type == "archive_agent_request", let id = request["agentId"]?.stringValue {
+            archivedAgentIds.append(id)
+            deliver(try Self.push("agent_archived", ["requestId": .string(requestID), "agentId": .string(id)]))
             return
         }
         let page = Int(request["page"]?["cursor"]?.stringValue ?? "0") ?? -1

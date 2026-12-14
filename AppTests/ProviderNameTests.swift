@@ -52,7 +52,7 @@ import Testing
         #expect(composerSummary(Self.entries, "copilot", "gpt-5", nil) == "Copilot · GPT-5 · High")
     }
 
-    @Test func aProviderSubagentsContextLineNamesItsParentsProvider() throws {
+    @Test func aProviderSubagentsContextLineNamesItsParentsProvider() async throws {
         let host = SessionWorkerListTests.host("provider-name", label: "本机")
         host.setAgent(try #require(Agent(["id": "seat", "provider": "copilot", "cwd": "/test/project", "status": "running"])))
         host.providerSubagents["seat"] = [
@@ -64,19 +64,19 @@ import Testing
         ]
         let model = AppModel(testHosts: [host])
 
-        let rows = SessionWorkerList.make(model: model, serverId: host.id, parentIds: ["seat"])
-        #expect(rows.providerSubagents.map(\.detail) == ["Copilot · Explore · GPT-5 · 12k tokens", "Explore"])
+        let rows = await SessionWorkerList.make(model: model, serverId: host.id, parentIds: ["seat"])
+        #expect(rows.active.providerSubagents.map(\.detail) == ["Copilot · Explore · GPT-5 · 12k tokens", "Explore"])
     }
 
-    @Test func aCopilotChildWorkersRowLeadsWithCopilot() throws {
+    @Test func aCopilotChildWorkersRowLeadsWithCopilot() async throws {
         let host = SessionWorkerListTests.host("provider-name-child", label: "本机")
         host.setAgent(try #require(Agent(["id": "seat", "provider": "claude", "cwd": "/test/project", "status": "running"])))
         host.setAgent(try #require(Agent(["id": "worker", "provider": "copilot", "model": "gpt-5", "cwd": "/test/project",
                                           "status": "running", "labels": ["paseo.parent-agent-id": "seat"]])))
         let model = AppModel(testHosts: [host])
 
-        let rows = SessionWorkerList.make(model: model, serverId: host.id, parentIds: ["seat"])
+        let rows = await SessionWorkerList.make(model: model, serverId: host.id, parentIds: ["seat"])
         let running = String(localized: "运行中", bundle: AppBuild.resources)
-        #expect(rows.children.map(\.detail) == ["Copilot · gpt-5 · " + running])
+        #expect(rows.active.children.map(\.detail) == ["Copilot · gpt-5 · " + running])
     }
 }

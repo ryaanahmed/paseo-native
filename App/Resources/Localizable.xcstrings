@@ -592,6 +592,16 @@
         }
       }
     },
+    "%lld 个已完成": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld finished"
+          }
+        }
+      }
+    },
     "%lld 个子代理": {
       "localizations": {
         "en": {
