@@ -7,7 +7,7 @@ import PaseoKit
 // it is for every session the readout does not know.
 
 /// How the client names a worker session the readout knows.
-struct WorkerName: Equatable {
+struct WorkerName: Equatable, Sendable {
     /// The run's name, e.g. "cc-d2-readers-accessory-finish-04".
     let title: String
     /// The plan file and row, then what the worker was asked for; nil when the run records neither.

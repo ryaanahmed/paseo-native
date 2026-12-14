@@ -110,22 +110,24 @@ struct WorkerCountsLabel: View {
     }
 }
 
-/// The worker list of one or more sessions on a host: their child sessions as an indented tree, then their provider
-/// subagents. Opening a row opens that session; finished ones can be archived together. While the list is on
-/// screen it reads the sessions' children in full and follows their provider subagents.
+/// Active workers sit above a disclosure for finished workers. Opening a row opens that worker's session.
 struct SessionWorkersList: View {
     @Environment(AppModel.self) private var model
     let host: HostStore
     let parentIds: [String]
     let dismiss: () -> Void
     @State private var list = SessionWorkerList()
+    @State private var showFinished = false
 
     var body: some View {
-        // Derived once per change while the list is on screen; this body only draws it.
-        let rows = list.rows(model: model, serverId: host.id, parentIds: parentIds)
+        let rows = list.followed.flatMap { $0.parentIds == parentIds ? $0 : nil }
+            ?? SessionWorkerList.Rows(parentIds: parentIds)
         VStack(alignment: .leading, spacing: 0) {
-            if rows.finishedCount > 0 {
-                Button { archiveFinished(rows) } label: {
+            if rows.canArchiveFinished {
+                Button {
+                    Task { await SessionWorkerList.archiveFinished(rows, model: model, host: host) }
+                    dismiss()
+                } label: {
                     Label("归档已完成的子代理", systemImage: "archivebox")
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.horizontal, 14).padding(.vertical, 10)
@@ -136,40 +138,18 @@ struct SessionWorkersList: View {
             }
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
-                    ForEach(rows.children) { child in
-                        HStack(spacing: 0) {
-                            if child.depth > 0 {
-                                Image(systemName: "arrow.turn.down.right").font(.ui(size: 10)).foregroundStyle(Theme.muted)
-                                    .padding(.leading, 14 + CGFloat(child.depth - 1) * 16).padding(.trailing, -8)
-                            }
-                            SubagentRowButton(label: child.name?.title ?? child.agent.displayTitle,
-                                              detail: child.detail, tag: child.hostTag) {
-                                StatusDot(bucket: child.agent.bucket)
-                            } action: {
-                                dismiss()
-                                model.open(AgentRef(serverId: child.serverId, agentId: child.agent.id))
-                            }
-                            .help(child.name?.tooltip ?? "")
-                            Menu {
-                                Button("解除父子关系", systemImage: "link") {
-                                    Task { try? await model.host(child.serverId)?.detach(child.agent.id) }
-                                }
-                                Button("归档", systemImage: "archivebox", role: .destructive) {
-                                    Task { try? await model.host(child.serverId)?.archive(child.agent.id) }
-                                }
-                            } label: { Image(systemName: "ellipsis").frame(width: 24, height: 24) }
-                                .controlMenuStyle()
-                                .accessibilityLabel("更多操作")
-                                .padding(.trailing, 10)
+                    workerRows(rows.active)
+                    if rows.finishedCount > 0 {
+                        Button { showFinished.toggle() } label: {
+                            Label("\(rows.finishedCount) 个已完成",
+                                  systemImage: showFinished ? "chevron.down" : "chevron.right")
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(.horizontal, 14).padding(.vertical, 8)
+                                .contentShape(Rectangle())
                         }
-                    }
-                    ForEach(rows.providerSubagents) { row in
-                        SubagentRowButton(label: row.sub.label, detail: row.detail) {
-                            ProviderSubagentStatusIcon(status: row.sub.status)
-                        } action: {
-                            dismiss()
-                            model.openProviderSubagent(serverId: host.id, parentAgentId: row.parentId, subagentId: row.sub.id)
-                        }
+                        .buttonStyle(.plain)
+                        .accessibilityHint(showFinished ? Text("折叠") : Text("展开"))
+                        if showFinished { workerRows(rows.finished) }
                     }
                 }
                 .padding(.vertical, 6)
@@ -193,12 +173,42 @@ struct SessionWorkersList: View {
         }
     }
 
-    /// Clears finished provider subagents from the list and archives finished child sessions.
-    private func archiveFinished(_ rows: SessionWorkerList.Rows) {
-        host.hideProviderSubagents(rows.providerSubagents.filter(\.sub.isFinished).map(\.sub.id))
-        let finished = rows.finishedChildren.compactMap { child in model.host(child.serverId).map { (child.agent.id, $0) } }
-        Task { for (id, owner) in finished { try? await owner.archive(id) } }
-        dismiss()
+    @ViewBuilder private func workerRows(_ section: SessionWorkerList.Section) -> some View {
+        ForEach(section.children) { child in
+            HStack(spacing: 0) {
+                if child.depth > 0 {
+                    Image(systemName: "arrow.turn.down.right").font(.ui(size: 10)).foregroundStyle(Theme.muted)
+                        .padding(.leading, 14 + CGFloat(child.depth - 1) * 16).padding(.trailing, -8)
+                }
+                SubagentRowButton(label: child.name?.title ?? child.agent.displayTitle,
+                                  detail: child.detail, tag: child.hostTag) {
+                    StatusDot(bucket: child.agent.bucket)
+                } action: {
+                    dismiss()
+                    model.open(AgentRef(serverId: child.serverId, agentId: child.agent.id))
+                }
+                .help(child.name?.tooltip ?? "")
+                Menu {
+                    Button("解除父子关系", systemImage: "link") {
+                        Task { try? await model.host(child.serverId)?.detach(child.agent.id) }
+                    }
+                    Button("归档", systemImage: "archivebox", role: .destructive) {
+                        Task { try? await model.host(child.serverId)?.archive(child.agent.id) }
+                    }
+                } label: { Image(systemName: "ellipsis").frame(width: 24, height: 24) }
+                    .controlMenuStyle()
+                    .accessibilityLabel("更多操作")
+                    .padding(.trailing, 10)
+            }
+        }
+        ForEach(section.providerSubagents) { row in
+            SubagentRowButton(label: row.sub.label, detail: row.detail) {
+                ProviderSubagentStatusIcon(status: row.sub.status)
+            } action: {
+                dismiss()
+                model.openProviderSubagent(serverId: host.id, parentAgentId: row.parentId, subagentId: row.sub.id)
+            }
+        }
     }
 }
 

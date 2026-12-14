@@ -20,7 +20,7 @@ import Testing
                       "labels": .object(labels), "createdAt": .string(Date(timeIntervalSince1970: time).ISO8601Format())])!
     }
 
-    @Test func theRowsHoldTheTreeTheProviderSubagentsAndWhatIsFinished() throws {
+    @Test func activeAndFinishedWorkersKeepTheirOwnTrees() async throws {
         let local = Self.host("workers-local", label: "本机")
         let remote = Self.host("workers-remote", label: "远程")
         local.setAgent(Self.session("seat"))
@@ -32,22 +32,52 @@ import Testing
             try #require(ProviderSubagent(["id": "task-1", "parentAgentId": "seat", "status": "running"])),
             try #require(ProviderSubagent(["id": "task-2", "parentAgentId": "seat", "status": "completed"])),
         ]
+        local.setAgent(SessionChildrenTests.session("waiting", parent: "seat", status: "idle",
+                                                   created: "1970-01-01T00:00:05Z",
+                                                   extra: ["pendingPermissions": [["id": "permission"]]]))
+        local.setAgent(Self.session("active-descendant", parent: "older", time: 4))
+        local.setAgent(Self.session("finished-descendant", parent: "older", status: "closed", time: 5))
         let model = AppModel(testHosts: [local, remote])
 
-        let rows = SessionWorkerList.make(model: model, serverId: local.id, parentIds: ["seat"])
-        #expect(rows.children.map(\.agent.id) == ["newer", "grandchild", "older", "away"])
-        #expect(rows.children.map(\.depth) == [0, 1, 0, 0])
-        #expect(rows.children.map(\.hostTag) == [nil, nil, nil, "远程"])
-        #expect(rows.providerSubagents.map(\.sub.id) == ["task-1", "task-2"])
-        // The idle direct child, the failed one on the other host, and the completed provider subagent; not the
-        // idle grandchild.
+        let rows = await SessionWorkerList.make(model: model, serverId: local.id, parentIds: ["seat"])
+        #expect(rows.active.children.map(\.agent.id) == ["waiting", "newer", "active-descendant"])
+        #expect(rows.active.children.map(\.depth) == [0, 0, 0])
+        #expect(rows.finished.children.map(\.agent.id) == ["grandchild", "older", "finished-descendant", "away"])
+        #expect(rows.finished.children.map(\.depth) == [0, 0, 1, 0])
+        #expect(rows.finished.children.map(\.hostTag) == [nil, nil, nil, "远程"])
+        #expect(rows.active.providerSubagents.map(\.sub.id) == ["task-1"])
+        #expect(rows.finished.providerSubagents.map(\.sub.id) == ["task-2"])
         #expect(rows.finishedChildren.map(\.agent.id) == ["older", "away"])
-        #expect(rows.finishedCount == 3)
+        #expect(rows.finishedCount == 5)
+        #expect(rows.canArchiveFinished)
+    }
 
-        // Read without its task following, the list makes its rows as they are read.
-        let list = SessionWorkerList()
-        #expect(list.followed == nil)
-        #expect(list.rows(model: model, serverId: local.id, parentIds: ["seat"]) == rows)
+    @Test func archiveFinishedSendsTheClosedChildToItsOwningHost() async throws {
+        let daemon = try DailyUseDaemon(id: "workers-archive", historySize: 0)
+        let remote = Self.host(daemon.id, label: "Remote")
+        remote.openConnection = { _, hello in
+            let connection = DaemonConnection(channel: daemon)
+            try await connection.handshake(hello: hello, expectedServerId: daemon.id)
+            return connection
+        }
+        defer { remote.stop() }
+        remote.start()
+        try #require(await eventually { remote.agents["agent-1"] != nil })
+
+        let local = Self.host("workers-parent", label: "Local")
+        local.setAgent(Self.session("parent"))
+        remote.setAgent(Self.session("closed-child", parent: "parent", parentServer: local.id, status: "closed"))
+        remote.setAgent(Self.session("running-child", parent: "parent", parentServer: local.id))
+        let model = AppModel(testHosts: [local, remote])
+        let rows = await SessionWorkerList.make(model: model, serverId: local.id, parentIds: ["parent"])
+        try #require(rows.canArchiveFinished)
+
+        await SessionWorkerList.archiveFinished(rows, model: model, host: local)
+
+        #expect(await daemon.archivedAgentIds == ["closed-child"])
+        let remaining = await SessionWorkerList.make(model: model, serverId: local.id, parentIds: ["parent"])
+        #expect(remaining.active.children.map(\.agent.id) == ["running-child"])
+        #expect(remaining.finishedCount == 0)
     }
 
     @Test func theRowsFollowChangesAndASessionElsewhereRedrawsNothing() async throws {
@@ -59,21 +89,19 @@ import Testing
         let list = SessionWorkerList()
         let popover = Task { await list.follow(model: model, serverId: host.id, parentIds: ["seat"]) }
         defer { popover.cancel() }
-        #expect(await eventually { list.followed?.children.map(\.agent.id) == ["child"] })
+        #expect(await eventually { list.followed?.active.children.map(\.agent.id) == ["child"] })
 
         // A session that is no worker of these sessions changes: the rows are derived again and are the same.
         nonisolated(unsafe) var redrawn = false
-        withObservationTracking { _ = list.rows(model: model, serverId: host.id, parentIds: ["seat"]) } onChange: { redrawn = true }
+        withObservationTracking { _ = list.followed } onChange: { redrawn = true }
         host.setAgent(Self.session("unrelated", status: "idle"))
         try? await Task.sleep(for: .milliseconds(200))
         #expect(!redrawn)
 
         // A worker finishing changes its row.
         host.setAgent(Self.session("child", parent: "seat", status: "idle", time: 1))
-        #expect(await eventually { list.followed?.finishedCount == 1 })
-
-        // Other sessions' rows are made fresh until the task follows them.
-        #expect(list.rows(model: model, serverId: host.id, parentIds: ["unrelated"]).children.isEmpty)
+        #expect(await eventually { list.followed?.finished.children.map(\.agent.id) == ["child"] })
+        #expect(list.followed?.active.children.isEmpty == true)
 
         popover.cancel()
         #expect(await eventually { list.followed == nil })
