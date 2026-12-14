@@ -559,12 +559,15 @@ final class InboxModel {
         }
     }
 
-    /// Re-reads the open conversation when the list shows it changed.
+    /// Use the list's progress label directly when the open conversation's mail is unchanged.
     private func reloadOpenIfChanged(client: InboxClient) async {
         guard case .conversation(let id) = selection else { return }
         let listed = list.conversations.first { $0.id == id }
         guard open?.id != id || listed?.updatedAt != open?.updatedAt || listed?.state != open?.state
-                || listed?.to != open?.to else { return }
+                || listed?.to != open?.to else {
+            if open?.progressLabel != listed?.progressLabel { open?.progressLabel = listed?.progressLabel }
+            return
+        }
         if let conversation = try? await client.get(id) { await show(conversation) }
     }
 

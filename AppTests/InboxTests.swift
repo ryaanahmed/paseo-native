@@ -68,6 +68,7 @@ actor FakeInboxPlugin: InboxTransport {
         #expect(c.createdAt == Date(timeIntervalSince1970: 1_796_305_200))
         #expect(c.updatedAt == Date(timeIntervalSince1970: 1_796_305_200))
         #expect(c.snippet == "An athlete skips a whole week")
+        #expect(c.progressLabel == nil)
         let m = try #require(c.messages.first)
         #expect(m.id == "m-1")
         #expect(m.from == "App")
@@ -78,6 +79,19 @@ actor FakeInboxPlugin: InboxTransport {
         #expect(m.recommendation == "2: athletes expect a block to keep its length.")
         #expect(m.delivery == nil)
         #expect(m.answer == nil)
+    }
+
+    @Test(arguments: [
+        ("Answered", "已回答"),
+        ("Landed · planned", "已落实 · 已安排"),
+        ("Landed · no change needed", "已落实 · 无需改动"),
+        ("Built", "已实现"),
+    ])
+    func decodesProgressLabels(english: String, chinese: String) throws {
+        let summary: JSONValue = ["id": "card", "kind": "card", "state": "closed", "progress": .string(english)]
+        let list = try #require(InboxList(["conversations": .array([summary])]))
+        let label = try #require(list.conversations.first?.progressLabel)
+        #expect([english, chinese].contains(label))
     }
 
     @Test func decodesTheAddresseeAndDefaultsOlderConversationsToTheOwner() throws {
@@ -777,6 +791,44 @@ actor FakeInboxPlugin: InboxTransport {
                                     "get": conversation("2026-12-04T09:01:00Z", updated: "2026-12-04T09:01:00Z")])
         await inbox.refresh(target: "winbox", client: InboxClient(transport: seen))
         #expect(inbox.open?.messages.first?.receipt == .seen(Date(timeIntervalSince1970: 1_796_374_860)))
+    }
+
+    @Test func progressRefreshKeepsTheCardsMailTimesAndArchivePlacement() async throws {
+        func summary(_ progress: String) -> [String: JSONValue] {
+            ["id": "card", "kind": "card", "state": "closed", "progress": .string(progress),
+             "createdAt": "2026-12-04T09:00:00Z", "updatedAt": "2026-12-04T09:01:00Z"]
+        }
+
+        let answered = summary("Answered")
+        var detail = answered
+        detail["messages"] = [["id": "answer", "from": .string(SAInbox.ownerSender), "answer": 1, "at": "2026-12-04T09:01:00Z"]]
+        let plugin = FakeInboxPlugin(["list": ["conversations": [.object(answered)]], "get": .object(detail)])
+        let client = InboxClient(transport: plugin)
+        let inbox = Self.makeInbox()
+        await inbox.refresh(target: "host", client: client)
+        await inbox.select("card", client: client)
+        let before = try #require(inbox.open)
+        let beforeList = inbox.list
+        let updatedAt = try #require(before.updatedAt)
+        let answeredLabel = try #require(before.progressLabel)
+
+        await plugin.set("list", ["conversations": [.object(summary("Built"))]])
+        await inbox.refresh(target: "host", client: client)
+
+        let after = try #require(inbox.open)
+        let listed = try #require(inbox.list.conversations.first)
+        let builtLabel = try #require(listed.progressLabel)
+        #expect(builtLabel != answeredLabel)
+        #expect(after.progressLabel == builtLabel)
+        #expect(after.createdAt == before.createdAt)
+        #expect(after.updatedAt == updatedAt)
+        #expect(listed.createdAt == before.createdAt)
+        #expect(listed.updatedAt == updatedAt)
+        #expect(after.messages == before.messages)
+        #expect(Self.groups(inbox).archive.map(\.id) == ["card"])
+        #expect(!inbox.isInInbox(after))
+        #expect(InboxModel.newlyWaiting(inbox.list, since: beforeList).isEmpty)
+        #expect(await plugin.calls.map(\.method) == ["list", "get", "list"])
     }
 
     @Test func messageTextIsParsedOnceWhenItArrives() async throws {
