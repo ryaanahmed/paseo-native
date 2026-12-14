@@ -14548,6 +14548,22 @@
         }
       }
     },
+    "Evidence for the whole card": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Evidence for the whole card"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "整张卡片的依据"
+          }
+        }
+      }
+    },
     "Recommended": {
       "localizations": {
         "en": {

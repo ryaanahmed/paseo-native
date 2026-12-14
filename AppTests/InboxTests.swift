@@ -44,6 +44,19 @@ actor FakeInboxPlugin: InboxTransport {
       ] }
     """
 
+    @Test func keepsEvidenceWithItsOptionAndNumbersPlainChoicesByPosition() throws {
+        let message = try #require(InboxMessage([
+            "id": "q", "from": "Design", "files": ["/overview.md"],
+            "options": ["Wait", ["n": 2, "text": "Ship", "note": "Less time to test.",
+                                 "files": ["/preview.PNG", "/report.md"]]]
+        ]))
+        #expect(message.files == ["/overview.md"])
+        #expect(message.options == [
+            InboxOption(n: 1, text: "Wait"),
+            InboxOption(n: 2, text: "Ship", note: "Less time to test.", files: ["/preview.PNG", "/report.md"])
+        ])
+    }
+
     @Test func decodesAConversationWithACardQuestion() throws {
         let c = try #require(InboxConversation(try JSONValue.parse(Self.card)))
         #expect(c.id == "w-7")

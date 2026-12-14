@@ -133,3 +133,46 @@ struct InboxReceiptMark: View {
         Text(seat.name).tag(seat.name)
     }
 }
+
+/// Keep file taps separate from the button that submits an answer.
+struct InboxOptionDetails: View {
+    let option: InboxOption
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        if let note = option.note {
+            Text(note).font(.subheadline).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+        }
+        ForEach(option.files, id: \.self) { path in
+            if TimelineRow.isImagePath(path), let host = model.inboxHost {
+                InboxOptionImage(path: path, host: host).id(ObjectIdentifier(host))
+            }
+            Button { model.openInboxFile(path) } label: {
+                Label(path, systemImage: "doc").font(.footnote).lineLimit(1).truncationMode(.middle)
+            }
+            .buttonStyle(.plain).foregroundStyle(Theme.accentBright)
+        }
+    }
+}
+
+/// Read absolute paths on the inbox host through the shared thumbnail cache.
+private struct InboxOptionImage: View {
+    let path: String
+    @State private var reader: HostFileReader
+
+    init(path: String, host: HostStore) {
+        self.path = path
+        _reader = State(initialValue: HostFileReader(cacheScope: host.id) { path in
+            guard path.hasPrefix("/") else { return nil }
+            let file = path as NSString
+            return try? await host.readFile(cwd: file.deletingLastPathComponent, path: file.lastPathComponent,
+                                            maxBytes: 20 * 1024 * 1024).data
+        })
+    }
+
+    var body: some View {
+        MarkdownImage(alt: path, url: path)
+            .environment(\.hostFileReader, reader)
+    }
+}
