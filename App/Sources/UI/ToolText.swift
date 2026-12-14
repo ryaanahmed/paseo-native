@@ -86,7 +86,7 @@ enum ToolTextSource: Equatable {
     private var built: ToolText?
     /// The text laid out at the widths it was offered, for text whose lines break at the width.
     private var layout: ReplyTextLayout?
-    private var sizes: [CGFloat: CGSize] = [:]
+    private var usedRects: [CGFloat: CGRect] = [:]
 
     /// The text for `source` in `style`'s appearance, built when either changed.
     func text(_ source: ToolTextSource, style: ToolTextStyle) -> ToolText {
@@ -101,7 +101,7 @@ enum ToolTextSource: Equatable {
         appearance = style.appearance
         built = text
         layout = nil
-        sizes.removeAll(keepingCapacity: true)
+        usedRects.removeAll(keepingCapacity: true)
         return text
     }
 
@@ -110,9 +110,18 @@ enum ToolTextSource: Equatable {
     func size(of text: NSAttributedString, width: CGFloat) -> CGSize {
         if built?.text !== text {
             layout = nil
-            sizes.removeAll(keepingCapacity: true)
+            usedRects.removeAll(keepingCapacity: true)
         }
-        if let size = sizes[width] { return size }
+        if let used = usedRects[width] { return CGSize(width: width, height: ceil(used.height)) }
+
+        // A vertical scrollbar narrows the preview after its first layout. Word-wrapped fields
+        // keep their line breaks if every line still fits. A wider proposal can join lines.
+        if case .fields = source {
+            for (measuredWidth, used) in usedRects where width < measuredWidth && width >= ceil(used.maxX) {
+                return CGSize(width: width, height: ceil(used.height))
+            }
+        }
+
         #if DEBUG
         let metrics = TimelineScrollMetrics.active
         let start = metrics?.start()
@@ -126,10 +135,10 @@ enum ToolTextSource: Equatable {
             measuring.setText(text)
             if built?.text === text { layout = measuring }
         }
-        let size = measuring.size(width: width)
-        if sizes.count >= 4 { sizes.removeAll(keepingCapacity: true) }
-        sizes[width] = size
-        return size
+        let used = measuring.usedRect(width: width)
+        if usedRects.count >= 4 { usedRects.removeAll(keepingCapacity: true) }
+        usedRects[width] = used
+        return CGSize(width: width, height: ceil(used.height))
     }
     #endif
 }

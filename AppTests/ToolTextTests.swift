@@ -216,6 +216,27 @@ import Testing
         #expect(cache.size(of: built.text, width: 260) == narrow)
     }
 
+    @Test func fieldPreviewReusesLayoutWhenTheScrollbarLeavesRoom() {
+        let cache = ToolTextCache()
+        let text = cache.text(.fields(["command": "swift test", "target": "the selected modules"]), style: lightStyle()).text
+        let metrics = TimelineScrollMetrics()
+        TimelineScrollMetrics.active = metrics
+        defer { TimelineScrollMetrics.active = nil }
+
+        // The scrollbar takes space without changing any line breaks.
+        let wide = cache.size(of: text, width: 750)
+        #expect(cache.size(of: text, width: 733) == CGSize(width: 733, height: wide.height))
+        #expect(metrics.count(of: "toolTextMeasure") == 1)
+
+        // A smaller window wraps the value. Widening it can join those lines again.
+        let narrow = cache.size(of: text, width: 130)
+        #expect(narrow.height > wide.height)
+        let reference = ReplyTextLayout()
+        reference.setText(text)
+        #expect(cache.size(of: text, width: 160) == reference.size(width: 160))
+        #expect(metrics.count(of: "toolTextMeasure") == 3)
+    }
+
     @Test func subagentLogKeepsItsLatestLinesEachOnOneLine() {
         let style = lightStyle()
         let log = (1...50).map { "Read file \($0) " + String(repeating: "x", count: 300) }.joined(separator: "\n")

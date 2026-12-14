@@ -5,11 +5,11 @@ import Testing
 @testable import PaseoUI
 
 /// The session page in the real root window while the person writes a long message, sends it and
-/// scrolls the followed timeline with the wheel. Each step records how long it held the main thread
+/// scrolls the followed timeline with the wheel. Each step records main-thread CPU time
 /// and how many sizes SwiftUI asked of the native composer.
 @Suite(.serialized) @MainActor struct ComposerHangTests {
-    /// The longest one step may hold the main thread.
-    static let longestHold = Duration.milliseconds(200)
+    /// CPU allowed across one step, including deferred work. The watchdog limits elapsed stalls.
+    static let stepCPU = Duration.milliseconds(200)
     /// The most sizes one layout pass may ask of the composer's text view, whatever surrounds it.
     static let mostTextProposals = 16
     /// The most times one pass may lay the composer out: a typing pass asks at six widths, and the composer
@@ -73,6 +73,7 @@ import Testing
         let timeline = try #require(window.timelineScroll())
         if setup.legacy { window.legacyScrollers() }
         print("HANG \(setup) scrollers \(InboxConversationTests.scrollViews(in: window.chrome.hosting).map { "\(Int($0.bounds.width))x\(Int($0.bounds.height)) \($0.scrollerStyle == .legacy ? "legacy" : "overlay")" })")
+        print("HANG \(setup) window=\(window.chrome.hosting.bounds.size) scale=\(window.chrome.window.backingScaleFactor)")
         print("HANG \(setup) start viewport=\(TimelineFollowCounters.geometry) display=\(model.sessionDisplayCaches.cache(for: ref).list().count)")
         window.steps = []
 
@@ -130,7 +131,7 @@ import Testing
 
         window.report("\(setup)")
         for step in window.steps {
-            #expect(step.hold < Self.longestHold, "\(setup) \(step.name) held \(step.hold)")
+            #expect(step.cpu < Self.stepCPU, "\(setup) \(step.name) used \(step.cpu) of main-thread CPU")
             #expect(step.proposals <= Self.mostTextProposals, "\(setup) \(step.name) asked \(step.proposals) sizes")
             #expect(step.misses <= Self.mostComposerLayouts, "\(setup) \(step.name) laid out the composer \(step.misses) times")
         }
@@ -185,7 +186,7 @@ import Testing
                 // kept size, and the stacks alone take a tenth of the time.
                 if !control {
                     textProposals.append(mostProposals)
-                    #expect(worst.hold < (depth < 6 ? Self.longestHold : .seconds(1)), "depth \(depth) held \(worst.hold)")
+                    #expect(worst.hold < (depth < 6 ? .milliseconds(200) : .seconds(1)), "depth \(depth) held \(worst.hold)")
                 }
             }
         }
@@ -214,6 +215,7 @@ import Testing
     struct Step {
         var name: String
         var hold: Duration
+        var cpu: Duration
         var proposals: Int
         var layouts: Int
         var distinct: Int
@@ -247,8 +249,8 @@ import Testing
         try? FileManager.default.removeItem(at: recorder.directory)
     }
 
-    /// One layout of the window after `action`, then a 10 ms sleep for the tasks it queued. The hold
-    /// is the longer of the layout and the sleep's overrun.
+    /// Measure the action, layout and queued work on the main thread. Log elapsed time separately
+    /// because the test task can resume late even when the composer has no layout work.
     @discardableResult
     func pass(_ name: String, action: () -> Void = {}) async -> Step {
         ComposerTextMeasurement.proposals = 0
@@ -257,15 +259,17 @@ import Testing
         ComposerSizeCounters.requests = 0
         ComposerSizeCounters.misses = 0
         watchdog.enter(name)
+        let cpuStart = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)
         let start = clock.now
         action()
         chrome.frameView.layoutSubtreeIfNeeded()
         let end = clock.now
         try? await Task.sleep(for: .milliseconds(10))
         let hold = max(start.duration(to: end), end.duration(to: clock.now) - .milliseconds(10))
+        let cpu = Duration.nanoseconds(clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) - cpuStart)
         let log = ComposerTextMeasurement.proposalLog ?? [:]
         ComposerTextMeasurement.proposalLog = nil
-        let step = Step(name: name, hold: hold, proposals: ComposerTextMeasurement.proposals,
+        let step = Step(name: name, hold: hold, cpu: cpu, proposals: ComposerTextMeasurement.proposals,
                         layouts: ComposerTextMeasurement.layouts, distinct: log.count,
                         requests: ComposerSizeCounters.requests, misses: ComposerSizeCounters.misses,
                         top: log.sorted { $0.value > $1.value }.prefix(8).map { ($0.key, $0.value) })
@@ -283,7 +287,7 @@ import Testing
 
     func report(_ label: String) {
         for step in steps {
-            print("HANG \(label) step \(step.name) hold=\(step.hold) proposals=\(step.proposals) layouts=\(step.layouts) distinct=\(step.distinct) requests=\(step.requests) misses=\(step.misses)")
+            print("HANG \(label) step \(step.name) hold=\(step.hold) cpu=\(step.cpu) proposals=\(step.proposals) layouts=\(step.layouts) distinct=\(step.distinct) requests=\(step.requests) misses=\(step.misses)")
         }
         if let worst = steps.max(by: { $0.hold < $1.hold }) {
             print("HANG \(label) longest \(worst.name) hold=\(worst.hold) proposals=\(worst.proposals) top=\(worst.top)")
