@@ -10,6 +10,8 @@ extension Notification.Name {
     static let focusInboxReply = Notification.Name("paseo.focusInboxReply")
     /// The Inbox's index puts the keyboard in its filter.
     static let focusInboxFilter = Notification.Name("paseo.focusInboxFilter")
+    /// An explicit list arrival dismisses the search field's focus, even when its text is already empty.
+    static let dismissInboxFilter = Notification.Name("paseo.dismissInboxFilter")
 }
 
 extension AppModel {
@@ -92,7 +94,6 @@ extension AppModel {
         case .toggleDone:
             inbox.showDone.toggle()
             keys.pane = .main
-            // The rows change with the next derivation; the first j or k starts at the top.
             keys.inboxRow = nil
         case .nextConversation(let direction):
             // The order the index had when the reader opened; a conversation opened from elsewhere (the Seats page)
@@ -145,15 +146,16 @@ extension AppModel {
         return navIsSelected(serverId: row.ref.serverId, agent: agent)
     }
 
-    /// i and a: the index on the Inbox or the Archive list. A conversation open in the reader closes, and the index
+    /// An explicit arrival at the Inbox or Archive list. A conversation open in the reader closes, and the index
     /// highlights it when it is on that list. Changing lists drops the highlight, as d does, so the first j or k
     /// starts at the top. Archive's No response filter stays as it was. From the reader the Inbox is already in
     /// front, so nothing is opened or polled.
-    private func showInboxList(archive: Bool) {
+    func showInboxList(archive: Bool, reveal: Bool = false) {
         guard inbox.isShown else { return }
         let keys = keyboard
         let listChanges = inbox.showDone != archive
-        var row = listChanges ? nil : keys.inboxRow
+        let hadFilter = !inbox.filter.isEmpty
+        var row = listChanges || hadFilter ? nil : keys.inboxRow
         if case .conversation(let id) = inbox.selection {
             // A conversation still loading has no state to place it by; it is highlighted only on an unchanged list.
             let onList = inbox.open.map { $0.id == id && inbox.isInInbox($0) != archive } ?? !listChanges
@@ -161,9 +163,11 @@ extension AppModel {
         }
         inbox.showDone = archive
         if inbox.selection != nil { inbox.showIndex() }
-        if destination != .inbox { openInbox() }
+        inbox.filter = ""
+        NotificationCenter.default.post(name: .dismissInboxFilter, object: self)
+        if reveal || destination != .inbox { revealInbox() }
         keys.pane = .main
-        keys.inboxRow = row ?? (listChanges ? nil : defaultInboxRow())
+        keys.inboxRow = row ?? (listChanges || hadFilter ? nil : defaultInboxRow())
     }
 
     /// The Inbox's highlight when the keys first reach it: the open conversation, else the first row.

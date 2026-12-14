@@ -74,27 +74,64 @@ extension AppModel {
     func inboxClient() -> InboxClient? { inboxClientForTests ?? (try? inboxHost?.inboxClient()) }
 
     /// The list's groups: the plugin's conversations, plus the prompts from every host's sessions, the seat status
-    /// of the open conversation, and the index made from them. Walks every host's sessions.
-    func makeInboxGroups() -> InboxGroups {
+    /// of the open conversation. Walks every host's sessions.
+    private func makeInboxSections() -> InboxGroups {
         let prompts = InboxGroups.prompts(in: hosts.map { ($0.id, $0.label, Array($0.agents.values)) }, workerRuns: seats.workerRuns)
         var groups = InboxGroups.make(conversations: inbox.list.conversations, prompts: prompts, kept: Set(inbox.kept.keys))
         if let open = inbox.open {
             let agents = inboxHost?.agents ?? [:]
             groups.seatStatuses[open.id] = InboxGroups.seatStatus(of: open, seats: inbox.list.seats, agents: agents)
         }
+        return groups
+    }
+
+    #if DEBUG
+    func makeInboxGroups() -> InboxGroups {
+        var groups = makeInboxSections()
         groups.index = InboxIndex.make(groups, done: inbox.showDone, archiveFilter: inbox.archiveFilter, filter: inbox.filter)
         return groups
     }
+    #endif
 
     /// Keeps `inboxGroups` current while the inbox is on screen; the inbox's `.task` runs it and cancels it when the
     /// inbox goes. The groups read every host's sessions, so they are derived here once per change of what they
     /// read, at most ten times a second, not in the list's `body` on every pass. An equal result assigns nothing a
     /// view sees.
     func followInboxGroups() async {
-        await followDerivation(makeInboxGroups, cost: derivationCost) { self.inboxGroups = $0 }
+        var search: Task<Void, Never>?
+        defer { search?.cancel() }
+        await followDerivation({
+            (self.makeInboxSections(), self.inbox.showDone, self.inbox.archiveFilter, self.inbox.filter)
+        }, cost: derivationCost) { sections, done, archiveFilter, filter in
+            search?.cancel()
+            if filter.isEmpty {
+                var groups = sections
+                groups.index = InboxIndex.make(sections, done: done, archiveFilter: archiveFilter, filter: filter)
+                self.inboxGroups = groups
+                search = nil
+                return
+            }
+
+            // Keep matching both lists and sorting matches off the main actor.
+            search = Task {
+                let work = Task.detached(priority: .userInitiated) {
+                    InboxIndex.make(sections, done: done, archiveFilter: archiveFilter, filter: filter)
+                }
+                let index = await withTaskCancellationHandler { await work.value } onCancel: { work.cancel() }
+                guard !Task.isCancelled, self.inbox.filter == filter else { return }
+                var groups = sections
+                groups.index = index
+                self.inboxGroups = groups
+            }
+        }
     }
 
     func openInbox() {
+        showInboxList(archive: false, reveal: true)
+    }
+
+    /// Brings the page forward for either an index or a conversation opened elsewhere.
+    func revealInbox() {
         guard inbox.isShown else { return }
         destination = .inbox
         revealDetail += 1
