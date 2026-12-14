@@ -223,6 +223,23 @@ actor IndexInboxPlugin: InboxTransport {
         #expect(model.makeInboxGroups().index.ids.isEmpty)
     }
 
+    @Test func searchLabelsEachConversationFromEitherListEvenWithNoResponseSelected() {
+        let inbox = InboxModelTests.conversation("inbox", "waiting_on_you")
+        let kept = InboxModelTests.conversation("kept", "waiting_on_seat")
+        let archived = InboxModelTests.conversation("archived", "closed")
+        let waiting = InboxModelTests.conversation("waiting", "waiting_on_seat")
+        let groups = InboxGroups.make(conversations: [inbox, kept, archived, waiting], prompts: [], kept: [kept.id])
+
+        for done in [false, true] {
+            let results = InboxIndex.make(groups, done: done, archiveFilter: .noResponse, filter: inbox.seat)
+            #expect(results.conversationIds == [inbox.id, kept.id, archived.id, waiting.id])
+            #expect(results.rows.map(\.searchLocation) == [.inbox, .inbox, .archive, .archive])
+        }
+        let unfiltered = InboxIndex.make(groups, done: true, archiveFilter: .noResponse, filter: "")
+        #expect(unfiltered.conversationIds == [waiting.id])
+        #expect(unfiltered.rows.first?.searchLocation == nil)
+    }
+
     // MARK: Index keys
 
     @Test func exclusiveCardsFollowTheOwnersSectionsAndFilterAndArchiveNormally() async {

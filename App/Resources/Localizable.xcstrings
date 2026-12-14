@@ -13924,6 +13924,22 @@
         }
       }
     },
+    "Search Inbox and Archive": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Search Inbox and Archive"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "搜索收件箱和归档"
+          }
+        }
+      }
+    },
     "Open conversations (i, or d to switch)": {
       "localizations": {
         "en": {

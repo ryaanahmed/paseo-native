@@ -23,6 +23,10 @@ struct InboxIndexRowContent: View {
                 HStack(spacing: 8) {
                     Text(c.subject).font(.ui(size: 13)).lineLimit(1)
                     Spacer(minLength: 8)
+                    if let location = row.searchLocation {
+                        Text(location == .inbox ? "Inbox" : "Archive")
+                            .font(.ui(size: 11)).foregroundStyle(Theme.muted).fixedSize()
+                    }
                     if draft { Text("draft").font(.ui(size: 11)).foregroundStyle(Theme.accent) }
                     if let at = c.updatedAt { InboxTime(date: at).font(.ui(size: 11)).foregroundStyle(Theme.muted) }
                 }

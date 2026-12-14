@@ -5,6 +5,7 @@ import SwiftUI
 struct MobileInboxView: View {
     @Environment(AppModel.self) private var model
     @State private var writing = false
+    @FocusState private var filterFocused: Bool
 
     // The page sits in the split view's detail column, which has no navigation stack of its own on a phone, so a
     // pushed destination never appears there. The open conversation replaces the index instead.
@@ -27,6 +28,15 @@ struct MobileInboxView: View {
         @Bindable var inbox = model.inbox
         let index = model.inboxGroups.index
         return List {
+            TextField("Search Inbox and Archive", text: $inbox.filter)
+                .focused($filterFocused)
+                .submitLabel(.search)
+                .onSubmit { filterFocused = false }
+                .onKeyPress(.escape) {
+                    inbox.filter = ""
+                    filterFocused = false
+                    return .handled
+                }
             if inbox.showDone {
                 Picker("Archive", selection: $inbox.archiveFilter) {
                     Text("All").tag(InboxArchiveFilter.all)
@@ -34,6 +44,9 @@ struct MobileInboxView: View {
                 }
                 .pickerStyle(.segmented)
                 .labelsHidden()
+                .disabled(!inbox.filter.isEmpty)
+            }
+            if inbox.showDone || !inbox.filter.isEmpty {
                 rows(index.waiting)
             } else if !index.waiting.isEmpty {
                 Section("Waiting on you") {
@@ -57,7 +70,7 @@ struct MobileInboxView: View {
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
                 Button {
-                    inbox.showDone.toggle()
+                    model.showInboxList(archive: !inbox.showDone)
                 } label: {
                     Label(inbox.showDone ? "Inbox" : "Archive", systemImage: inbox.showDone ? "tray" : "archivebox")
                 }
@@ -68,6 +81,9 @@ struct MobileInboxView: View {
                 }
                 .disabled(inbox.busy)
             }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .dismissInboxFilter)) { notification in
+            if notification.object as? AppModel === model { filterFocused = false }
         }
         .sheet(isPresented: $writing) { MobileInboxWriteView() }
         .task { await model.followInboxGroups() }
