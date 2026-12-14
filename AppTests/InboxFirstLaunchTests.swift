@@ -40,6 +40,8 @@ import Testing
     @Test func aLaunchOpensOnTheInbox() {
         let model = AppModel()
         #expect(model.destination == .inbox)
+        #expect(!model.inbox.showDone)
+        #expect(model.inbox.filter.isEmpty)
         // Before the saved hosts are read the inbox page is empty, never the start page.
         #expect(model.inboxPage == .waiting)
     }

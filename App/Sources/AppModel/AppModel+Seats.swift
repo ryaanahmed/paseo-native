@@ -112,7 +112,7 @@ extension AppModel {
 
     /// Opens one of the seat's conversations in the Inbox.
     func openSeatConversation(_ id: String) {
-        openInbox()
+        revealInbox()
         Task { await inbox.select(id, client: inboxClient()) }
     }
 

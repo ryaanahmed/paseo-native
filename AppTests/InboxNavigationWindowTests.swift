@@ -140,7 +140,7 @@ import Testing
 
     @Test func theInboxAndArchiveButtonsMarkAndShowTheirLists() async throws {
         InboxListButtonProbe.recording = true
-        let (model, _, window, _) = await Self.inbox(InboxNavigationTests.plugin())
+        let (model, monitor, window, _) = await Self.inbox(InboxNavigationTests.plugin())
         defer {
             window.contentView = nil
             InboxListButtonProbe.recording = false
@@ -159,7 +159,13 @@ import Testing
         #expect(model.inboxGroups.index.ids == openRows)
         try #require(await InboxKeyboardTests.until { selectedButtonShowsDone(false) })
 
+        await Self.press(monitor, window, "/", keyCode: 44)
+        try #require(await InboxKeyboardTests.until { monitor.mode(of: window, controlHoldsKeys: false) == .text })
+        await Self.type(monitor, window, "engine")
+        try #require(await InboxKeyboardTests.until { model.inbox.filter == "engine" })
         try pressListButton(showsDone: true)
+        #expect(model.inbox.filter.isEmpty)
+        #expect(await InboxKeyboardTests.until { Self.mainPaneHoldsTheKeys(model, monitor, window) })
         try #require(await InboxKeyboardTests.until { model.inboxGroups.index.ids == ["c:x"] })
         try #require(await InboxKeyboardTests.until { selectedButtonShowsDone(true) })
 
@@ -206,6 +212,13 @@ import Testing
         #expect(await InboxKeyboardTests.until { monitor.mode(of: window, controlHoldsKeys: false) == .nav })
         #expect(await InboxKeyboardTests.until { model.inboxGroups.index.ids.count == 4 })
 
+        // Esc also exits an already empty field.
+        await Self.press(monitor, window, "/", keyCode: 44)
+        try #require(await InboxKeyboardTests.until { monitor.mode(of: window, controlHoldsKeys: false) == .text })
+        await Self.press(monitor, window, "\u{1b}", keyCode: NavKeyPress.escapeKeyCode)
+        #expect(model.inbox.filter.isEmpty)
+        #expect(await InboxKeyboardTests.until { Self.mainPaneHoldsTheKeys(model, monitor, window) })
+
         // Return keeps the filter and gives the rows the keys.
         await Self.press(monitor, window, "/", keyCode: 44)
         #expect(await InboxKeyboardTests.until { monitor.mode(of: window, controlHoldsKeys: false) == .text })
@@ -216,6 +229,55 @@ import Testing
         #expect(model.inbox.filter == "bench num")
         await Self.press(monitor, window, "j", keyCode: 38)
         #expect(model.keyboard.inboxRow == "c:b")
+    }
+
+    @Test func explicitArrivalsClearTheSearchButReadingResultsKeepsIt() async throws {
+        let plugin = IndexInboxPlugin([
+            InboxNavigationTests.conversation("inbox", "waiting_on_you", "12:00", subject: "Release notes"),
+            InboxNavigationTests.conversation("archive", "closed", "11:00", subject: "Release checklist"),
+        ])
+        let (model, monitor, window, _) = await Self.inbox(plugin)
+        defer { window.contentView = nil }
+
+        // Open a result as a click does. j and k then walk both lists' results.
+        await Self.press(monitor, window, "/", keyCode: 44)
+        try #require(await InboxKeyboardTests.until { monitor.mode(of: window, controlHoldsKeys: false) == .text })
+        await Self.type(monitor, window, "release")
+        try #require(await InboxKeyboardTests.until { model.inboxGroups.index.conversationIds == ["inbox", "archive"] })
+        let row = try #require(model.inboxGroups.index.rows.first)
+        model.openInboxRow(row)
+        try #require(await InboxKeyboardTests.until { model.inbox.open?.id == "inbox" })
+        #expect(model.inbox.filter == "release")
+        await Self.press(monitor, window, "j", keyCode: 38)
+        try #require(await InboxKeyboardTests.until { model.inbox.open?.id == "archive" })
+        #expect(model.inbox.filter == "release")
+        await Self.press(monitor, window, "k", keyCode: 40)
+        try #require(await InboxKeyboardTests.until { model.inbox.open?.id == "inbox" })
+        #expect(model.inbox.filter == "release")
+
+        await Self.press(monitor, window, "a", keyCode: 0)
+        #expect(model.inbox.showDone)
+        #expect(model.inbox.filter.isEmpty)
+        #expect(Self.mainPaneHoldsTheKeys(model, monitor, window))
+        try #require(await InboxKeyboardTests.until { model.inboxGroups.index.conversationIds == ["archive"] })
+
+        await Self.press(monitor, window, "/", keyCode: 44)
+        try #require(await InboxKeyboardTests.until { monitor.mode(of: window, controlHoldsKeys: false) == .text })
+        await Self.type(monitor, window, "release")
+        try #require(await InboxKeyboardTests.until { model.inboxGroups.index.conversationIds == ["inbox", "archive"] })
+        await Self.press(monitor, window, "\r", keyCode: NavKeyPress.returnKeyCode)
+        try #require(await InboxKeyboardTests.until { Self.mainPaneHoldsTheKeys(model, monitor, window) })
+        await Self.press(monitor, window, "i", keyCode: 34)
+        #expect(!model.inbox.showDone)
+        #expect(model.inbox.filter.isEmpty)
+        #expect(Self.mainPaneHoldsTheKeys(model, monitor, window))
+
+        // The sidebar's Inbox action also dismisses an empty field that holds the keyboard.
+        await Self.press(monitor, window, "/", keyCode: 44)
+        try #require(await InboxKeyboardTests.until { monitor.mode(of: window, controlHoldsKeys: false) == .text })
+        model.openInbox()
+        #expect(model.inbox.filter.isEmpty)
+        #expect(await InboxKeyboardTests.until { Self.mainPaneHoldsTheKeys(model, monitor, window) })
     }
 
     @Test func theReaderTakesTheWholePaneAndItsKeysThroughTheMonitor() async throws {

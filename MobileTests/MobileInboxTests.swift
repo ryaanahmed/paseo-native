@@ -26,6 +26,29 @@ import UIKit
         #expect(model.inbox.waitingCount == 2)
     }
 
+    @Test func searchShowsBothListsAndSurvivesOpeningAResult() async throws {
+        let (model, _) = try await fixture()
+        model.destination = .inbox
+        try await withWindow(NavigationStack { MobileInboxView() }.environment(model)) { view in
+            model.inbox.filter = "release"
+            try await waitForLayout(view) {
+                model.inboxGroups.index.rows.contains { $0.searchLocation == .inbox }
+                    && model.inboxGroups.index.rows.contains { $0.searchLocation == .archive }
+            }
+            await MobileInboxView.openConversation(model, id: "mobile-archived")
+            #expect(model.inbox.filter == "release")
+            #expect(model.inbox.open?.id == "mobile-archived")
+            model.inbox.showIndex()
+            #expect(model.inbox.filter == "release")
+
+            model.showInboxList(archive: true)
+            #expect(model.inbox.filter.isEmpty)
+            try await waitForLayout(view) {
+                model.inboxGroups.index.conversationIds == ["with-seat", "mobile-archived"]
+            }
+        }
+    }
+
     @Test func openingACardShowsItsReaderAndAnAnswerSendsTheDetailAndShowsTheList() async throws {
         let (model, plugin) = try await fixture()
         try await withWindow(NavigationStack { MobileInboxView() }.environment(model)) { view in

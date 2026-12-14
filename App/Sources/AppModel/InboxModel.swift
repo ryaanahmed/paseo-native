@@ -7,7 +7,7 @@ import PaseoKit
 // go through `InboxClient`, which tests drive with a fake plugin.
 
 /// A session waiting on him for a permission or an answer, which the client already holds.
-struct InboxPrompt: Identifiable, Equatable {
+struct InboxPrompt: Identifiable, Equatable, Sendable {
     var id: String { ref.serverId + "|" + ref.agentId }
     let ref: AgentRef
     let sessionTitle: String
@@ -26,7 +26,7 @@ enum InboxSeatStatus: Equatable {
 }
 
 /// The list's groups, in display order.
-struct InboxGroups: Equatable {
+struct InboxGroups: Equatable, Sendable {
     /// The inbox's own section: conversations waiting on him, and mail he kept there with Command-Return.
     var waitingOnYou: [InboxConversation] = []
     var prompts: [InboxPrompt] = []
@@ -88,7 +88,7 @@ struct InboxGroups: Equatable {
 }
 
 /// One row of the index: a conversation, or a session waiting on him.
-struct InboxIndexRow: Identifiable, Equatable {
+struct InboxIndexRow: Identifiable, Equatable, Sendable {
     enum Item: Equatable {
         case conversation(InboxConversation)
         case prompt(InboxPrompt)
@@ -100,17 +100,24 @@ struct InboxIndexRow: Identifiable, Equatable {
     /// The marks in the row's left column.
     let waitingOnYou: Bool
     let card: Bool
+    /// The conversation's list, shown only in search results. Prompts have no list label.
+    let searchLocation: SearchLocation?
+
+    enum SearchLocation: Sendable {
+        case inbox, archive
+    }
 
     var conversationId: String? {
         if case .conversation(let c) = item { c.id } else { nil }
     }
 
-    static func conversation(_ c: InboxConversation) -> InboxIndexRow {
-        InboxIndexRow(id: "c:" + c.id, item: .conversation(c), waitingOnYou: c.isWaitingOnOwner, card: c.kind == .card)
+    static func conversation(_ c: InboxConversation, searchLocation: SearchLocation? = nil) -> InboxIndexRow {
+        InboxIndexRow(id: "c:" + c.id, item: .conversation(c), waitingOnYou: c.isWaitingOnOwner,
+                      card: c.kind == .card, searchLocation: searchLocation)
     }
 
     static func prompt(_ p: InboxPrompt) -> InboxIndexRow {
-        InboxIndexRow(id: "p:" + p.id, item: .prompt(p), waitingOnYou: true, card: false)
+        InboxIndexRow(id: "p:" + p.id, item: .prompt(p), waitingOnYou: true, card: false, searchLocation: nil)
     }
 
     /// The text `/` matches against: the seat, subject and snippet, or the session's title and request.
@@ -130,7 +137,7 @@ enum InboxArchiveFilter: Hashable, CaseIterable {
 }
 
 /// The index in display order, derived when the list, sessions, filter or archive selection changes.
-struct InboxIndex: Equatable {
+struct InboxIndex: Equatable, Sendable {
     /// Conversations waiting on him, newest activity first, then sessions waiting on him for a permission or an
     /// answer. With Archive shown, Archive's conversations that its filter keeps, newest first.
     var waiting: [InboxIndexRow] = []
@@ -145,26 +152,38 @@ struct InboxIndex: Equatable {
     var conversationIds: [String] { rows.compactMap(\.conversationId) }
 
     static func make(_ groups: InboxGroups, done: Bool, archiveFilter: InboxArchiveFilter = .all, filter: String) -> InboxIndex {
+        // Search covers both lists, including Archive mail hidden by No response.
+        let words = filter.split(whereSeparator: \.isWhitespace).map(String.init)
+        if !words.isEmpty {
+            return search(groups, words: words)
+        }
         var index = InboxIndex()
         if done {
             let shown = archiveFilter == .noResponse ? groups.archive.filter(hasNoResponse) : groups.archive
-            index.waiting = newestFirst(shown).map(InboxIndexRow.conversation)
+            index.waiting = newestFirst(shown).map { .conversation($0) }
         } else {
-            index.waiting = newestFirst(groups.waitingOnYou).map(InboxIndexRow.conversation) + groups.prompts.map(InboxIndexRow.prompt)
-            index.withCoFounder = newestFirst(groups.withCoFounder).map(InboxIndexRow.conversation)
-        }
-
-        // `/`: rows whose text holds every word typed, in any case.
-        let words = filter.split(whereSeparator: \.isWhitespace).map(String.init)
-        if !words.isEmpty {
-            func matches(_ row: InboxIndexRow) -> Bool {
-                let text = row.searchText
-                return words.allSatisfy { word in text.contains { $0.localizedCaseInsensitiveContains(word) } }
-            }
-            index.waiting = index.waiting.filter(matches)
-            index.withCoFounder = index.withCoFounder.filter(matches)
+            index.waiting = newestFirst(groups.waitingOnYou).map { .conversation($0) } + groups.prompts.map(InboxIndexRow.prompt)
+            index.withCoFounder = newestFirst(groups.withCoFounder).map { .conversation($0) }
         }
         return index
+    }
+
+    private static func search(_ groups: InboxGroups, words: [String]) -> InboxIndex {
+        func matches(_ row: InboxIndexRow) -> Bool {
+            if Task.isCancelled { return false }
+            let text = row.searchText
+            return words.allSatisfy { word in text.contains { $0.localizedCaseInsensitiveContains(word) } }
+        }
+
+        func conversations(_ list: [InboxConversation], in location: InboxIndexRow.SearchLocation) -> [InboxIndexRow] {
+            newestFirst(list.filter { matches(.conversation($0)) }).map { .conversation($0, searchLocation: location) }
+        }
+
+        let waiting = conversations(groups.waitingOnYou, in: .inbox)
+        let prompts = groups.prompts.map(InboxIndexRow.prompt).filter(matches)
+        let withCoFounder = conversations(groups.withCoFounder, in: .inbox)
+        let archive = conversations(groups.archive, in: .archive)
+        return InboxIndex(waiting: waiting + prompts + withCoFounder + archive)
     }
 
     /// Mail he sent that no seat has answered: the plugin's state rule makes mail with his message last wait on its
@@ -338,7 +357,7 @@ final class InboxModel {
     var showDone = false
     /// Which of Archive's conversations the Archive list shows.
     var archiveFilter: InboxArchiveFilter = .all
-    /// The text `/` filters the Mac's index by; empty lists every row.
+    /// The search text. Empty shows the chosen list.
     var filter = ""
     private(set) var busy = false
     /// Counts the sends the plugin took (replies, answers, new messages), so the open conversation scrolls to his

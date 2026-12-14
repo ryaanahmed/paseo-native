@@ -211,6 +211,7 @@ private struct InboxIndexView: View {
                         Text("No response").tag(InboxArchiveFilter.noResponse)
                     }
                     .pickerStyle(.segmented).labelsHidden().fixedSize()
+                    .disabled(!inbox.filter.isEmpty)
                     .help("No response: mail you wrote last that no seat has answered")
                 }
                 TextField("Filter (/)", text: $inbox.filter)
@@ -219,7 +220,9 @@ private struct InboxIndexView: View {
                     .focused($filterFocused)
                     // Return keeps the filter and gives the keys to the rows; Esc clears it.
                     .onSubmit { leaveFilter(clearing: false) }
-                    .onExitCommand { leaveFilter(clearing: true) }
+                    .onExitCommand {
+                        if filterFocused { leaveFilter(clearing: true) }
+                    }
                 Spacer()
                 InboxFilePanelButton()
                 Button { model.inbox.newMessage() } label: {
@@ -269,11 +272,14 @@ private struct InboxIndexView: View {
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: .focusInboxFilter)) { _ in filterFocused = true }
+        .onReceive(NotificationCenter.default.publisher(for: .dismissInboxFilter)) { notification in
+            if notification.object as? AppModel === model { filterFocused = false }
+        }
     }
 
     @ViewBuilder private func listButton(showsDone: Bool, selected: Bool) -> some View {
         let button = Button {
-            if model.inbox.showDone != showsDone { model.performNav(.toggleDone) }
+            model.showInboxList(archive: showsDone)
         } label: {
             Label(showsDone ? "Archive" : "Inbox", systemImage: showsDone ? "archivebox" : "tray")
                 .font(.ui(size: 16, weight: selected ? .medium : .regular))
