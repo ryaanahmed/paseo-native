@@ -32,6 +32,10 @@ struct InboxIndexRowContent: View {
                 }
                 HStack(spacing: 6) {
                     Text(c.seat)
+                    if let progress = c.progressLabel {
+                        Text(verbatim: "·")
+                        Text(verbatim: progress).layoutPriority(1)
+                    }
                     if !c.snippet.isEmpty {
                         Text(verbatim: "·")
                         Text(c.snippet)

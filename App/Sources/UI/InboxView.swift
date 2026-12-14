@@ -418,7 +418,13 @@ private struct InboxConversationView: View {
                 HStack(spacing: 6) {
                     Text(conversation.seat)
                     if let status = model.inboxGroups.seatStatuses[conversation.id] { Text(verbatim: "·"); Text(seatStatusText(status)) }
-                    if conversation.state == .closed { Text(verbatim: "·"); Text("closed") }
+                    if let progress = conversation.progressLabel {
+                        Text(verbatim: "·")
+                        Text(verbatim: progress).layoutPriority(1)
+                    } else if conversation.state == .closed {
+                        Text(verbatim: "·")
+                        Text("closed")
+                    }
                 }
                 .font(.ui(size: 12)).foregroundStyle(Theme.muted)
                 if conversation.isForCoFounderOnly {

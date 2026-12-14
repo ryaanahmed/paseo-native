@@ -122,8 +122,17 @@ public struct InboxConversation: Sendable, Identifiable, Equatable {
     public let createdAt: Date?
     public let updatedAt: Date?
     public let snippet: String
+    /// The card's progress from the plugin, localized before it reaches a view.
+    public var progressLabel: String?
     /// Empty in `list`; filled by `get`.
     public let messages: [InboxMessage]
+
+    private static let progressLabels: [String: String] = [
+        "Answered": String(localized: "Answered", bundle: .module),
+        "Landed · planned": String(localized: "Landed · planned", bundle: .module),
+        "Landed · no change needed": String(localized: "Landed · no change needed", bundle: .module),
+        "Built": String(localized: "Built", bundle: .module),
+    ]
 
     public var isForCoFounderOnly: Bool { to == "hanley" }
     public var isWaitingOnOwner: Bool { state == .waitingOnYou && !isForCoFounderOnly }
@@ -141,6 +150,7 @@ public struct InboxConversation: Sendable, Identifiable, Equatable {
         createdAt = v["createdAt"]?.dateValue
         updatedAt = v["updatedAt"]?.dateValue
         snippet = v["snippet"]?.stringValue ?? ""
+        progressLabel = v["progress"]?.stringValue.flatMap { Self.progressLabels[$0] }
         messages = (v["messages"]?.arrayValue ?? []).compactMap(InboxMessage.init)
     }
 }

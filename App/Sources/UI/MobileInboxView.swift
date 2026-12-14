@@ -172,7 +172,10 @@ struct MobileInboxConversationView: View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 6) {
                 Text(conversation.seat)
-                if conversation.state == .closed {
+                if let progress = conversation.progressLabel {
+                    Text(verbatim: "·")
+                    Text(verbatim: progress).layoutPriority(1)
+                } else if conversation.state == .closed {
                     Text(verbatim: "·")
                     Text("closed")
                 }
