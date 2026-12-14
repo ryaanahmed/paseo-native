@@ -1174,8 +1174,11 @@ private struct InboxMessageView: View {
                         HStack(alignment: .firstTextBaseline, spacing: 10) {
                             Text("\(o.n)").font(.ui(size: Theme.content, weight: .medium))
                                 .foregroundStyle(open ? Theme.accent : Theme.muted).frame(width: 18, alignment: .trailing)
-                            Text(o.text).font(.ui(size: Theme.content)).textSelection(.enabled)
-                                .fixedSize(horizontal: false, vertical: true)
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(o.text).font(.ui(size: Theme.content)).textSelection(.enabled)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                InboxOptionDetails(option: o)
+                            }
                         }
                     }
                 }
@@ -1189,6 +1192,9 @@ private struct InboxMessageView: View {
                 Text(answered.map { String(localized: "Answered \(a): \($0.text)", bundle: AppBuild.resources) }
                      ?? String(localized: "Answered \(a)", bundle: AppBuild.resources))
                     .font(.ui(size: 12, weight: .medium)).foregroundStyle(Theme.accent)
+            }
+            if !message.options.isEmpty && !message.files.isEmpty {
+                Text("Evidence for the whole card").font(.subheadline.weight(.semibold))
             }
             ForEach(message.files, id: \.self) { f in
                 Button { model.openInboxFile(f) } label: {

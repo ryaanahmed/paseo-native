@@ -48,6 +48,15 @@ public enum InboxReceipt: Sendable, Equatable {
 public struct InboxOption: Sendable, Equatable {
     public let n: Int
     public let text: String
+    public let note: String?
+    public let files: [String]
+
+    init(n: Int, text: String, note: String? = nil, files: [String] = []) {
+        self.n = n
+        self.text = text
+        self.note = note
+        self.files = files
+    }
 }
 
 public struct InboxMessage: Sendable, Identifiable, Equatable {
@@ -77,9 +86,11 @@ public struct InboxMessage: Sendable, Identifiable, Equatable {
         text = v["text"]?.stringValue ?? ""
         files = (v["files"]?.arrayValue ?? []).compactMap(\.stringValue)
         delivery = v["delivery"]?.stringValue.flatMap(InboxDelivery.init(rawValue:))
-        options = (v["options"]?.arrayValue ?? []).compactMap { o in
+        options = (v["options"]?.arrayValue ?? []).enumerated().compactMap { index, o in
+            if let text = o.stringValue { return InboxOption(n: index + 1, text: text) }
             guard let n = o["n"]?.doubleValue.flatMap({ Int(exactly: $0) }), let text = o["text"]?.stringValue else { return nil }
-            return InboxOption(n: n, text: text)
+            return InboxOption(n: n, text: text, note: o["note"]?.stringValue,
+                               files: (o["files"]?.arrayValue ?? []).compactMap(\.stringValue))
         }
         recommendation = v["recommendation"]?.stringValue
         answer = v["answer"]?.doubleValue.flatMap { Int(exactly: $0) }

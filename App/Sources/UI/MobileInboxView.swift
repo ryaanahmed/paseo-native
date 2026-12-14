@@ -329,6 +329,9 @@ struct MobileInboxMessageView: View {
                     .font(.footnote)
                     .foregroundStyle(Theme.accent)
             }
+            if !message.options.isEmpty && !message.files.isEmpty {
+                Text("Evidence for the whole card").font(.subheadline.weight(.semibold))
+            }
             ForEach(message.files, id: \.self) { path in
                 Button { model.openInboxFile(path) } label: {
                     Label(path, systemImage: "doc").lineLimit(1).truncationMode(.middle)
@@ -351,6 +354,7 @@ struct MobileInboxMessageView: View {
                 } else {
                     optionLabel(option)
                 }
+                InboxOptionDetails(option: option).padding(.leading, 12)
             }
             if let receipt = message.receipt { InboxReceiptMark(receipt: receipt) }
         }

@@ -102,7 +102,11 @@ actor IndexInboxPlugin: InboxTransport {
             .object(["id": .string(id + "-m-\(i)"), "from": .string(i == 2 ? "ryaan" : "Engine"), "text": .string("Message \(i) of " + id)])
         }
         var last: [String: JSONValue] = ["id": .string(id + "-m-3"), "from": "Engine", "text": .string("Message 3 of " + id)]
-        if card { last["options"] = [["n": 1, "text": "Drop them"], ["n": 2, "text": "Carry them"]] }
+        if card {
+            last["options"] = [["n": 1, "text": "Drop them"],
+                               ["n": 2, "text": "Carry them", "note": "Adds a week.", "files": ["/schedule.md"]]]
+            last["files"] = ["/calendar.md"]
+        }
         rows.append(.object(last))
         return rows
     }
