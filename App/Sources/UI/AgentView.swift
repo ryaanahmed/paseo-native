@@ -712,7 +712,7 @@ struct AgentView: View {
         // Replies and Markdown tool previews that arrive or are mounted are parsed, built and measured
         // off the main actor: the history window's rows, or the rows the mounted window draws. A
         // preview mounted before its preparation lands waits for it rather than parse.
-        .task(id: PrepareKey(revision: displayedTimeline?.revision, window: live ? reading.window : nil)) {
+        .task(id: PrepareKey(revision: displayedTimeline?.revision, mountedRange: live ? mountedRange : nil)) {
             StallRecorder.shared.count(.timelineRevision)
             if let window = reading.historyWindow {
                 // The history holds the whole conversation, so the rows it draws are collected off the
@@ -1137,10 +1137,11 @@ struct QuestionButtonStyle: ButtonStyle {
     }
 }
 
-/// What the reply preparation task runs for: new rows, or another mounted window.
+/// Opening a session replaces the implicit tail with an explicit window over the same items.
+/// Restarting preparation then cancels the work the replacement still sees in flight.
 private struct PrepareKey: Equatable {
     let revision: Int?
-    let window: TimelineWindow?
+    let mountedRange: Range<Int>?
 }
 
 /// What changes the live display items: new rows, the display settings, a turn starting or ending.

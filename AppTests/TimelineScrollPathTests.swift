@@ -74,6 +74,18 @@ import Testing
             defer { fixture.close() }
             let mount = await measure { _ = await fixture.settle { false } }
             print("SCROLLPATH mount \(mount) \(fixture.geometrySummary)")
+            let scroll = try #require(fixture.scroll)
+            let window = try #require(fixture.view.window)
+            print("SCROLLPATH window=\(fixture.view.bounds.size) scale=\(window.backingScaleFactor) "
+                  + "clip=\(scroll.contentView.bounds.size) legacy=\(scroll.scrollerStyle == .legacy)")
+
+            // An append can prepare rows missed on open. Check before it gets that chance.
+            let items = fixture.display.mounted(fixture.reading.window)
+            let rows = ToolPreviewWindow(items: items, expanded: fixture.reading.expanded,
+                                         fullDetail: true, autoExpandReasoning: false).rowsDrawn()
+            let missing = fixture.display.renders.pending(rows, streaming: timeline.rows.last?.id, whole: true)
+            #expect(missing.isEmpty, "\(missing.count) rows still cold after opening")
+
             // What the clip view reads at the bottom: it reaches under the composer.
             let bottom = fixture.distanceFromBottom
             var seq = timeline.rows.count
