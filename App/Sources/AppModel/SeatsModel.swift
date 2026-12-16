@@ -323,12 +323,12 @@ enum SeatsPage {
         }
     }
 
-    /// The seat's open conversations waiting on the owner or the seat.
+    /// The owner's unanswered questions and the conversations waiting on the seat.
     static func mail(seat: String, conversations: [InboxConversation]) -> SeatMail {
         var mail = SeatMail()
         for c in conversations where c.seat == seat {
             switch c.state {
-            case .waitingOnYou where c.isWaitingOnOwner: mail.waitingOnYou.append(c)
+            case .waitingOnYou where c.needsAnswer: mail.waitingOnYou.append(c)
             case .waitingOnSeat: mail.waitingOnSeat.append(c)
             case .waitingOnYou, .closed: break
             }

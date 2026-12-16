@@ -40,8 +40,8 @@ struct InboxGroups: Equatable, Sendable {
     /// The index: these groups in the index's order, filtered, or the Archive list.
     var index = InboxIndex()
 
-    /// The conversations waiting on the owner, excluding session prompts and the mail he kept in the inbox.
-    var waitingCount: Int { waitingOnYou.count(where: \.isWaitingOnOwner) }
+    /// Conversations in the inbox that still need the owner's answer.
+    var waitingCount: Int { waitingOnYou.count(where: \.needsAnswer) }
 
     /// Conversations sort by the plugin's order (newest first); prompts by session title. Mail in `kept` that waits
     /// on its seat stays in the section it was in before his send, instead of going to Archive.
@@ -402,8 +402,8 @@ final class InboxModel {
         awaitingFirstList = false
     }
 
-    /// Conversations waiting on him, for the sidebar row; the same rule as `InboxGroups.waitingCount`.
-    var waitingCount: Int { list.conversations.count(where: \.isWaitingOnOwner) }
+    /// Conversations that still need the owner's answer, for the sidebar badge.
+    var waitingCount: Int { list.conversations.count(where: \.needsAnswer) }
 
     /// The seconds between `list` calls: a quick beat while the inbox is in front, a slow one for the sidebar count.
     static func pollInterval(frontmost: Bool) -> TimeInterval { frontmost ? 4 : 30 }
