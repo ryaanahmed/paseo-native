@@ -102,7 +102,17 @@ actor FakeInboxPlugin: InboxTransport {
             let conversation = try #require(InboxConversation(.object(raw)))
             #expect(conversation.to == (recipient ?? SAInbox.ownerSender))
             #expect(conversation.isForCoFounderOnly == (recipient == Self.coFounderRecipient))
+            #expect(conversation.needsAnswer == (recipient != Self.coFounderRecipient))
         }
+    }
+
+    @Test func anExplicitNeedsAnswerFlagOverridesTheInboxStateInConversationDetails() throws {
+        var raw = try #require(JSONValue.parse(Self.card).objectValue)
+        raw["needsAnswer"] = false
+        let conversation = try #require(InboxConversation(.object(raw)))
+        #expect(conversation.isWaitingOnOwner)
+        #expect(!conversation.needsAnswer)
+        #expect(!conversation.messages.isEmpty)
     }
 
     @Test func decodesHisMessagesWithDeliveryAndAnswer() throws {
@@ -126,6 +136,7 @@ actor FakeInboxPlugin: InboxTransport {
             let v = try JSONValue.parse(#"{"id":"w-1","kind":"mail","subject":"s","seat":"Engine","state":"\#(raw)"}"#)
             let c = try #require(InboxConversation(v))
             #expect(c.state == state)
+            #expect(c.needsAnswer == (state == .waitingOnYou))
             #expect(c.kind == .mail)
             #expect(c.messages.isEmpty)
         }
@@ -297,6 +308,38 @@ actor FakeInboxPlugin: InboxTransport {
         #expect(groups.waitingCount == 2)
         #expect(groups.waitingOnYou.map(\.id) == ["shared", "legacy"])
         #expect(SeatsPage.mail(seat: "Engine", conversations: conversations).waitingOnYou.map(\.id) == ["shared", "legacy"])
+    }
+
+    @Test func aSeatFollowUpStaysInTheInboxWithoutCountingAsAnUnansweredQuestion() async throws {
+        let question: JSONValue = ["id": "question", "kind": "card", "seat": "Engine", "state": "waiting_on_you",
+                                   "needsAnswer": true, "to": "both"]
+        let sent: JSONValue = ["id": "sent", "seat": "Engine", "state": "waiting_on_seat",
+                               "needsAnswer": false, "updatedAt": "2026-12-03T10:00:00Z"]
+        let followUp: JSONValue = ["id": "sent", "seat": "Engine", "state": "waiting_on_you",
+                                   "needsAnswer": false, "updatedAt": "2026-12-03T11:00:00Z"]
+        let otherSent: JSONValue = ["id": "other-sent", "seat": "Engine", "state": "waiting_on_seat",
+                                    "needsAnswer": false]
+        let plugin = FakeInboxPlugin(["list": ["conversations": .array([sent, question, otherSent])]])
+        let client = InboxClient(transport: plugin)
+        let inbox = Self.makeInbox()
+        await inbox.refresh(target: "host", client: client)
+        let previous = inbox.list
+        let sentAt = try #require(previous.conversations.first?.updatedAt)
+
+        await plugin.set("list", ["conversations": .array([followUp, question, otherSent])])
+        await inbox.refresh(target: "host", client: client)
+
+        let groups = Self.groups(inbox)
+        #expect(groups.waitingCount == 1)
+        #expect(inbox.waitingCount == 1)
+        #expect(groups.waitingOnYou.map(\.id) == ["sent", "question"])
+        #expect(InboxIndex.make(groups, done: false, filter: "").rows.first { $0.id == "c:sent" }?.waitingOnYou == true)
+        #expect(InboxModel.newlyWaiting(inbox.list, since: previous).map(\.id) == ["sent"])
+        #expect(InboxModel.stillKept(["sent": sentAt], in: inbox.list).isEmpty)
+
+        let mail = SeatsPage.mail(seat: "Engine", conversations: inbox.list.conversations)
+        #expect(mail.waitingOnYou.map(\.id) == ["question"])
+        #expect(mail.waitingOnSeat.map(\.id) == ["other-sent"])
     }
 
     @Test func anOpenConversationFollowsAddresseeChanges() async {

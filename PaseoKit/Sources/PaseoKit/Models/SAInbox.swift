@@ -119,6 +119,8 @@ public struct InboxConversation: Sendable, Identifiable, Equatable {
     public let seatAgentId: String?
     public let state: State
     public let to: String
+    /// Whether the conversation has an unanswered question for the owner.
+    public let needsAnswer: Bool
     public let createdAt: Date?
     public let updatedAt: Date?
     public let snippet: String
@@ -134,7 +136,9 @@ public struct InboxConversation: Sendable, Identifiable, Equatable {
         "Built": String(localized: "Built", bundle: .module),
     ]
 
-    public var isForCoFounderOnly: Bool { to == "hanley" }
+    private static let coFounderRecipient = "hanley"
+
+    public var isForCoFounderOnly: Bool { to == Self.coFounderRecipient }
     public var isWaitingOnOwner: Bool { state == .waitingOnYou && !isForCoFounderOnly }
 
     public init?(_ v: JSONValue) {
@@ -142,7 +146,10 @@ public struct InboxConversation: Sendable, Identifiable, Equatable {
               let state = v["state"]?.stringValue.flatMap(State.init(rawValue:)) else { return nil }
         self.id = id
         self.state = state
-        to = v["to"]?.stringValue ?? SAInbox.ownerSender
+        let recipient = v["to"]?.stringValue ?? SAInbox.ownerSender
+        to = recipient
+        // Older plugins only report the inbox state and recipient.
+        needsAnswer = v["needsAnswer"]?.boolValue ?? (state == .waitingOnYou && recipient != Self.coFounderRecipient)
         kind = v["kind"]?.stringValue.flatMap(Kind.init(rawValue:)) ?? .mail
         subject = v["subject"]?.stringValue ?? ""
         seat = v["seat"]?.stringValue ?? ""
