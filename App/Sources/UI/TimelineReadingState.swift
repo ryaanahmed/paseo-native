@@ -189,9 +189,12 @@ struct TimelineHold: Equatable {
     let reason: Reason
 }
 
-/// Mounted rows report positions relative to the viewport. Reading offsets and
-/// SwiftUI's estimated content height can change as new rows are measured.
+/// The extent locates even an unmounted row. Visible rows also report their painted frames,
+/// so the reader can return to the same line inside a control with no prepared measurement.
 @MainActor final class TimelineViewport {
+    var extent: TimelineExtent?
+    var columnTop: CGFloat = 0
+
     private(set) var frames: [String: CGRect] = [:]
     /// Each mounted row's top in the scroll content, which a scroll does not change. With the row's
     /// frame it gives the offset when the geometry callback's offset is a pass behind.
@@ -267,11 +270,23 @@ struct TimelineHold: Equatable {
         departedTops[id] = nil
     }
 
+    /// Locate the top row in the same coordinate system that chooses the visible slice.
+    /// Once it has a frame, preserve its painted top across a change of neighbours.
+    var windowAnchor: TimelineReadingAnchor? {
+        guard let extent, height > 0 else { return nil }
+        let start = offset - columnTop
+        guard let row = extent.visible(in: start..<(start + height)).first else { return nil }
+        return TimelineReadingAnchor(id: row.id, top: row.top - start)
+    }
+
     /// The mounted row nearest the top of the viewport, computed when asked.
     var anchor: TimelineReadingAnchor? {
         #if DEBUG
         anchorComputations += 1
         #endif
+        if let anchor = windowAnchor {
+            return TimelineReadingAnchor(id: anchor.id, top: frames[anchor.id]?.minY ?? anchor.top)
+        }
         var best: (id: String, top: CGFloat)?
         for (id, frame) in frames where frame.maxY > 0 && frame.minY < height {
             if best == nil || frame.minY < best!.top { best = (id, frame.minY) }
@@ -356,6 +371,7 @@ struct TimelineHold: Equatable {
     /// The mounted window was replaced by one that shares no row with it: the recorded frames and
     /// the anchor they gave belong to rows that are gone.
     func reset() {
+        extent = nil
         frames.removeAll()
         documentTops.removeAll()
         departedFrames.removeAll()

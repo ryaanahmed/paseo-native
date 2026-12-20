@@ -86,7 +86,7 @@ struct ToolPreviewWindow: Sendable {
 
     /// Whether the timeline draws this tool group's previews: the reader's choice, or by default in full
     /// detail, or for a group of only thoughts while thoughts expand by themselves.
-    private func isExpanded(_ rows: [TimelineRow]) -> Bool {
+    func isExpanded(_ rows: [TimelineRow]) -> Bool {
         guard let first = rows.first else { return false }
         let onlyThoughts = rows.allSatisfy { if case .reasoning = $0.item { true } else { false } }
         return expanded["tools-" + first.id] ?? (fullDetail || (autoExpandReasoning && onlyThoughts))

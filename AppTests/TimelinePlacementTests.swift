@@ -6,6 +6,26 @@ import Testing
 /// A fixed-height stand-in for each row and for the composer isolates lazy placement from text measurement.
 /// The scroller, follow policy, scroll targets and composer size counter are the session's own.
 @Suite(.serialized) @MainActor struct TimelinePlacementTests {
+    @Test func visibleRowsAndLandingShareTheReservedPositions() {
+        let extent = TimelineExtent([PlacementRow(id: "a", height: 709), PlacementRow(id: "b", height: 1560),
+                                     PlacementRow(id: "c", height: 25)], height: \.height)
+        #expect(extent.height == 2322)
+        #expect(extent.visible(in: 709..<723).isEmpty)
+        #expect(extent.visible(in: 708..<724).map(\.id) == ["a", "b"])
+        #expect(extent.visible(in: 2322..<3000).isEmpty)
+
+        let viewport = TimelineViewport()
+        viewport.extent = extent
+        viewport.columnTop = 16
+        viewport.height = 500
+        viewport.offset = 800
+        #expect(viewport.windowAnchor == TimelineReadingAnchor(id: "b", top: -61))
+        var landing = TimelineLanding(top: 16)
+        let target = extent.row("b").map { viewport.columnTop + $0.top }
+        let first = landing.step(.init(offset: 0, contentHeight: 2354, viewport: 500, minY: nil, reservedTop: target))
+        #expect(first.action == .scroll(723))
+    }
+
     @Test func wheelSettlesWithFiveFixedRows() async throws {
         let model = PlacementTimeline()
         let frame = NSRect(x: 0, y: 0, width: 904, height: 885)
@@ -41,7 +61,7 @@ import Testing
         let scroll = try #require(InboxConversationTests.scrollViews(in: view).first)
 
         // The five rows, the two end markers and the six gaps total 5,414 points. After the
-        // initial jump nothing changes that height, even as the lazy stack revises its estimate.
+        // initial jump the height must stay fixed as rows enter and leave the viewport.
         await step("load") {
             model.rows = [
                 PlacementRow(id: "prompt", height: 709),
@@ -54,6 +74,9 @@ import Testing
         }
         for _ in 0..<30 { await step("settle") }
         try #require(TimelineFollowCounters.geometry.viewport == 709)
+        try #require(TimelineFollowCounters.geometry.height == 5414)
+        try #require(model.viewport.extent?.height == 5382)
+        model.checking = true
         peak = 0
 
         // Scroll away and back across the tall reply with both trackpad phases and plain wheel steps.
@@ -75,7 +98,10 @@ import Testing
         }
 
         // An ordinary row transition asked for 135 sizes. Allow several transitions in one step.
+        print("PLACEMENT wheel peak=\(peak)")
         #expect(peak <= 1024)
+        #expect(model.unexpectedHeight == nil)
+        #expect(model.seen == Set(model.rows.map(\.id)))
         watchdog.expectNoStall()
     }
 }
@@ -90,6 +116,9 @@ private struct PlacementRow: Identifiable {
     var jumps = 0
     var following = true
     @ObservationIgnored var estimates: [CGFloat] = []
+    @ObservationIgnored var checking = false
+    @ObservationIgnored var seen: Set<String> = []
+    @ObservationIgnored var unexpectedHeight: CGFloat?
     let viewport = TimelineViewport()
 }
 
@@ -102,15 +131,17 @@ private struct PlacementColumn: View {
         VStack(spacing: 0) {
             TimelineScroller(initialPosition: ScrollPosition(idType: String.self, edge: .bottom), requests: requests,
                              viewport: model.viewport, mountedRange: model.rows.indices) {
-                LazyVStack(alignment: .leading, spacing: 14) {
+                VStack(alignment: .leading, spacing: TimelineExtent.spacing) {
                     Color.clear.frame(height: 2)
-                    ForEach(model.rows) { item in
+                    TimelineColumn(extent: TimelineExtent(model.rows, height: \.height), viewportHeight: 709, viewport: model.viewport) { item in
                         Color.gray.frame(height: item.height).modifier(ReadingColumn())
+                            .onAppear { model.seen.insert(item.id) }
                     }
                     Color.clear.frame(height: 2).id(TimelineScroller<EmptyView>.bottomID)
                 }
                 .frame(minHeight: 709, alignment: .bottom)
                 .scrollTargetLayout()
+                .coordinateSpace(.named(LightboxGallery.coordinateSpace))
             }
             .defaultScrollAnchor(.bottom, for: .initialOffset)
             .defaultScrollAnchor(.bottom, for: .alignment)
@@ -118,6 +149,7 @@ private struct PlacementColumn: View {
                 // Sample before duplicate values are coalesced. No view observes this test counter.
                 let height = geometry.contentSize.height
                 MainActor.assumeIsolated {
+                    if model.checking && height != 5414 { model.unexpectedHeight = height }
                     if model.estimates.count < 32 { model.estimates.append(height) }
                 }
                 return height

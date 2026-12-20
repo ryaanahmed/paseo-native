@@ -547,6 +547,8 @@ enum ReplyDocumentBuilder {
     /// The text is a tool preview's, laid out in a tool group's column rather than the reply column.
     var measuresToolPreview = false
 
+    func height(at width: CGFloat) -> CGFloat? { sizes[width]?.height }
+
     func size(of text: NSAttributedString, width: CGFloat) -> CGSize? {
         text === self.text ? sizes[width] : nil
     }

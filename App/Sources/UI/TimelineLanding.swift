@@ -1,6 +1,6 @@
 import CoreGraphics
 
-/// Brings a row to a distance from the top of the viewport after an id scroll, one 16 ms tick at a
+/// Brings a row to a distance from the top of the viewport, one 16 ms tick at a
 /// time. A pure step function: the scroller feeds it what the viewport recorded and performs the
 /// action it returns, so the rule is tested without a window.
 ///
@@ -11,15 +11,8 @@ import CoreGraphics
 /// that trusted either scrolled to the end of the list, or walked the list to its bottom by the
 /// same distance on every tick.
 ///
-/// An id scroll on a freshly mounted lazy stack can land dozens of items from its target, and asking
-/// again lands in the same place. When the target still has no frame after the id scroll was asked
-/// for again, and the rows on screen give an estimate of where it lies, the landing walks toward it:
-/// a first step of all but one viewport of the estimate when that is more than two viewports, then
-/// one viewport per tick. A jump to an older row from the document end uses the full estimate,
-/// because the still-short layout can already underestimate the distance. A leap that reaches a
-/// document edge can use the revised layout for one step back toward the target. The landing corrects from the
-/// target's frame once it has one. The id scroll is asked for again first because a wheel scroll whose phase
-/// is still open can replace it outright, and then asking again lands it.
+/// The mounted extent locates a target before its view exists. Once it appears the actual frame
+/// handles any difference between a control's natural height and its reserved scroll distance.
 struct TimelineLanding: Equatable {
     /// Where a jump puts its target's top, in points below the top of the viewport.
     static let inset: CGFloat = 16
@@ -35,6 +28,8 @@ struct TimelineLanding: Equatable {
         var contentHeight: CGFloat
         var viewport: CGFloat
         var minY: CGFloat?
+        /// Document coordinate reserved for the target, including the column's top margin.
+        var reservedTop: CGFloat? = nil
         /// Where the target's top lies from the top of the viewport, estimated from the rows on
         /// screen (negative above); nil when that is unknown. Read only when `minY` is nil.
         var targetAway: CGFloat? = nil
@@ -136,6 +131,17 @@ struct TimelineLanding: Equatable {
                 forget = stale
                 minY = nil
             }
+        }
+
+        // Position a virtual row directly. A stale frame never overrides the reservation.
+        if minY == nil, let reserved = seen.reservedTop {
+            let last = max(0, seen.contentHeight - seen.viewport)
+            let target = min(last, max(0, reserved - (seen.targetTop ?? top)))
+            guard abs(target - seen.offset) > 1, reissues < Self.maxReissues else {
+                return Step(action: .wait, rejected: rejected, forget: forget)
+            }
+            reissues += 1
+            return Step(action: .scroll(target), rejected: rejected, forget: forget)
         }
 
         // 2. Missing for two ticks in a row: issue the id scroll again. Missing for two more after

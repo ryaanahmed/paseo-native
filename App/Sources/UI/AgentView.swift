@@ -16,8 +16,6 @@ struct AgentView: View {
     @State private var toolDetailID: String?
     @State private var lightboxGallery: LightboxGallery
     @State private var atBottom = true
-    /// 聊天区可视高度（去掉工具栏等安全区）：内容至少撑满它，见下面 frame(minHeight:)
-    @State private var viewportHeight: CGFloat = 0
     @State private var finding = false
     @State private var findQuery = ""
     @State private var matchIndex = 0
@@ -68,8 +66,7 @@ struct AgentView: View {
             _pendingHold = State(initialValue: TimelineHold(anchor: anchor, reason: .restore))
         } else {
             // A live position restores the way a far jump lands: the session opens at latest, then
-            // the window is replaced around the anchor. An id scroll on a freshly mounted stack
-            // lands several items from its target, and asking again lands in the same place.
+            // the window is replaced around the anchor once the first layout has settled.
             initialScrollPosition = ScrollPosition(idType: String.self, edge: .bottom)
             _restoreAnchor = State(initialValue: anchor)
         }
@@ -506,9 +503,12 @@ struct AgentView: View {
         let mountedRange = live ? displayCache.mountedRange : items.indices
         // The mounted items go to the recorder as they are; it counts their tool previews only if it
         // writes a stall line. Reading the expansion choices makes this body run again on a toggle.
+        let previews = toolPreviews(items)
+        let heights = shownDisplay.heights
+        let generation = shownDisplay.generation
         StallRecorder.shared.noteTimeline(session: agentId, displayItems: itemCount,
                                          mountedRange: mountedRange, followingBottom: atBottom,
-                                         tools: toolPreviews(items))
+                                         tools: previews)
         let attached = live && reading.window.attached
         let reader = env?.fileReader
         let detail = TimelineDetail(rawValue: timelineDetail) ?? .collapseTurns
@@ -517,76 +517,84 @@ struct AgentView: View {
             following: $atBottom, followEnabled: followEnabled, bottomJumps: bottomJumps,
             revision: displayedTimeline?.revision, latestID: items.last?.id, pendingHold: $pendingHold, keyScrolls: keyScrolls,
             keyScrolled: scheduleEdgeCheck)
-        return VStack(spacing: 0) {
+        return GeometryReader { container in
+            // The proposal excludes the composer already. Subtracting its inset again shortens the column.
+            let viewportHeight = container.size.height
+            let extent = heights.mounted(previews, generation: generation, range: mountedRange,
+                                         width: container.size.width, renders: displayCache.renders)
             TimelineScroller(initialPosition: initialScrollPosition, requests: scrollRequests, viewport: viewport,
                              mountedRange: mountedRange) {
-                LazyVStack(alignment: .leading, spacing: 14) {
-                    // The scroll target layout must start at (0, 0) and span the full width: SwiftUI resolves scroll
-                    // targets from its left / bottom edge, so an outer padding of 16 showed up as a sideways offset of 16
-                    // (column hugging the left edge) and a bottom 16 short. The reading column is applied per row instead,
-                    // and these 2pt spacers plus the 14pt row spacing give the 16pt top and bottom margins.
+                VStack(alignment: .leading, spacing: TimelineExtent.spacing) {
+                    // Each two-point spacer and the adjacent gap make a 16-point margin.
                     Color.clear.frame(height: 2)
                     Group {
-                    if let parentId = agent?.parentAgentId { parentBanner(parentId) }
-                    if let e = host.timelines.loadError(agentId) {
-                        HStack {
-                            Banner(level: "error", message: e)
-                            Button("重试") { host.retryTimeline(agentId) }.buttonStyle(.bordered)
+                        if let parentId = agent?.parentAgentId { parentBanner(parentId) }
+                        if let e = host.timelines.loadError(agentId) {
+                            HStack {
+                                Banner(level: "error", message: e)
+                                Button("重试") { host.retryTimeline(agentId) }.buttonStyle(.bordered)
+                            }
+                        }
+                        if timeline?.isLoaded == true, timeline?.rows.isEmpty == true, agent?.status != .running {
+                            ContentUnavailableView("还没有消息", systemImage: "bubble.left", description: Text("在下面输入要做的事"))
+                                .frame(maxWidth: .infinity).padding(.top, 60)
+                        }
+                        if live, mountedRange.lowerBound > 0 || timeline?.hasOlder == true {
+                            if loadingOlder && mountedRange.lowerBound == 0 { ProgressView().frame(maxWidth: .infinity) }
+                            else { Button("加载更早") { extendFromButton(earlier: true) }.frame(maxWidth: .infinity) }
+                        }
+                        if let window = reading.historyWindow {
+                            HistoryWindowTop(source: searchSource, window: window, show: { showMessage($0) },
+                                             returnToLatest: returnToLatest)
                         }
                     }
-                    if timeline?.isLoaded == true, timeline?.rows.isEmpty == true, agent?.status != .running {
-                        ContentUnavailableView("还没有消息", systemImage: "bubble.left", description: Text("在下面输入要做的事"))
-                            .frame(maxWidth: .infinity).padding(.top, 60)
-                    }
-                    if live, mountedRange.lowerBound > 0 || timeline?.hasOlder == true {
-                        if loadingOlder && mountedRange.lowerBound == 0 { ProgressView().frame(maxWidth: .infinity) }
-                        else { Button("加载更早") { extendFromButton(earlier: true) }.frame(maxWidth: .infinity) }
-                    }
-                    if let window = reading.historyWindow {
-                        HistoryWindowTop(source: searchSource, window: window, show: { showMessage($0) },
-                                         returnToLatest: returnToLatest)
-                    }
-                    ForEach(items) { item in
-                        TimelineItemView(item: item)
-                            .modifier(LayoutProbe(label: "item " + item.id))
-                            .padding(4)
-                            .background(item.id == currentMatch ? Theme.dotWarning.opacity(0.18) : .clear, in: RoundedRectangle(cornerRadius: 8))
-                            .onGeometryChange(for: CGRect.self) { $0.frame(in: .scrollView(axis: .vertical)) } action: {
-                                viewport.record($0, for: item.id)
-                            }
-                            .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named(LightboxGallery.coordinateSpace)).minY } action: {
-                                viewport.recordDocumentTop($0, for: item.id)
-                            }
-                            .onAppear { viewport.reappear(item.id) }
-                            .onDisappear { viewport.forget(item.id) }
-                    }
-                    .environment(\.timelineReadingState, reading)
-                    .environment(\.sentImages, host.sentImages)
-                    .environment(\.messageImagesConnected, host.state == .connected)
-                    .environment(\.timelineActions, env?.actions ?? TimelineActions())
-                    .environment(\.hostFileReader, env?.fileReader)
-                    .environment(\.findQuery, finding ? findQuery : "")
-                    .environment(\.agentTitle, env?.agentTitle)
-                    .environment(\.messageSender, env?.messageSender)
-                    .environment(\.foldedCompletions, shownDisplay.foldedCompletions)
-                    .environment(\.peerServers, shownDisplay.peerServers)
-                    .environment(\.timelineRenderCache, displayCache.renders)
-                    if let window = reading.historyWindow {
-                        HistoryWindowBottom(source: searchSource, window: window, show: { showMessage($0, preferLatest: true) })
-                    }
-                    // A window stopped short of the newest item: new output is not mounted until the
-                    // reader asks for it or returns to latest.
-                    if live, !attached {
-                        HStack {
-                            if mountedRange.upperBound < itemCount { Button("加载更多") { extendFromButton(earlier: false) } }
-                            Spacer()
-                            Button("返回最新消息") { returnToLatest() }
+                    .modifier(ReadingColumn())
+                    if !items.isEmpty {
+                        TimelineColumn(extent: extent, viewportHeight: viewportHeight, viewport: viewport) { slot in
+                            let item = items[slot.index]
+                            TimelineItemView(item: item)
+                                .modifier(LayoutProbe(label: "item " + item.id))
+                                .padding(4)
+                                .background(item.id == currentMatch ? Theme.dotWarning.opacity(0.18) : .clear, in: RoundedRectangle(cornerRadius: 8))
+                                .onGeometryChange(for: CGRect.self) { $0.frame(in: .scrollView(axis: .vertical)) } action: {
+                                    viewport.record($0, for: item.id)
+                                }
+                                .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named(LightboxGallery.coordinateSpace)).minY } action: {
+                                    viewport.recordDocumentTop($0, for: item.id)
+                                }
+                                .modifier(ReadingColumn())
+                                .onAppear { viewport.reappear(item.id) }
+                                .onDisappear { viewport.forget(item.id) }
                         }
+                        .environment(\.timelineReadingState, reading)
+                        .environment(\.sentImages, host.sentImages)
+                        .environment(\.messageImagesConnected, host.state == .connected)
+                        .environment(\.timelineActions, env?.actions ?? TimelineActions())
+                        .environment(\.hostFileReader, env?.fileReader)
+                        .environment(\.findQuery, finding ? findQuery : "")
+                        .environment(\.agentTitle, env?.agentTitle)
+                        .environment(\.messageSender, env?.messageSender)
+                        .environment(\.foldedCompletions, shownDisplay.foldedCompletions)
+                        .environment(\.peerServers, shownDisplay.peerServers)
+                        .environment(\.timelineRenderCache, displayCache.renders)
                     }
-                    if attached, let agent {
-                        ForEach(agent.pendingPermissions) { PermissionCard(host: host, agentId: agentId, request: $0) }
-                        TurnFooter(agent: agent)
-                    }
+                    Group {
+                        if let window = reading.historyWindow {
+                            HistoryWindowBottom(source: searchSource, window: window, show: { showMessage($0, preferLatest: true) })
+                        }
+                        // A window stopped short of the newest item: new output is not mounted until the
+                        // reader asks for it or returns to latest.
+                        if live, !attached {
+                            HStack {
+                                if mountedRange.upperBound < itemCount { Button("加载更多") { extendFromButton(earlier: false) } }
+                                Spacer()
+                                Button("返回最新消息") { returnToLatest() }
+                            }
+                        }
+                        if attached, let agent {
+                            ForEach(agent.pendingPermissions) { PermissionCard(host: host, agentId: agentId, request: $0) }
+                            TurnFooter(agent: agent)
+                        }
                     }
                     .modifier(ReadingColumn())
                     Color.clear.frame(height: 2).id(Self.bottomID)
@@ -628,18 +636,10 @@ struct AgentView: View {
             } message: { Text(actionError ?? "") }
             .defaultScrollAnchor(.bottom, for: .initialOffset)
             .defaultScrollAnchor(.bottom, for: .alignment)
-            // Sending a message always jumps to it. Not animated: an animated scroll across a long lazy
-            // stack lays out rows it has never measured on every frame and lands on a stale estimate.
+            // A send returns to the tail in one jump, even while reading an older window.
             .onChange(of: lastUserMessageId) { old, new in
                 guard old != nil, new != nil else { return }
                 returnToLatest()
-            }
-            // 可视高度：布局给滚动区的尺寸本身已不含工具栏和底部输入框，直接用，不再扣边距。
-            // 不能用 onScrollGeometryChange 的 containerSize − contentInsets：内容不满一屏时 SwiftUI 为贴底把上方空白算进
-            // 顶部内边距，和这里的 minHeight 互相影响会来回跳。
-            // Written only when it moved by more than a point, so sub-point layout noise does not re-run this body.
-            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
-                if abs(height - viewportHeight) > 1 { viewportHeight = height; StallRecorder.shared.count(.viewportHeight, height) }
             }
             .onScrollPhaseChange { old, phase in
                 if phase == .interacting {
@@ -666,6 +666,7 @@ struct AgentView: View {
                     let generation = SessionSwitchTrace.generation(for: agentId)
                     DispatchQueue.main.async { SessionSwitchTrace.mark(agentId, "layoutYield", generation: generation) }
                 }
+                if abs(viewport.height - geometry.viewport) > 1 { StallRecorder.shared.count(.viewportHeight, geometry.viewport) }
                 viewport.offset = geometry.offset
                 viewport.height = geometry.viewport
                 viewport.contentHeight = geometry.height
@@ -673,41 +674,41 @@ struct AgentView: View {
             .overlay {
                 if host.timelines.isLoading(agentId) && (timeline?.rows.isEmpty ?? true) { ProgressView() }
             }
-            // The composer floats over the timeline (inset, not a row below it): the chips row above the input box
-            // (用这句, +N −M, 子代理) is transparent, and text scrolls on behind it instead of being cut off above it.
-            .safeAreaInset(edge: .bottom, spacing: 0) {
-                VStack(spacing: 0) {
-                    connectionBanner
-                    archivedWorkspaceBanner
-                    if agent?.archivedAt != nil {
-                        HStack(spacing: 12) {
-                            Text("这个会话已归档").foregroundStyle(Theme.muted)
-                            Button("取消归档") { Task { try? await host.unarchive(agentId) } }.buttonStyle(.bordered)
-                        }
-                        .padding()
-                    } else {
-                        ComposerView(host: host, agentId: agentId, workspace: workspace).equatable()
+        }
+        // The composer floats over the timeline (inset, not a row below it): the chips row above the input box
+        // (用这句, +N −M, 子代理) is transparent, and text scrolls on behind it instead of being cut off above it.
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            VStack(spacing: 0) {
+                connectionBanner
+                archivedWorkspaceBanner
+                if agent?.archivedAt != nil {
+                    HStack(spacing: 12) {
+                        Text("这个会话已归档").foregroundStyle(Theme.muted)
+                        Button("取消归档") { Task { try? await host.unarchive(agentId) } }.buttonStyle(.bordered)
                     }
+                    .padding()
+                } else {
+                    ComposerView(host: host, agentId: agentId, workspace: workspace).equatable()
                 }
-                // The stacks above ask the composer's size many times in one layout; it lays out once per width.
-                .composerSizeBoundary()
-                #if os(macOS)
-                // Pin the chip above the inset so follow changes leave the scroll viewport the same size.
-                .overlay(alignment: .top) {
-                    ZStack {
-                        if agent?.archivedAt == nil, !atBottom || reading.historyWindow != nil {
-                            ReturnToBottomChip(requests: bottomRequests)
-                                .frame(maxWidth: Theme.chatMaxWidth, alignment: .trailing)
-                                .padding(.horizontal, 16)
-                                .padding(.bottom, 4)
-                        }
-                    }
-                    .alignmentGuide(.top) { $0[.bottom] }
-                }
-                #else
-                .environment(\.scrollToBottom, atBottom && reading.historyWindow == nil ? nil : bottomRequests)
-                #endif
             }
+            // The stacks above ask the composer's size many times in one layout; it lays out once per width.
+            .composerSizeBoundary()
+            #if os(macOS)
+            // Pin the chip above the inset so follow changes leave the scroll viewport the same size.
+            .overlay(alignment: .top) {
+                ZStack {
+                    if agent?.archivedAt == nil, !atBottom || reading.historyWindow != nil {
+                        ReturnToBottomChip(requests: bottomRequests)
+                            .frame(maxWidth: Theme.chatMaxWidth, alignment: .trailing)
+                            .padding(.horizontal, 16)
+                            .padding(.bottom, 4)
+                    }
+                }
+                .alignmentGuide(.top) { $0[.bottom] }
+            }
+            #else
+            .environment(\.scrollToBottom, atBottom && reading.historyWindow == nil ? nil : bottomRequests)
+            #endif
         }
         // Replies and Markdown tool previews that arrive or are mounted are parsed, built and measured
         // off the main actor: the history window's rows, or the rows the mounted window draws. A
