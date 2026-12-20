@@ -32,6 +32,13 @@ import SwiftUI
         private(set) lazy var toolText = ToolTextCache()
         private var documentCaches: [Int: ReplyDocumentCache] = [:]
         private var sizeCaches: [Int: ReplyTextSizes] = [:]
+        /// The prepared document covers every block of this revision, including inline tables.
+        fileprivate var measuredReplyRevision: Int?
+        fileprivate func replyHeight(width: CGFloat) -> CGFloat? {
+            guard measuredReplyRevision == revision else { return nil }
+            return sizeCaches[0]?.height(at: width)
+        }
+
         fileprivate weak var cache: TimelineRenderCache?
         /// Whether this entry's text is a tool preview's, laid out at the tool preview width.
         private let toolPreview: Bool
@@ -89,6 +96,12 @@ import SwiftUI
     }
 
     var count: Int { entries.count }
+
+    /// Only a single continuous text section measures the whole reply. Media has its own layout.
+    func replyHeight(_ row: TimelineRow, width: CGFloat) -> CGFloat? {
+        guard let entry = entries[Key(rowID: row.id, slot: 0)], entry.revision == row.revision else { return nil }
+        return entry.replyHeight(width: width)
+    }
 
     /// The entry for a row's slot, made when missing. Reading it marks it used.
     func entry(_ key: Key, revision: Int) -> Entry {
@@ -280,6 +293,9 @@ import SwiftUI
                 entry.documents(section: section.id).install(section.document, blocks: section.blocks, palette: palette)
                 if let width = reply.width, let size = section.size {
                     entry.sizes(section: section.id).store(size, of: section.document.text, width: width)
+                    if section.id == 0, section.blocks.count == reply.blocks.count {
+                        entry.measuredReplyRevision = reply.pending.revision
+                    }
                 }
             }
         }

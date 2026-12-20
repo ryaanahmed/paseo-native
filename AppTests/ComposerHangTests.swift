@@ -75,6 +75,7 @@ import Testing
         print("HANG \(setup) scrollers \(InboxConversationTests.scrollViews(in: window.chrome.hosting).map { "\(Int($0.bounds.width))x\(Int($0.bounds.height)) \($0.scrollerStyle == .legacy ? "legacy" : "overlay")" })")
         print("HANG \(setup) window=\(window.chrome.hosting.bounds.size) scale=\(window.chrome.window.backingScaleFactor)")
         print("HANG \(setup) start viewport=\(TimelineFollowCounters.geometry) display=\(model.sessionDisplayCaches.cache(for: ref).list().count)")
+        #expect(TimelineFollowCounters.geometry.height >= TimelineFollowCounters.geometry.viewport - 1)
         window.steps = []
 
         // Write a message line by line past the composer's twelve-line cap.

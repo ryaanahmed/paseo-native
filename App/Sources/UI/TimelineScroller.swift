@@ -82,7 +82,7 @@ struct TimelineScroller<Content: View>: View {
             .scrollPosition($position)
             .onChange(of: position) { StallRecorder.shared.count(.scrollPosition) }
             .modifier(TimelineBottomFollow(following: requests.$following, position: $position,
-                                           enabled: requests.followEnabled, bottomID: Self.bottomID,
+                                           enabled: requests.followEnabled,
                                            jumps: requests.bottomJumps, revision: requests.revision, clip: clip,
                                            latest: latest))
             .task(id: requests.pendingHold) {
@@ -124,15 +124,14 @@ extension TimelineScroller {
         viewport.isItemVisible(id, in: clip.visibleDocumentY)
     }
 
-    /// Brings `anchor`'s row to its distance from the top: one id scroll, then the corrections
+    /// Brings `anchor`'s row to its distance from the top with the bounded corrections
     /// `TimelineLanding` decides, one per 16 ms tick, at most `TimelineLanding.maxTicks` ticks.
     /// false when the task was cancelled before the landing finished.
     private func land(_ anchor: TimelineReadingAnchor, latest: Bool = false,
                       canScroll: @MainActor () -> Bool) async -> Bool {
         guard canScroll() else { return false }
-        let alignment: UnitPoint = latest ? .bottom : .top
-        countScroll("land \(anchor.id)")
-        position.scrollTo(id: anchor.id, anchor: alignment)
+        // Wait for the new slice's origin before issuing a point scroll. Its target can be well
+        // outside the visible rows, where no SwiftUI scroll target exists.
         var landing = TimelineLanding(top: anchor.top, landingLatest: latest)
         var visible = false
         var previousClip: TimelineLanding.ClipPosition?
@@ -143,7 +142,7 @@ extension TimelineScroller {
             guard canScroll() else { return false }
 
             // A native scroll can move the clip without a SwiftUI phase. A point correction
-            // gives us an expected offset. An ID request can still move as its row is laid out.
+            // gives us an expected offset so the landing can give way to the reader.
             let currentClip = clip.landingPosition
             if let pointTarget, let previousClip, let currentClip,
                currentClip.movedOutsideLanding(from: previousClip, toward: pointTarget, following: latest) {
@@ -182,10 +181,15 @@ extension TimelineScroller {
                 #endif
                 offset = documentTop - minY
             }
+            let reservation = viewport.extent?.row(anchor.id)
+            let reservedTop = reservation.map { viewport.columnTop + $0.top }
+            let targetHeight = frame?.height ?? reservation?.height
             let step = landing.step(TimelineLanding.Observation(
                 offset: offset, contentHeight: viewport.contentHeight, viewport: viewport.height, minY: minY,
-                targetAway: minY == nil ? viewport.estimatedTop(of: anchor.id, in: mountedRange, landingLatest: latest) : nil,
-                targetTop: latest ? frame.map { viewport.height - $0.height - anchor.top } : nil))
+                reservedTop: reservedTop,
+                targetAway: minY == nil && reservation == nil
+                    ? viewport.estimatedTop(of: anchor.id, in: mountedRange, landingLatest: latest) : nil,
+                targetTop: latest ? targetHeight.map { viewport.height - $0 - anchor.top } : nil))
             if step.forget { viewport.forget(anchor.id) }
             #if DEBUG
             if step.rejected {
@@ -201,11 +205,11 @@ extension TimelineScroller {
                     .sorted { $0.value.minY < $1.value.minY }.prefix(3).map { "\($0.key)@\(Int($0.value.minY))" }
                 TimelineFollowCounters.note("land missing \(anchor.id): offset=\(Int(viewport.offset)) height=\(Int(viewport.height)) content=\(Int(viewport.contentHeight)) frames=\(viewport.frames.count) shown=\(shown)")
                 #endif
-                countScroll("land reissue")
                 pointTarget = nil
-                position.scrollTo(id: anchor.id, anchor: alignment)
+                countScroll("land reissue")
+                position.scrollTo(id: anchor.id, anchor: latest ? .bottom : .top)
             case .scroll(let y):
-                countScroll("land \(minY == nil ? "walk" : "correct") minY=\(minY.map { Int($0) } ?? -1) offset=\(Int(offset)) content=\(Int(viewport.contentHeight)) to=\(Int(y))")
+                countScroll("land \(minY == nil ? "locate" : "correct") minY=\(minY.map { Int($0) } ?? -1) offset=\(Int(offset)) content=\(Int(viewport.contentHeight)) to=\(Int(y))")
                 pointTarget = y
                 position.scrollTo(y: y)
             }

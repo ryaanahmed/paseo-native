@@ -120,6 +120,35 @@ import Testing
         #expect(size.height > 100)
     }
 
+    @Test func windowReservesAReplyOnceAtItsRevisionAndWidth() async throws {
+        let renders = TimelineRenderCache()
+        renders.palette = ReplyPalette.current(for: environment)
+        let width = min(600, Theme.chatMaxWidth - 8)
+        renders.replyWidth = width
+        var row = try #require(timeline([Self.reply]).rows.first)
+        let heights = TimelineHeights()
+        func extent(_ cache: TimelineHeights, at width: CGFloat) -> TimelineExtent {
+            let window = ToolPreviewWindow(items: [.row(row, footer: true)], expanded: [:],
+                                           fullDetail: false, autoExpandReasoning: false)
+            return cache.extent(window, width: width + 40, renders: renders)
+        }
+
+        // A late preparation can help a new window without resizing the mounted one.
+        let cold = extent(heights, at: width)
+        await renders.prepare([row], streaming: nil)
+        let measured = try #require(renders.replyHeight(row, width: width))
+        #expect(extent(heights, at: width).rows == cold.rows)
+        let prepared = TimelineHeights()
+        #expect(extent(prepared, at: width).height == measured + 40)
+        #expect(renders.replyHeight(row, width: width / 2) == nil)
+        #expect(extent(prepared, at: width / 2).height == extent(TimelineHeights(), at: width / 2).height)
+
+        // A streamed edit keeps its ID and replaces its reservation.
+        row.item = .assistantMessage(text: "Edited", messageId: nil)
+        #expect(renders.replyHeight(row, width: width) == nil)
+        #expect(extent(heights, at: width).height < cold.height)
+    }
+
     /// Rows a window is about to add are walked whole: eight held replies at their end say nothing
     /// of those before them.
     @Test func pendingWalksEveryRowWhenAsked() async throws {

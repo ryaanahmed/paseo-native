@@ -355,6 +355,8 @@ struct TimelineBottomFollow: ViewModifier {
         TimelineFollowCounters.note(reason)
         #endif
         StallRecorder.shared.programmaticScroll()
+        // The session column reserves its full height before drawing rows. Follow that edge,
+        // including any permission cards after the last row.
         if let bottomID { position.scrollTo(id: bottomID, anchor: .bottom) }
         else { position.scrollTo(edge: .bottom) }
     }

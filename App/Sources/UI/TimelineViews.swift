@@ -265,6 +265,7 @@ extension DisplayItem {
     private(set) var peerServers: [String: String] = [:]
     /// What the session's reply rows computed to draw themselves; lives as long as this cache.
     let renders = TimelineRenderCache()
+    let heights = TimelineHeights()
 
     /// A build or an alignment that walks more rows than this writes a line to the diagnostics log.
     private static let loggedRowWalk = 2_000

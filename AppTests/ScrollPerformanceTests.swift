@@ -411,14 +411,8 @@ import Testing
             let frame = reply.convert(reply.bounds, to: clip)
             return "\(reply.replyStorage.string.prefix(12))…\(reply.replyStorage.string.suffix(16))@\(Int(frame.minY))..\(Int(frame.maxY))"
         }
-        // Measured 4 December 2026: the document stays taller than its content (7,368 points for
-        // the paragraph with no reply view mounted at its end; 674 blank points below the table),
-        // and SwiftUI's own geometry agrees with AppKit's, so the follow check reads the end of a
-        // document whose end is empty. Not caused by the mounted window, which holds two items here.
-        withKnownIssue("the stack's height estimate for one tall reply leaves the document too tall", isIntermittent: true) {
-            #expect(opened && session.visibleReply(marker) != nil && atEnd(),
-                    "\(kind): \(session.geometrySummary) replies=\(replies) log=\(TimelineFollowCounters.log.suffix(12))")
-        }
+        #expect(opened && session.visibleReply(marker) != nil && atEnd(),
+                "\(kind): \(session.geometrySummary) replies=\(replies) log=\(TimelineFollowCounters.log.suffix(12))")
     }
 
     /// An older page lands above the mounted window, which is keyed by its first item: the mounted
