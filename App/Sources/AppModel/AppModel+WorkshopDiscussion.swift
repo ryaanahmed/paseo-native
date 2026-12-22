@@ -33,30 +33,13 @@ struct WorkshopStart: Equatable {
 
     // The registry performs the claim under lock. Never infer authority from session creation.
     func request(resumeImplementation: Bool) -> String {
-        let direction = resumeImplementation ? """
-        Ryaan chose Resume implementation. Record this direction in plan Status. Check the governing
-        contracts and carry approved work through review, submission and verified plan closure.
-        Use close-plan for product plans. Confirm what landed, reconcile remaining obligations and report
-        the result through workspace-inbox. Do not close a plan with unowned work or missing evidence.
-        Preserve independent holds, design and first-path reviews and release rules. Route open design
-        decisions to Ryaan or Hanley through the Inbox. Continue independent work without another go-ahead.
-        If blocked with no runnable work, report the blocker and next move in the Inbox before going idle.
-        """ : """
-        This starts planning only. Leave the plan's status and all holds intact. Do not start
-        implementation, dispatch, submit, release or make hosted changes from this request.
-        Before going idle send Ryaan the current position and recommended next move through
-        workspace-inbox. Reuse the relevant thread or use bin/inbox ask without options for
-        this requested answer. Only use a decision card for a real decision.
-        """
+        let direction = resumeImplementation
+            ? "Resume implementation through verified closure. Preserve independent holds. Report blockers and closure in the Inbox."
+            : "Discussion and planning only. Send Ryaan your opening recommendation via workspace-inbox before going idle."
         return """
-        Start as Karigar for the existing Karkhana plan with ID \(id). Use workspace-orchestration.
-        Read bin/assignment show --id \(id). Only proceed if paused at generation \(generation)
-        with no current holder. Use its exact name and root with bin/assignment register --id \(id)
-        --generation \(generation) --name <name> --plan <root> from this session. Never replace or transfer.
-        If uncertain, check show again. Stop unless this session is the active holder.
-        Read bin/assignment brief --id \(id) and the plan Status. Reconcile outstanding mail,
-        returns and holds. Check the live records before carrying forward historical pauses.
         \(direction)
+        Use workspace-orchestration. Run bin/assignment start --id \(id) --generation \(generation).
+        Stop on failure. Otherwise pick up the plan from its brief. Keep registration details out of updates.
         """
     }
 }
@@ -217,7 +200,7 @@ final class WorkshopDiscussionModel {
             let mode = choice.launchMode(in: host.providers)
             if let mode { config["modeId"] = .string(mode) }
             if let thinking = choice.thinking { config["thinkingOptionId"] = .string(thinking) }
-            let (workspaceId, agentId) = try await host.createWorkspace(source: workspace.source, agentConfig: config)
+            let (workspaceId, agentId) = try await host.createWorkspace(source: workspace.source, title: start?.name, agentConfig: config)
             guard !Task.isCancelled else { return false }
             guard let id = agentId else {
                 throw HostStore.ActionError.rejected(String(localized: "工作区已创建，但会话没有启动", bundle: AppBuild.resources))
