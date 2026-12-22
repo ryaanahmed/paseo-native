@@ -271,6 +271,36 @@
         }
       }
     },
+    "Start Karigar": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "启动 Karigar"
+          }
+        }
+      }
+    },
+    "A new Karigar will claim this plan and open its discussion. Existing holds stay in place.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "新的 Karigar 将接手此计划并打开讨论。现有的暂停条件保持不变。"
+          }
+        }
+      }
+    },
+    "Check session %@ before retrying. Start may have reached it.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请先检查会话 %@ 再重试。启动请求可能已送达。"
+          }
+        }
+      }
+    },
     "Open discussion": {
       "localizations": {
         "zh-Hans": {

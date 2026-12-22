@@ -226,6 +226,9 @@ private struct SeatCards: View {
         if let detail = model.seats.workshop.detail {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 12) {
+                    if let plan = detail.startablePlan {
+                        WorkshopDiscussionButton(target: plan).buttonStyle(.borderedProminent)
+                    }
                     SeatCardView(card: detail.card)
                     ForEach(detail.card.conversations) { conversation in
                         Button { model.openSeatConversation(conversation.id, project: detail.card.id) } label: {

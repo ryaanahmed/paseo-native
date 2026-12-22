@@ -12,6 +12,38 @@ extension AppModel {
     }
 }
 
+/// Only an imported plan awaiting its first registration can start here.
+/// A paused holder needs a handover, even if that session is unreachable.
+struct WorkshopStart: Equatable {
+    let id: String
+    let name: String
+    let root: String
+
+    init?(_ record: SeatRecord) {
+        guard record.assignmentState == "paused", record.generation == 1,
+              record.agentId == nil, record.coordinatorAgentId == nil,
+              let id = record.assignmentId, id.wholeMatch(of: /[a-z][a-z0-9-]{0,79}/) != nil,
+              let root = record.plans.first?.root, !root.isEmpty else { return nil }
+        self.id = id
+        name = record.seat
+        self.root = root
+    }
+
+    // The registry performs the claim under lock. Never infer authority from session creation.
+    var request: String {
+        """
+        Start as Karigar for the existing Workshop plan with ID \(id). Use workspace-orchestration.
+        Read bin/assignment show --id \(id). Only proceed if paused at generation 1 with no holder
+        or previous sessions. Use its exact name and root with bin/assignment register --id \(id)
+        --generation 1 --name <name> --plan <root> from this session. Never replace or transfer.
+        If uncertain, check show again. Stop unless this session is the active holder.
+        Read bin/assignment brief --id \(id) and the plan Status. Reconcile outstanding mail,
+        returns and holds. Confirm ownership and the next step. Continue only previously approved
+        work. Starting a Karigar grants no new implementation, release or hosted approval.
+        """
+    }
+}
+
 @MainActor @Observable
 final class WorkshopDiscussionModel {
     private(set) var host: HostStore?
@@ -20,9 +52,11 @@ final class WorkshopDiscussionModel {
     private(set) var submitted = false
     private(set) var deliveryUncertain = false
     let target: SeatRecord?
+    let start: WorkshopStart?
 
     init(target: SeatRecord? = nil) {
         self.target = target
+        start = target.flatMap(WorkshopStart.init)
         if let provider = target?.provider, let model = target?.model {
             choice = WorkshopModelChoice(provider: provider, model: model, thinking: target?.thinking)
         } else {
@@ -82,7 +116,8 @@ final class WorkshopDiscussionModel {
 
     var canOpen: Bool {
         guard !loading, !creating, !deliveryUncertain, !submitted, host != nil, missing == nil else { return false }
-        guard let target else { return true }
+        guard let target, start == nil else { return true }
+        guard target.assignmentState == "active" || (target.assignmentId == nil && target.seat == "Ustad") else { return false }
         return target.provider != choice.provider || target.model != choice.model || target.thinking != choice.thinking
     }
 
@@ -136,13 +171,37 @@ final class WorkshopDiscussionModel {
         error = nil
         defer { creating = false }
         do {
-            if let target { return try await requestChange(app, target, host) }
+            if let start {
+                // A different device may have started this project while the picker was open.
+                guard let client = app.inboxClient(),
+                      let live = try await client.seatState(seat: start.name).seats.first(where: { $0.assignmentId == start.id }),
+                      WorkshopStart(live) == start, host === app.inboxHost,
+                      app.discussionWorkspace(on: host)?.id == current.id, !Task.isCancelled else {
+                    error = String(localized: "The assignment changed. Refresh Workshop.", bundle: AppBuild.resources)
+                    app.seats.wake.wake()
+                    return false
+                }
+            } else if let target {
+                return try await requestChange(app, target, host)
+            }
+            // Never retry a launch from this sheet after an ambiguous response.
+            if start != nil { deliveryUncertain = true }
             let id = try await host.createAgent(workspace: current, provider: choice.provider, model: choice.model,
                                                 modeId: nil, thinkingOptionId: choice.thinking, prompt: "")
             guard !Task.isCancelled else { return false }
             guard host === app.inboxHost, let agent = host.agent(id), choice.matches(agent, in: current) else {
                 error = String(localized: "Session \(id) was created. Check its host, workspace and model settings before continuing.", bundle: AppBuild.resources)
                 return false
+            }
+            if let start {
+                do {
+                    try await host.send(start.request, to: id, steer: true)
+                } catch {
+                    self.error = String(localized: "Check session \(id) before retrying. Start may have reached it.", bundle: AppBuild.resources)
+                    return false
+                }
+                app.seats.wake.wake()
+                app.inbox.wake.wake()
             }
             app.openSeatSession(AgentRef(serverId: host.id, agentId: id))
             return true

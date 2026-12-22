@@ -787,6 +787,11 @@ extension SeatRun {
 
 /// Only the selected project needs its history and individual attempts.
 struct WorkshopDetail: Equatable {
+    var startablePlan: SeatRecord? {
+        guard let record, WorkshopStart(record) != nil else { return nil }
+        return record
+    }
+
     let record: SeatRecord?
     let modelLabel: String?
     let card: SeatCard

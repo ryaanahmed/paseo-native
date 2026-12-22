@@ -56,6 +56,9 @@ struct MobileSeatsView: View {
     private func project(_ detail: WorkshopDetail) -> some View {
         let card = detail.card
         return List {
+            if let plan = detail.startablePlan {
+                WorkshopDiscussionButton(target: plan).buttonStyle(.borderedProminent)
+            }
             MobileSeatState(card: card)
             ForEach(card.conversations) { conversation in
                 Button { model.openSeatConversation(conversation.id, project: card.id) } label: {

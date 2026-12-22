@@ -11,6 +11,7 @@ struct WorkshopDiscussionButton: View {
             showing = true
         } label: {
             if target == nil { Label("New discussion", systemImage: "bubble.left.and.bubble.right") }
+            else if target?.assignmentState == "paused" { Label("Start Karigar", systemImage: "play.fill") }
             else { Label("Change model", systemImage: "slider.horizontal.3") }
         }
         .sheet(isPresented: $showing) {
@@ -36,7 +37,9 @@ private struct NewDiscussionSheet: View {
             Form {
                 if let target = discussion.target {
                     Text(target.seat).font(.headline)
-                    if discussion.submitted {
+                    if discussion.start != nil {
+                        Text("A new Karigar will claim this plan and open its discussion. Existing holds stay in place.")
+                    } else if discussion.submitted {
                         Text("Request sent. The current model stays active until handover.")
                     } else {
                         Text("The current Karigar will receive this request in the Inbox.")
@@ -60,7 +63,8 @@ private struct NewDiscussionSheet: View {
                 if discussion.creating { ProgressView() }
             }
             .formStyle(.grouped)
-            .navigationTitle(discussion.target == nil ? Text("New discussion") : Text("Change model"))
+            .navigationTitle(discussion.start != nil ? Text("Start Karigar") :
+                             discussion.target == nil ? Text("New discussion") : Text("Change model"))
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
             #endif
@@ -77,7 +81,8 @@ private struct NewDiscussionSheet: View {
                             opening = nil
                         }
                     } label: {
-                        if discussion.target == nil { Text("Open discussion") }
+                        if discussion.start != nil { Text("Start Karigar") }
+                        else if discussion.target == nil { Text("Open discussion") }
                         else { Text("Send request") }
                     }
                     .disabled(!discussion.canOpen)
