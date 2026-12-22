@@ -196,6 +196,7 @@ private actor MobileInboxPlugin: InboxTransport {
         """)
         let card = try JSONValue.parse("""
         { "id": "mobile-card", "kind": "card", "subject": "Choose a release", "seat": "Build", "state": "waiting_on_you",
+          "updatedAt": "2026-01-01T09:00:00Z",
           "messages": [{ "id": "question", "from": "Build", "text": "**Which release?**",
                          "options": [{ "n": 1, "text": "Today" }, { "n": 2, "text": "Tomorrow" }],
                          "recommendation": "2: wait for results." }] }
