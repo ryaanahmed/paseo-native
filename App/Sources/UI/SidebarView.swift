@@ -321,7 +321,7 @@ struct SidebarView: View {
         return Button { model.openSeats() } label: {
             HStack(spacing: 8) {
                 Image(systemName: "person.3").font(.ui(size: 12)).frame(width: 18)
-                Text("Workshop").font(.ui(size: 13))
+                Text("Karkhana").font(.ui(size: 13))
                 Spacer()
             }
             .foregroundStyle(Theme.foreground)

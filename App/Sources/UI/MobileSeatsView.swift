@@ -30,13 +30,13 @@ struct MobileSeatsView: View {
             if reading { MobileInboxView() }
         }
         .navigationBarTitleDisplayMode(.inline)
-        .navigationTitle(detail?.card.name ?? String(localized: "Workshop", bundle: AppBuild.resources))
+        .navigationTitle(detail?.card.name ?? String(localized: "Karkhana", bundle: AppBuild.resources))
         .navigationBarBackButtonHidden(reading || detail != nil)
         .toolbar {
             if !reading {
                 if detail != nil {
                     ToolbarItem(placement: .topBarLeading) {
-                        Button("Workshop", systemImage: "chevron.left") { model.seats.workshop.select(nil) }
+                        Button("Karkhana", systemImage: "chevron.left") { model.seats.workshop.select(nil) }
                     }
                 }
                 ToolbarItemGroup(placement: .topBarTrailing) {

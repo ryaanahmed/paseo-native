@@ -52,6 +52,8 @@ import Testing
         let client = InboxClient(transport: plugin)
         await model.inbox.refresh(target: host.id, client: client)
         model.destination = .seats
+        model.keyboard.pane = .main
+        model.keyboard.seatRow = "Seat 1"
         let elapsed = clock.now
         await model.seats.refresh(client: client)
         print("SEATS refresh wall: \(clock.now - elapsed), wire bytes: \(bytes.count)")

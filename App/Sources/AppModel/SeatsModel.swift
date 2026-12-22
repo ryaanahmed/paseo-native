@@ -813,6 +813,7 @@ final class Workshop {
     }
     private(set) var needsYou: [InboxConversation] = []
     private(set) var unread: [InboxConversation] = []
+    private(set) var standing: [WorkshopProject] = []
     private(set) var projects: [WorkshopProject] = []
     private(set) var assignments: [String: SeatRecord] = [:]
     private(set) var detail: WorkshopDetail?
@@ -839,7 +840,7 @@ final class Workshop {
             let decisions = mail.count(where: \.needsAnswer)
             let john = mail.contains { $0.isForCoFounderOnly && $0.state == .waitingOnYou }
             let record = records[card.id]
-            let parked = record?.assignmentState == "paused" && record?.agentId == nil
+            let parked = record?.assignmentState == "paused" && record?.hasHolder == false
             let paused = record?.assignmentState == "paused" && !parked
             let blocked = (record?.blockedRows ?? 0) > 0
             let held = (record?.heldRows ?? 0) > 0
@@ -881,7 +882,8 @@ final class Workshop {
 
     private func applyFilter() {
         let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
-        projects = directory.filter { project in
+        // Keep duties together even when a project also works on tooling.
+        let matching = directory.filter { project in
             if records[project.id]?.assignmentState == "closed" && filter != .all { return false }
             if filter == .current && project.parked { return false }
             if filter == .parked && !project.parked { return false }
@@ -892,14 +894,20 @@ final class Workshop {
                 || project.card.agentId?.localizedCaseInsensitiveContains(query) == true
                 || project.step?.localizedCaseInsensitiveContains(query) == true
         }
-        rowIDs = threadOrder(in: nil).map { "c:" + $0 } + projects.map(\.id)
+        func isStanding(_ project: WorkshopProject) -> Bool {
+            let role = records[project.id]?.assignmentRole
+            return role == "tooling" || role == "ustad"
+        }
+        standing = matching.filter { isStanding($0) }
+        projects = matching.filter { !isStanding($0) }
+        rowIDs = threadOrder(in: nil).map { "c:" + $0 } + standing.map(\.id) + projects.map(\.id)
         select(selected)
     }
 
     func select(_ name: String?) {
         selected = name
         #if os(macOS)
-        let project = projects.first { $0.id == name } ?? projects.first
+        let project = standing.first { $0.id == name } ?? projects.first { $0.id == name } ?? standing.first ?? projects.first
         #else
         // Answering the last question can remove a project from Waiting.
         // Keep its detail open until the person goes back to the directory.

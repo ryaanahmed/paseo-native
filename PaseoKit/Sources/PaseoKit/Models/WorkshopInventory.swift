@@ -32,7 +32,11 @@ public struct WorkshopInventory: Sendable, Equatable {
             throw InboxError.invalidResponse("inventory")
         }
         self.plans = try plans.map { try Item($0, section: "plans") }
-        self.issues = try issues.map { try Item($0, section: "issues") }
+        // Group once on load and preserve the source order within each status.
+        let order = ["open": 0, "blocked": 1, "deferred": 2, "someday": 3]
+        self.issues = try issues.map { try Item($0, section: "issues") }.sorted {
+            order[$0.status, default: 4] < order[$1.status, default: 4]
+        }
     }
 }
 

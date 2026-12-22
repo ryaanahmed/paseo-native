@@ -1,22 +1,52 @@
 {
   "sourceLanguage": "zh-Hans",
   "strings": {
-    "Workshop": {
+    "Standing": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "工坊"
+            "value": "常驻"
           }
         }
       }
     },
-    "Open Workshop": {
+    "Unread": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "打开工坊"
+            "value": "未读"
+          }
+        }
+      }
+    },
+    "Unread · %lld": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未读 · %lld"
+          }
+        }
+      }
+    },
+    "Karkhana": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Karkhana"
+          }
+        }
+      }
+    },
+    "Open Karkhana": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "打开Karkhana"
           }
         }
       }
@@ -201,12 +231,12 @@
         }
       }
     },
-    "Refresh Workshop": {
+    "Refresh Karkhana": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "刷新工坊"
+            "value": "刷新Karkhana"
           }
         }
       }
@@ -381,12 +411,12 @@
         }
       }
     },
-    "Check assignment in Workshop": {
+    "Check assignment in Karkhana": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "在工坊查看分配状态"
+            "value": "在Karkhana查看分配状态"
           }
         }
       }
@@ -511,12 +541,12 @@
         }
       }
     },
-    "The assignment changed. Refresh Workshop.": {
+    "The assignment changed. Refresh Karkhana.": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "项目分配已更改。请刷新工坊。"
+            "value": "项目分配已更改。请刷新Karkhana。"
           }
         }
       }

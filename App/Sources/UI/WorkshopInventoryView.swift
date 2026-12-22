@@ -86,7 +86,7 @@ private struct WorkshopInventoryRow: View {
                 } else if item.assignmentId == nil {
                     WorkshopDiscussionButton(source: item, onOpen: { dismiss() })
                 } else {
-                    Text("Check assignment in Workshop").foregroundStyle(.secondary)
+                    Text("Check assignment in Karkhana").foregroundStyle(.secondary)
                 }
                 Spacer()
                 Button("Open file") {

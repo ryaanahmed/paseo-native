@@ -209,6 +209,8 @@ public struct SeatRecord: Sendable, Equatable, Identifiable {
     public var id: String { assignmentId ?? seat }
     public let assignmentId: String?
     public let assignmentState: String?
+    public let assignmentRole: String?
+    public let hasHolder: Bool
     public let pendingAnswers: Int
     public let blockedRows: Int
     public let heldRows: Int
@@ -237,6 +239,8 @@ public struct SeatRecord: Sendable, Equatable, Identifiable {
         blockedRows = roots.reduce(0) { $0 + wholeCount($1["blocked"]) }
         heldRows = roots.reduce(0) { $0 + wholeCount($1["held"]) }
         assignmentState = nonEmpty(v["assignmentState"])
+        assignmentRole = nonEmpty(v["assignmentRole"])
+        hasHolder = v["hasHolder"]?.boolValue == true || nonEmpty(v["agentId"]) != nil
         generation = v["generation"]?.doubleValue.flatMap { Int(exactly: $0) }
         provider = nonEmpty(v["provider"])
         model = nonEmpty(v["model"])

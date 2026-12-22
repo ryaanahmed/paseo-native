@@ -15,7 +15,7 @@ struct MobileInboxView: View {
                 .navigationBarBackButtonHidden(true)
                 .toolbar {
                     ToolbarItem(placement: .topBarLeading) {
-                        Button(model.destination == .seats ? "Workshop" : "Inbox", systemImage: "chevron.left") { model.inbox.showIndex() }
+                        Button(model.destination == .seats ? "Karkhana" : "Inbox", systemImage: "chevron.left") { model.inbox.showIndex() }
                             .disabled(model.inbox.busy)
                     }
                 }
@@ -140,7 +140,7 @@ struct MobileInboxConversationView: View {
             if let conversation = model.inbox.open, conversation.id == id {
                 VStack(spacing: 0) {
                     header(conversation)
-                    MobileInboxHistory(messages: conversation.messages)
+                    MobileInboxHistory(thread: id, marker: conversation.unreadMessageId, messages: conversation.messages)
                     composer(closed: conversation.state == .closed)
                 }
                 .navigationTitle(conversation.subject)
@@ -233,6 +233,8 @@ struct MobileInboxConversationView: View {
 /// The reader starts with the latest page. Paging keeps any bottom scroll within a bounded number of messages.
 private struct MobileInboxHistory: View {
     private static let pageSize = 48
+    let thread: String
+    let marker: String?
     let messages: [InboxMessage]
     @Environment(AppModel.self) private var model
     @Environment(\.self) private var environment
@@ -264,6 +266,11 @@ private struct MobileInboxHistory: View {
                     }
                     ForEach(window) { message in
                         MobileInboxMessageView(message: message, prepared: preparedIDs.contains(message.id))
+                            .background {
+                                if marker == message.id {
+                                    InboxReadReceipt(thread: thread, message: message.id)
+                                }
+                            }
                             .environment(\.timelineRenderRow,
                                          TimelineRenderRow(cache: cache, key: .init(rowID: message.id, slot: 0), revision: 0))
                     }

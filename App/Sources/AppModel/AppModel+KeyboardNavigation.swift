@@ -216,9 +216,9 @@ extension AppModel {
             openInboxRow(row)
         case .seats:
             guard let row = keys.seatRow else { return }
-            if let thread = seats.workshop.needsYou.first(where: { "c:" + $0.id == row }) {
-                openSeatConversation(thread.id)
-            } else if seats.workshop.projects.contains(where: { $0.id == row }) {
+            if row.hasPrefix("c:"), seats.workshop.rowIDs.contains(row) {
+                openSeatConversation(String(row.dropFirst(2)))
+            } else if seats.workshop.rowIDs.contains(row) {
                 seats.workshop.select(row)
             }
         case .timeline, .inboxReader, .other:

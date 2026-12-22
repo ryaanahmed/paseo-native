@@ -42,32 +42,14 @@ struct WorkshopDirectory: View {
                         Text("Project status may be stale.").font(.headline)
                         Text(error).foregroundStyle(Theme.destructive).textSelection(.enabled)
                     }
-                    ForEach(workshop.projects) { project in
-                        Button {
-                            model.keyboard.seatRow = project.id
-                            workshop.select(project.id)
-                        } label: {
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text(project.id).font(.headline)
-                                HStack {
-                                    Text(project.activity)
-                                    if project.decisions > 0 {
-                                        Text("\(project.decisions) for you").foregroundStyle(Theme.accent)
-                                    }
-                                }
-                                if let step = project.step { Text(step).foregroundStyle(.secondary).lineLimit(2) }
-                            }
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 7)
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .background(workshop.detail?.card.id == project.id ? Theme.selection : .clear,
-                                    in: RoundedRectangle(cornerRadius: 7))
-                        .navRow(.seats, id: project.id, cornerRadius: 7, inset: 0)
+                    if !workshop.standing.isEmpty {
+                        Text("Standing").font(.headline)
+                        ForEach(workshop.standing) { projectRow($0) }
+                        Divider()
+                        if !workshop.projects.isEmpty { Text("Projects").font(.headline) }
                     }
-                    if workshop.projects.isEmpty && page.error == nil {
+                    ForEach(workshop.projects) { projectRow($0) }
+                    if workshop.projects.isEmpty && workshop.standing.isEmpty && page.error == nil {
                         Text("No matching projects.").foregroundStyle(.secondary)
                     }
                 }
@@ -75,6 +57,33 @@ struct WorkshopDirectory: View {
             }
             .background { NavListFollower(list: .seats, proxy: proxy) }
         }
+    }
+
+    private func projectRow(_ project: WorkshopProject) -> some View {
+        let workshop = model.seats.workshop
+        return Button {
+            model.keyboard.seatRow = project.id
+            workshop.select(project.id)
+        } label: {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(project.id).font(.headline)
+                HStack {
+                    Text(project.activity)
+                    if project.decisions > 0 {
+                        Text("\(project.decisions) for you").foregroundStyle(Theme.accent)
+                    }
+                }
+                if let step = project.step { Text(step).foregroundStyle(.secondary).lineLimit(2) }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 7)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .background(workshop.detail?.card.id == project.id ? Theme.selection : .clear,
+                    in: RoundedRectangle(cornerRadius: 7))
+        .navRow(.seats, id: project.id, cornerRadius: 7, inset: 0)
     }
 
     private func directoryThread(_ thread: InboxConversation) -> some View {
@@ -206,7 +215,7 @@ struct SeatsView: View {
             if reading { InboxView(model: model) }
         }
         .background(Theme.surface0)
-        .navigationTitle("Workshop")
+        .navigationTitle("Karkhana")
         .task { await model.followSeatsPage() }
     }
 }
@@ -217,7 +226,7 @@ private struct SeatsHeader: View {
 
     var body: some View {
         HStack(spacing: 10) {
-            Text("Workshop").font(.ui(size: 16, weight: .medium))
+            Text("Karkhana").font(.ui(size: 16, weight: .medium))
             Spacer()
             WorkshopDiscussionButton()
             Button("Write", systemImage: "square.and.pencil") {
@@ -232,8 +241,8 @@ private struct SeatsHeader: View {
             Button { Task { await model.pollSeats(force: true) } } label: { Image(systemName: "arrow.clockwise") }
                 .buttonStyle(.plain).foregroundStyle(Theme.muted)
                 .disabled(model.seats.reading)
-                .help("Refresh Workshop")
-                .accessibilityLabel("Refresh Workshop")
+                .help("Refresh Karkhana")
+                .accessibilityLabel("Refresh Karkhana")
         }
         .padding(.horizontal, 20).frame(height: 44)
     }

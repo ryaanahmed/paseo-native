@@ -22,7 +22,7 @@ struct WorkshopStart: Equatable {
 
     init?(_ record: SeatRecord) {
         guard record.assignmentState == "paused", let generation = record.generation, generation > 0,
-              record.agentId == nil, record.coordinatorAgentId == nil,
+              !record.hasHolder, record.coordinatorAgentId == nil,
               let id = record.assignmentId, id.wholeMatch(of: /[a-z][a-z0-9-]{0,79}/) != nil,
               let root = record.plans.first?.root, !root.isEmpty else { return nil }
         self.id = id
@@ -34,7 +34,7 @@ struct WorkshopStart: Equatable {
     // The registry performs the claim under lock. Never infer authority from session creation.
     var request: String {
         """
-        Start as Karigar for the existing Workshop plan with ID \(id). Use workspace-orchestration.
+        Start as Karigar for the existing Karkhana plan with ID \(id). Use workspace-orchestration.
         Read bin/assignment show --id \(id). Only proceed if paused at generation \(generation)
         with no current holder. Use its exact name and root with bin/assignment register --id \(id)
         --generation \(generation) --name <name> --plan <root> from this session. Never replace or transfer.
@@ -138,7 +138,7 @@ final class WorkshopDiscussionModel {
         guard let client = app.inboxClient(),
               let live = try await client.seatState(seat: target.seat).seats.first(where: { $0.seat == target.seat }),
               Self.sameHolder(target, live), host === app.inboxHost, !Task.isCancelled else {
-            error = String(localized: "The assignment changed. Refresh Workshop.", bundle: AppBuild.resources)
+            error = String(localized: "The assignment changed. Refresh Karkhana.", bundle: AppBuild.resources)
             return false
         }
         let reasoning = choice.thinking ?? "no reasoning option"
@@ -183,7 +183,7 @@ final class WorkshopDiscussionModel {
                       let live = try await client.seatState(seat: start.name).seats.first(where: { $0.assignmentId == start.id }),
                       WorkshopStart(live) == start, host === app.inboxHost,
                       app.discussionWorkspace(on: host)?.id == current.id, !Task.isCancelled else {
-                    error = String(localized: "The assignment changed. Refresh Workshop.", bundle: AppBuild.resources)
+                    error = String(localized: "The assignment changed. Refresh Karkhana.", bundle: AppBuild.resources)
                     app.seats.wake.wake()
                     return false
                 }

@@ -71,7 +71,7 @@ private struct InboxBackBar: View {
     var body: some View {
         HStack {
             Button { model.performNav(.backToIndex) } label: {
-                Label(model.destination == .seats ? "Workshop" : (model.inbox.showDone ? "Archive" : "Inbox"), systemImage: "chevron.left").font(.ui(size: 13))
+                Label(model.destination == .seats ? "Karkhana" : (model.inbox.showDone ? "Archive" : "Inbox"), systemImage: "chevron.left").font(.ui(size: 13))
             }
             .buttonStyle(.plain)
             .foregroundStyle(Theme.accentBright)
@@ -454,7 +454,7 @@ private struct InboxConversationView: View {
                             InboxMessageRows(messages: older, textSizes: textSizes, palette: palette).equatable()
                         }
                     }
-                    InboxMessageRows(messages: newer, textSizes: textSizes, palette: palette).equatable()
+                    InboxMessageRows(messages: newer, thread: conversation.id, marker: conversation.unreadMessageId, textSizes: textSizes, palette: palette).equatable()
                     Color.clear.frame(height: 6).id(Self.bottomID)
                 }
                 .scrollTargetLayout()
@@ -908,11 +908,13 @@ struct InboxTextFrame: Layout {
 /// to thousands on a wheel step, so he lost his place.
 private struct InboxMessageRows: View, Equatable {
     let messages: ArraySlice<InboxMessage>
+    var thread: String? = nil
+    var marker: String? = nil
     let textSizes: InboxTextSizes
     let palette: ReplyPalette
 
     nonisolated static func == (a: Self, b: Self) -> Bool {
-        a.messages == b.messages && a.textSizes === b.textSizes && a.palette.appearance == b.palette.appearance
+        a.thread == b.thread && a.marker == b.marker && a.messages == b.messages && a.textSizes === b.textSizes && a.palette.appearance == b.palette.appearance
     }
 
     var body: some View {
@@ -921,6 +923,11 @@ private struct InboxMessageRows: View, Equatable {
         let _ = textSizes.prepare(messages, palette: palette)
         ForEach(messages) { m in
             InboxMessageRow(message: m, textSizes: textSizes, palette: palette)
+                .background {
+                    if let thread, marker == m.id {
+                        InboxReadReceipt(thread: thread, message: m.id)
+                    }
+                }
         }
     }
 }
