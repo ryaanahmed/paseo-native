@@ -13026,18 +13026,18 @@
         }
       }
     },
-    "Choose a seat": {
+    "Choose a recipient": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Choose a seat"
+            "value": "Choose a recipient"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "选择席位"
+            "value": "选择收件人"
           }
         }
       }

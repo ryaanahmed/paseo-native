@@ -330,6 +330,9 @@ final class InboxModel {
     private(set) var list = InboxList() {
         didSet {
             guard oldValue.seats != list.seats else { return }
+            // Preserve the full directory for thread history and project lookup.
+            recipients = list.seats.filter(\.canReceiveNewMail)
+            recipientNames = [""] + recipients.map(\.name)
             var ids = Set<String>()
             for seat in list.seats {
                 if let id = seat.agentId { ids.insert(id) }
@@ -342,6 +345,20 @@ final class InboxModel {
     }
     /// The inbox host's seat IDs for the sidebar. Only Mac also treats coordinators as seats in the sidebar.
     private(set) var seatAgentIds: Set<String> = []
+    private(set) var recipients: [InboxSeat] = []
+    private(set) var recipientNames: [String] = [""]
+
+    var selectedRecipient: String {
+        let name = drafts.newMessage.seat
+        return recipientNames.contains(name) ? name : ""
+    }
+
+    var canWrite: Bool {
+        let draft = drafts.newMessage
+        return !selectedRecipient.isEmpty && !draft.subject.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && !draft.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
     private(set) var lastError: String?
     var selection: InboxSelection?
     /// The open conversation with its messages.
@@ -611,6 +628,7 @@ final class InboxModel {
 
     /// Starts a conversation from the new message form. Returns true when the plugin took the message.
     func write(_ kind: InboxSendKind, client: InboxClient) async -> Bool {
+        guard canWrite else { return false }
         let draft = drafts.newMessage
         let subject = draft.subject.trimmingCharacters(in: .whitespacesAndNewlines)
         guard await send(kind, fromInbox: true, {

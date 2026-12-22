@@ -171,7 +171,17 @@ public struct InboxSeat: Sendable, Equatable, Identifiable {
     public let agentId: String?
     public let coordinatorAgentId: String?
 
-    init(name: String, agentId: String?, coordinatorAgentId: String? = nil, assignmentId: String? = nil) {
+    public let state: String?
+
+    public var canReceiveNewMail: Bool {
+        guard let agentId, !agentId.isEmpty else { return false }
+        // Only older directories omit both assignment fields.
+        return state == "active" || (assignmentId == nil && state == nil)
+    }
+
+    init(name: String, agentId: String?, coordinatorAgentId: String? = nil, assignmentId: String? = nil,
+         state: String? = nil) {
+        self.state = state
         self.assignmentId = assignmentId
         self.name = name
         self.agentId = agentId
@@ -196,7 +206,8 @@ public struct InboxList: Sendable, Equatable {
             guard let name = s["name"]?.stringValue else { return nil }
             let coordinatorId = s["coordinatorAgentId"]?.stringValue
             return InboxSeat(name: name, agentId: s["agentId"]?.stringValue,
-                             coordinatorAgentId: coordinatorId == "" ? nil : coordinatorId, assignmentId: s["assignmentId"]?.stringValue)
+                             coordinatorAgentId: coordinatorId == "" ? nil : coordinatorId,
+                             assignmentId: s["assignmentId"]?.stringValue, state: s["state"]?.stringValue)
         }
     }
 }

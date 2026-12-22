@@ -136,7 +136,7 @@ struct InboxReceiptMark: View {
 }
 
 @ViewBuilder func inboxSeatChoices(_ seats: [InboxSeat]) -> some View {
-    Text("Choose a seat").tag("")
+    Text("Choose a recipient").tag("")
     ForEach(seats) { seat in
         Text(seat.name).tag(seat.name)
     }

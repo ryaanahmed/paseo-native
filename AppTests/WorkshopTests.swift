@@ -131,6 +131,36 @@ import Testing
         #expect(workshop.projects.map(\.id) == ["Engine"])
     }
 
+    @Test func onlyActiveProjectsReceiveNewMailAndParkingPreservesDraftText() async {
+        let live: JSONValue = ["name": "Pilot", "assignmentId": "pilot", "agentId": "p", "state": "active"]
+        let paused: JSONValue = ["name": "Pilot", "assignmentId": "pilot", "agentId": "p", "state": "paused"]
+        let closed: JSONValue = ["name": "Older", "assignmentId": "older", "agentId": "o", "state": "closed"]
+        let parked: JSONValue = ["name": "Future", "assignmentId": "future", "state": "paused"]
+        let plugin = FakeInboxPlugin(["list": ["conversations": [], "seats": [live, closed, parked]]])
+        let model = await InboxNavigationTests.model(plugin)
+        let inbox = model.inbox
+        let previous = inbox.drafts.newMessage
+        defer { inbox.drafts.setNewMessage(previous) }
+        inbox.drafts.setNewMessage(InboxNewMessageDraft())
+        model.prepareWorkshopMessage(project: "Future")
+        #expect(inbox.drafts.newMessage.isEmpty)
+        #expect(inbox.recipientNames == ["", "Pilot"])
+        let draft = InboxNewMessageDraft(seat: "Pilot", subject: "Update", text: "What changed?")
+        inbox.drafts.setNewMessage(draft)
+        #expect(inbox.canWrite)
+
+        await plugin.set("list", ["conversations": [], "seats": [paused, closed, parked]])
+        let client = InboxClient(transport: plugin)
+        await inbox.refresh(target: "host", client: client)
+        #expect(inbox.list.seats.count == 3)
+        #expect(inbox.recipients.isEmpty)
+        #expect(inbox.selectedRecipient.isEmpty)
+        #expect(!inbox.canWrite)
+        #expect(!(await inbox.write(.archiving, client: client)))
+        #expect(inbox.drafts.newMessage == draft)
+        #expect(await plugin.calls.allSatisfy { $0.method != "send" })
+    }
+
     @Test func writePreselectsOnlyAnEmptyDraft() async {
         let model = await InboxNavigationTests.model(InboxNavigationTests.plugin())
         let drafts = model.inbox.drafts

@@ -133,7 +133,7 @@ extension AppModel {
 
     func prepareWorkshopMessage(project: String?) {
         guard let project, inbox.drafts.newMessage.isEmpty,
-              inbox.list.seats.contains(where: { $0.name == project }) else { return }
+              inbox.recipients.contains(where: { $0.name == project }) else { return }
         var draft = InboxNewMessageDraft()
         draft.seat = project
         inbox.drafts.setNewMessage(draft)

@@ -410,11 +410,10 @@ struct MobileInboxWriteView: View {
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        let draft = model.inbox.drafts.newMessage
         NavigationStack {
             Form {
                 Picker("To", selection: field(\.seat)) {
-                    inboxSeatChoices(model.inbox.list.seats)
+                    inboxSeatChoices(model.inbox.recipients)
                 }
                 TextField("Subject", text: field(\.subject))
                 TextField("Message", text: field(\.text), axis: .vertical).lineLimit(4...10)
@@ -429,9 +428,7 @@ struct MobileInboxWriteView: View {
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Send") { send() }
-                        .disabled(model.inbox.busy || draft.seat.isEmpty
-                                  || draft.subject.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                                  || draft.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        .disabled(model.inbox.busy || !model.inbox.canWrite)
                 }
             }
         }
@@ -440,7 +437,9 @@ struct MobileInboxWriteView: View {
 
     private func field(_ key: WritableKeyPath<InboxNewMessageDraft, String>) -> Binding<String> {
         let drafts = model.inbox.drafts
-        return Binding(get: { drafts.newMessage[keyPath: key] }, set: { value in
+        return Binding(get: {
+            key == \InboxNewMessageDraft.seat ? model.inbox.selectedRecipient : drafts.newMessage[keyPath: key]
+        }, set: { value in
             var changed = drafts.newMessage
             changed[keyPath: key] = value
             drafts.setNewMessage(changed)

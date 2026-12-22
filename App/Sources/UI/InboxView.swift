@@ -1341,7 +1341,7 @@ struct InboxWriteView: View {
             Text("New message").font(.ui(size: 17, weight: .medium))
             // The pop-up keeps its own width; a wider frame around it would centre it and leave space before "To".
             Picker("To", selection: field(\.seat)) {
-                inboxSeatChoices(model.inbox.list.seats)
+                inboxSeatChoices(model.inbox.recipients)
             }
             .focusable()
             .focused($focus, equals: .to)
@@ -1366,30 +1366,23 @@ struct InboxWriteView: View {
         .onChange(of: model.inbox.newMessageRequests) { focus = .to }
     }
 
-    private var draft: InboxNewMessageDraft { model.inbox.drafts.newMessage }
-
-    /// One field of the form, kept as the new message draft.
     private func field(_ key: WritableKeyPath<InboxNewMessageDraft, String>) -> Binding<String> {
         let drafts = model.inbox.drafts
-        return Binding(get: { drafts.newMessage[keyPath: key] }, set: { value in
+        return Binding(get: {
+            key == \InboxNewMessageDraft.seat ? model.inbox.selectedRecipient : drafts.newMessage[keyPath: key]
+        }, set: { value in
             var changed = drafts.newMessage
             changed[keyPath: key] = value
             drafts.setNewMessage(changed)
         })
     }
 
-    private var trimmedSubject: String { draft.subject.trimmingCharacters(in: .whitespacesAndNewlines) }
-
-    private var hasMessage: Bool {
-        !draft.seat.isEmpty && !trimmedSubject.isEmpty && !draft.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-    }
-
-    private var seatChoices: [String] { [""] + model.inbox.list.seats.map(\.name) }
+    private var hasMessage: Bool { model.inbox.canWrite }
 
     /// Space on a focused control: presses a button, or moves the To pop-up to its next choice.
     private func press(_ target: InboxFocus) -> Bool {
         switch target {
-        case .to: field(\.seat).wrappedValue = cycledChoice(seatChoices, from: draft.seat, by: 1)
+        case .to: field(\.seat).wrappedValue = cycledChoice(model.inbox.recipientNames, from: model.inbox.selectedRecipient, by: 1)
         case .send: if hasMessage && !model.inbox.busy { send(.archiving) } else { return false }
         case .subject, .text, .done, .option: return false
         }
@@ -1399,7 +1392,7 @@ struct InboxWriteView: View {
     /// The arrow keys on the focused To pop-up move its choice.
     private func step(_ target: InboxFocus, by offset: Int) -> Bool {
         guard target == .to else { return false }
-        field(\.seat).wrappedValue = cycledChoice(seatChoices, from: draft.seat, by: offset)
+        field(\.seat).wrappedValue = cycledChoice(model.inbox.recipientNames, from: model.inbox.selectedRecipient, by: offset)
         return true
     }
 

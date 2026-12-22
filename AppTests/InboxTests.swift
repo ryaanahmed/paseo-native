@@ -197,6 +197,13 @@ actor FakeInboxPlugin: InboxTransport {
         return defaults
     }
 
+    private func loadRecipient(_ inbox: InboxModel) async {
+        let plugin = FakeInboxPlugin(["list": ["conversations": [], "seats": [
+            ["name": "Engine", "agentId": "engine", "assignmentId": "engine", "state": "active"]
+        ]]])
+        await inbox.refresh(target: "host", client: InboxClient(transport: plugin))
+    }
+
     static func makeInbox(_ defaults: UserDefaults = freshDefaults()) -> InboxModel {
         InboxModel(drafts: InboxDrafts(defaults: defaults))
     }
@@ -451,6 +458,7 @@ actor FakeInboxPlugin: InboxTransport {
 
         inbox.drafts.setReply("where are we?", for: "w-7")
         #expect(await inbox.reply(.archiving, client: client))
+        await loadRecipient(inbox)
         inbox.drafts.setNewMessage(InboxNewMessageDraft(seat: "Engine", subject: " Latency ", text: "where?"))
         #expect(await inbox.write(.archiving, client: client))
 
@@ -508,6 +516,7 @@ actor FakeInboxPlugin: InboxTransport {
         let client = InboxClient(transport: plugin)
         let inbox = Self.makeInbox()
         inbox.selection = .write
+        await loadRecipient(inbox)
         inbox.drafts.setNewMessage(InboxNewMessageDraft(seat: "Engine", subject: "Latency", text: "FYI: fixed."))
         #expect(await inbox.write(.archiving, client: client))
         #expect(await plugin.calls == [
@@ -654,6 +663,7 @@ actor FakeInboxPlugin: InboxTransport {
         let client = InboxClient(transport: plugin)
         let inbox = Self.makeInbox()
         inbox.newMessage()
+        await loadRecipient(inbox)
         inbox.drafts.setNewMessage(InboxNewMessageDraft(seat: "Engine", subject: "Latency", text: "FYI: fixed."))
         #expect(await inbox.write(.keeping, client: client))
 
@@ -976,6 +986,7 @@ actor FakeInboxPlugin: InboxTransport {
         #expect(inbox.drafts.conversationsWithDrafts.isEmpty)
         #expect(InboxDrafts(defaults: defaults).reply("w-7").isEmpty)
 
+        await loadRecipient(inbox)
         inbox.drafts.setNewMessage(InboxNewMessageDraft(seat: "Engine", subject: "s", text: "t"))
         #expect(await inbox.write(.archiving, client: client))
         #expect(InboxDrafts(defaults: defaults).newMessage.isEmpty)
