@@ -601,9 +601,14 @@ final class SeatsModel {
     /// the helper itself refuses a second check of a seat while one runs.
     static let checkBound: TimeInterval = 15 * 60
 
+    // Share one short poll across all starts, even while the new chat is in front.
+    private func readInterval(frontmost: Bool) -> TimeInterval {
+        workshop.hasStarts ? 10 : Self.pollInterval(frontmost: frontmost)
+    }
+
     func isDue(now: Date, frontmost: Bool) -> Bool {
         guard let lastPoll else { return true }
-        return now.timeIntervalSince(lastPoll) >= Self.pollInterval(frontmost: frontmost)
+        return now.timeIntervalSince(lastPoll) >= readInterval(frontmost: frontmost)
     }
 
     /// When the poll loop next has work: the earliest of the next regular read, the next read for an unknown
@@ -612,7 +617,7 @@ final class SeatsModel {
     func nextDue(frontmost: Bool, reachable: Bool) -> Date? {
         var next = nextCheckExpiry
         guard reachable else { return next }
-        let poll = lastPoll.map { $0.addingTimeInterval(Self.pollInterval(frontmost: frontmost)) } ?? .distantPast
+        let poll = lastPoll.map { $0.addingTimeInterval(readInterval(frontmost: frontmost)) } ?? .distantPast
         next = min(next ?? poll, poll)
         if !unknownWorkers.isEmpty {
             let workerRead = lastWorkerRead.map { $0.addingTimeInterval(Self.newWorkerInterval) } ?? .distantPast
@@ -679,6 +684,7 @@ final class SeatsModel {
             }
             guard generation == readoutGeneration else { return }
 
+            workshop.reconcileStarts(fresh, now: now)
             apply(update)
             // A worker the readout now names needs no read of its own.
             if !unknownWorkers.isEmpty { unknownWorkers = unknownWorkers.filter { update.readout.workerRuns[$0] == nil } }
@@ -824,6 +830,50 @@ final class Workshop {
     @ObservationIgnored private var threads: [String: [InboxConversation]] = [:]
     @ObservationIgnored private var selected: String?
 
+    // A chat can be opened before it owns the plan. Keep its link separate from assignment authority.
+    private struct Launch: Equatable {
+        let start: WorkshopStart
+        let session: AgentRef
+        let until: Date
+    }
+    private var launches: [String: Launch] = [:]
+    var hasStarts: Bool { !launches.isEmpty }
+    @ObservationIgnored private var creating: Set<String> = []
+
+    func reserve(_ start: WorkshopStart) -> Bool {
+        launches[start.id] == nil && creating.insert(start.id).inserted
+    }
+
+    func release(_ start: WorkshopStart) {
+        creating.remove(start.id)
+    }
+
+    func starting(_ start: WorkshopStart, session: AgentRef, now: Date = Date()) {
+        launches[start.id] = Launch(start: start, session: session, until: now.addingTimeInterval(120))
+        if filter == .parked { filter = .current }
+        rebuild(directory.map(\.card))
+        select(start.name)
+    }
+
+    func openingSession(for record: SeatRecord?) -> AgentRef? {
+        guard let record, let id = record.assignmentId, let launch = launches[id],
+              WorkshopStart(record) == launch.start else { return nil }
+        return launch.session
+    }
+
+    // A timeout restores the server's state. It never sends a second start.
+    func reconcileStarts(_ state: SeatState?, now: Date) {
+        guard hasStarts else { return }
+        let remaining = launches.filter { id, launch in
+            guard now < launch.until else { return false }
+            guard let state else { return true }
+            return state.seats.first { $0.assignmentId == id }.flatMap(WorkshopStart.init) == launch.start
+        }
+        guard remaining.count != launches.count else { return }
+        launches = remaining
+        rebuild(directory.map(\.card))
+    }
+
     func update(page: SeatsPageContent, state: SeatState?, conversations: [InboxConversation]) {
         // Inbox owns the audience and badge rule. A thread can outlive its assignment.
         needsYou = conversations.filter(\.needsAnswer)
@@ -835,21 +885,28 @@ final class Workshop {
         }, uniquingKeysWith: { first, _ in first })
         records = Dictionary((state?.seats ?? []).map { ($0.seat, $0) }, uniquingKeysWith: { first, _ in first })
 
-        directory = page.cards.map { card in
+        rebuild(page.cards)
+    }
+
+    private func rebuild(_ cards: [SeatCard]) {
+        directory = cards.map { card in
             let mail = threads[card.name] ?? []
             let decisions = mail.count(where: \.needsAnswer)
             let john = mail.contains { $0.isForCoFounderOnly && $0.state == .waitingOnYou }
             let record = records[card.id]
-            let parked = record?.assignmentState == "paused" && record?.hasHolder == false
-            let paused = record?.assignmentState == "paused" && !parked
+            let starting = hasStarts && openingSession(for: record) != nil
+            let parked = !starting && record?.assignmentState == "paused" && record?.hasHolder == false
+            let paused = !starting && record?.assignmentState == "paused" && !parked
             let blocked = (record?.blockedRows ?? 0) > 0
             let held = (record?.heldRows ?? 0) > 0
             let working = !parked && !paused && (card.runningWorkers > 0 || card.primarySession.bucket == .running
                 || card.coordinatorSession?.bucket == .running)
-            let waiting = !working && !parked && (paused || blocked || held || decisions > 0 || john || card.primarySession.bucket == .needsInput
+            let waiting = !starting && !working && !parked && (paused || blocked || held || decisions > 0 || john || card.primarySession.bucket == .needsInput
                 || card.coordinatorSession?.bucket == .needsInput)
             let activity: String
-            if record?.assignmentState == "closed" {
+            if starting {
+                activity = String(localized: "Starting Karigar…", bundle: AppBuild.resources)
+            } else if record?.assignmentState == "closed" {
                 activity = String(localized: "Closed", bundle: AppBuild.resources)
             } else if parked {
                 activity = String(localized: "Parked", bundle: AppBuild.resources)

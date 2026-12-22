@@ -41,6 +41,16 @@
         }
       }
     },
+    "Starting Karigar…": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在启动 Karigar…"
+          }
+        }
+      }
+    },
     "Standing": {
       "localizations": {
         "zh-Hans": {

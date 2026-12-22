@@ -9,16 +9,25 @@ struct WorkshopDiscussionButton: View {
     @State private var showing = false
 
     var body: some View {
-        Button {
-            showing = true
-        } label: {
-            if source != nil { Label("Discuss", systemImage: "bubble.left.and.bubble.right") }
-            else if target == nil { Label("New discussion", systemImage: "bubble.left.and.bubble.right") }
-            else if target?.assignmentState == "paused" { Label("Start Karigar", systemImage: "play.fill") }
-            else { Label("Change model", systemImage: "slider.horizontal.3") }
-        }
-        .sheet(isPresented: $showing) {
-            NewDiscussionSheet(app: app, discussion: WorkshopDiscussionModel(target: target, source: source), onOpen: onOpen)
+        if let chat = app.seats.workshop.openingSession(for: target) {
+            Button {
+                app.openSeatSession(chat)
+                onOpen?()
+            } label: {
+                Label("Starting Karigar…", systemImage: "bubble.left.and.bubble.right")
+            }
+        } else {
+            Button {
+                showing = true
+            } label: {
+                if source != nil { Label("Discuss", systemImage: "bubble.left.and.bubble.right") }
+                else if target == nil { Label("New discussion", systemImage: "bubble.left.and.bubble.right") }
+                else if target?.assignmentState == "paused" { Label("Start Karigar", systemImage: "play.fill") }
+                else { Label("Change model", systemImage: "slider.horizontal.3") }
+            }
+            .sheet(isPresented: $showing) {
+                NewDiscussionSheet(app: app, discussion: WorkshopDiscussionModel(target: target, source: source), onOpen: onOpen)
+            }
         }
     }
 }

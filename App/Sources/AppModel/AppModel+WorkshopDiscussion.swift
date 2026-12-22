@@ -183,7 +183,8 @@ final class WorkshopDiscussionModel {
                 guard let client = app.inboxClient(),
                       let live = try await client.seatState(seat: start.name).seats.first(where: { $0.assignmentId == start.id }),
                       WorkshopStart(live) == start, host === app.inboxHost,
-                      app.discussionWorkspace(on: host) == workspace, !Task.isCancelled else {
+                      app.discussionWorkspace(on: host) == workspace, !Task.isCancelled,
+                      app.seats.workshop.reserve(start) else {
                     error = String(localized: "The assignment changed. Refresh Karkhana.", bundle: AppBuild.resources)
                     app.seats.wake.wake()
                     return false
@@ -191,6 +192,7 @@ final class WorkshopDiscussionModel {
             } else if let target {
                 return try await requestChange(app, target, host)
             }
+            defer { if let start { app.seats.workshop.release(start) } }
             // Never retry a launch from this sheet after an ambiguous response.
             let request = openingRequest
             if request != nil { deliveryUncertain = true }
@@ -212,6 +214,10 @@ final class WorkshopDiscussionModel {
                 return false
             }
             if let request {
+                if let start {
+                    app.seats.workshop.starting(start, session: AgentRef(serverId: host.id, agentId: id))
+                    app.seats.wake.wake()
+                }
                 do {
                     try await host.send(request, to: id, steer: true)
                 } catch {

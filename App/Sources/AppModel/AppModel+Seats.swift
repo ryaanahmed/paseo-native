@@ -61,6 +61,7 @@ extension AppModel {
     func pollSeats(force: Bool = false) async {
         let now = Date()
         seats.expireChecks(now: now)
+        seats.workshop.reconcileStarts(nil, now: now)
         if seatsHostReachable, !force, !seats.isDue(now: now, frontmost: destination == .seats) {
             guard seats.readsForUnknownWorkers(now: now) else { return }
         }

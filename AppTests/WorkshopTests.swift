@@ -212,6 +212,41 @@ import Testing
         #expect(workshop.projects.first?.decisions == 1)
     }
 
+    @Test func aStartingChatIsVisibleWithoutGrantingAuthority() throws {
+        let state = try #require(SeatState(["schema": "seat.state.v1", "seats": [
+            ["seat":"Pilot", "assignmentId":"pilot", "assignmentState":"paused",
+             "generation":1, "plans":[["root":"plan"]]]
+        ]]))
+        let seats = SeatsModel()
+        let workshop = seats.workshop
+        let record = try #require(state.seats.first)
+        let start = try #require(WorkshopStart(record))
+        let chat = AgentRef(serverId: "host", agentId: "chat")
+        let now = Date()
+        workshop.update(page: SeatCardTests.page(state: state, sessions: [:], running: [:], conversations: []),
+                        state: state, conversations: [])
+        workshop.filter = .parked
+        #expect(workshop.reserve(start))
+        #expect(!workshop.reserve(start))
+        workshop.starting(start, session: chat, now: now)
+        workshop.release(start)
+        workshop.reconcileStarts(state, now: now)
+        #expect(workshop.filter == .current)
+        #expect(workshop.projects.first?.parked == false)
+        #expect(workshop.openingSession(for: record) == chat)
+        #expect(workshop.detail?.record?.hasHolder == false)
+        #expect(!workshop.reserve(start))
+        workshop.reconcileStarts(nil, now: now.addingTimeInterval(120))
+        #expect(workshop.projects.isEmpty)
+        workshop.starting(start, session: chat, now: now)
+        let claimed = try #require(SeatState(["schema": "seat.state.v1", "seats": [
+            ["seat":"Pilot", "assignmentId":"pilot", "assignmentState":"active", "agentId":"other", "generation":2]
+        ]]))
+        workshop.reconcileStarts(claimed, now: now)
+        #expect(!workshop.hasStarts)
+        #expect(workshop.openingSession(for: record) == nil)
+    }
+
     @Test func parkedFilesUseTheWorkspaceAndExposeSourceProse() {
         let folder = "StrengthArchitect-/docs/plans/example"
         let root = "/dev/strengtharchitect"
