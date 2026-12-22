@@ -52,7 +52,12 @@ struct InboxView: View {
                 VStack(spacing: 0) {
                     InboxBackBar()
                     PaneDivider(.horizontal)
-                    ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+                    if let error = model.inbox.lastError {
+                        Text(error).foregroundStyle(Theme.destructive)
+                        Button("Try Again") { model.openInboxConversation(id, order: model.keyboard.readerOrder) }
+                    } else {
+                        ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+                    }
                 }
             }
         }
@@ -66,7 +71,7 @@ private struct InboxBackBar: View {
     var body: some View {
         HStack {
             Button { model.performNav(.backToIndex) } label: {
-                Label(model.inbox.showDone ? "Archive" : "Inbox", systemImage: "chevron.left").font(.ui(size: 13))
+                Label(model.destination == .seats ? "Workshop" : (model.inbox.showDone ? "Archive" : "Inbox"), systemImage: "chevron.left").font(.ui(size: 13))
             }
             .buttonStyle(.plain)
             .foregroundStyle(Theme.accentBright)

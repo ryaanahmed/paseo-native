@@ -5,37 +5,72 @@ import SwiftUI
 struct MobileSeatsView: View {
     @Environment(AppModel.self) private var model
 
+    @State private var writing = false
+
     var body: some View {
-        let page = model.seatsPage
-        List {
-            if let error = page.error {
-                Text(error).foregroundStyle(Theme.destructive)
+        let detail = model.seats.workshop.detail
+        let reading = model.inbox.selection != nil
+        ZStack {
+            // The phone detail column has no push stack. Keep the directory
+            // mounted so Back restores the same search and scroll position.
+            WorkshopDirectory()
+                .refreshable { await model.pollSeats(force: true) }
+                .opacity(detail == nil && !reading ? 1 : 0)
+                .disabled(detail != nil || reading)
+                .allowsHitTesting(detail == nil && !reading)
+                .accessibilityHidden(detail != nil || reading)
+            if let detail {
+                project(detail)
+                    .id(detail.card.id)
+                    .opacity(reading ? 0 : 1)
+                    .disabled(reading)
+                    .allowsHitTesting(!reading)
+                    .accessibilityHidden(reading)
             }
-            ForEach(page.cards) { card in
-                Section(card.name) {
-                    MobileSeatState(card: card)
-                    ForEach(card.conversations) { conversation in
-                        Button {
-                            model.openSeatConversation(conversation.id)
-                        } label: {
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text(conversation.subject)
-                                Text(conversation.waitingOn).font(.footnote).foregroundStyle(.secondary)
-                            }
-                        }
+            if reading { MobileInboxView() }
+        }
+        .navigationBarTitleDisplayMode(.inline)
+        .navigationTitle(detail?.card.name ?? String(localized: "Workshop", bundle: AppBuild.resources))
+        .navigationBarBackButtonHidden(reading || detail != nil)
+        .toolbar {
+            if !reading {
+                if detail != nil {
+                    ToolbarItem(placement: .topBarLeading) {
+                        Button("Workshop", systemImage: "chevron.left") { model.seats.workshop.select(nil) }
                     }
-                    ForEach(card.plans) { plan in
-                        MobileSeatPlan(plan: plan, seatAgentId: card.agentId)
+                }
+                ToolbarItemGroup(placement: .topBarTrailing) {
+                    WorkshopDiscussionButton()
+                    Button("Write", systemImage: "square.and.pencil") {
+                        model.prepareWorkshopMessage(project: detail?.card.id)
+                        writing = true
+                    }
+                    .disabled(model.inbox.busy)
+                }
+            }
+        }
+        .sheet(isPresented: $writing) { MobileInboxWriteView() }
+        .task { await model.followSeatsPage() }
+    }
+
+    private func project(_ detail: WorkshopDetail) -> some View {
+        let card = detail.card
+        return List {
+            MobileSeatState(card: card)
+            ForEach(card.conversations) { conversation in
+                Button { model.openSeatConversation(conversation.id, project: card.id) } label: {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(conversation.subject)
+                        Text(conversation.waitingOn).font(.footnote).foregroundStyle(.secondary)
                     }
                 }
             }
-            if page.cards.isEmpty && page.error == nil {
-                Text("No seats yet.").foregroundStyle(.secondary)
+            ForEach(card.plans) { plan in
+                MobileSeatPlan(plan: plan, seatAgentId: card.agentId)
             }
+            WorkshopRecords(detail: detail)
         }
-        .navigationBarTitleDisplayMode(.inline)
         .refreshable { await model.pollSeats(force: true) }
-        .task { await model.followSeatsPage() }
     }
 }
 

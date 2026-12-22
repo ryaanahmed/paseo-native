@@ -30,12 +30,26 @@ extension AppModel {
     /// the page goes. It is derived once per change of what it reads, not in the page's `body`. An equal result
     /// assigns nothing a view sees, so an agent update that changes no seat's line redraws nothing.
     func followSeatsPage() async {
-        await followDerivation({ self.makeSeatsPage() }, cost: derivationCost) { self.seatsPage = $0 }
+        var previousState: SeatState?
+        var previousThreads: [InboxConversation]?
+        await followDerivation({ self.makeSeatsPage() }, cost: derivationCost) { page in
+            // A session elsewhere on the host can wake this derivation.
+            // Only rebuild the directory when a project or its mail changed.
+            let state = self.seats.state
+            let threads = self.inbox.list.conversations
+            guard page != self.seatsPage || state != previousState || threads != previousThreads else { return }
+            previousState = state
+            previousThreads = threads
+            self.seatsPage = page
+            self.seats.workshop.update(page: page, state: state, conversations: threads)
+        }
     }
 
     func openSeats() {
         guard inbox.isShown else { return }
+        if inbox.selection != nil { inbox.showIndex() }
         destination = .seats
+        inbox.wake.wake()
         revealDetail += 1
         Task { await pollSeats(force: true) }
     }
@@ -110,10 +124,19 @@ extension AppModel {
         openFile(path, line: line, in: WorkspaceRef(serverId: host.id, workspaceId: workspaceId))
     }
 
-    /// Opens one of the seat's conversations in the Inbox.
-    func openSeatConversation(_ id: String) {
-        revealInbox()
-        Task { await inbox.select(id, client: inboxClient()) }
+    /// Keep Workshop mounted behind the shared reader. Back and archiving
+    /// sends clear the Inbox selection and reveal the same project.
+    func openSeatConversation(_ id: String, project: String? = nil) {
+        guard !inbox.busy else { return }
+        openInboxConversation(id, order: seats.workshop.threadOrder(in: project))
+    }
+
+    func prepareWorkshopMessage(project: String?) {
+        guard let project, inbox.drafts.newMessage.isEmpty,
+              inbox.list.seats.contains(where: { $0.name == project }) else { return }
+        var draft = InboxNewMessageDraft()
+        draft.seat = project
+        inbox.drafts.setNewMessage(draft)
     }
 
     /// The question's "Run" answer.

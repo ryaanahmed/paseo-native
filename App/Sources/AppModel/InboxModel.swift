@@ -220,8 +220,11 @@ struct InboxIndex: Equatable, Sendable {
 /// An answer closes the question, and so does a plain reply of his: from then on the conversation is mail. A later
 /// seat message with new options opens a question again.
 func openCardQuestion(_ conversation: InboxConversation) -> InboxMessage? {
-    guard let index = conversation.messages.lastIndex(where: { !$0.options.isEmpty }) else { return nil }
-    let replied = conversation.messages[(index + 1)...].contains { $0.isFromOwner }
+    guard conversation.state != .closed,
+          let index = conversation.messages.lastIndex(where: { !$0.options.isEmpty }) else { return nil }
+    let replied = conversation.messages[(index + 1)...].contains {
+        $0.isFromOwner || $0.from == "hanley" || $0.answer != nil
+    }
     return replied ? nil : conversation.messages[index]
 }
 
@@ -438,7 +441,11 @@ final class InboxModel {
         }
         lastPoll = now
         do {
-            let fresh = try await client.list()
+            let before = list
+            let response = try await client.list()
+            // An older read must not restore a badge cleared by a send.
+            guard list == before else { return }
+            let fresh = response == before ? before : Self.distinctThreads(response)
             // Each value is Equatable, so assigning an equal one notifies no view: a quiet poll redraws nothing.
             // The wait ends in the same change as the list arrives, so the sidebar derives once, with the seats.
             if hostId != target { hide() }
@@ -454,6 +461,18 @@ final class InboxModel {
             if target == rememberedHostId { awaitingFirstList = false }
             lastError = "\(error)"
         }
+    }
+
+    /// Inbox, the sidebar and Workshop count the same newest row per thread.
+    private static func distinctThreads(_ response: InboxList) -> InboxList {
+        var seen = Set<String>()
+        for thread in response.conversations {
+            if !seen.insert(thread.id).inserted { break }
+        }
+        guard seen.count != response.conversations.count else { return response }
+        seen.removeAll(keepingCapacity: true)
+        let unique = response.conversations.filter { seen.insert($0.id).inserted }
+        return InboxList(conversations: unique, seats: response.seats)
     }
 
     /// The conversations in `fresh` that wait on him and did not in `previous`, or that changed since: a new message
@@ -574,7 +593,7 @@ final class InboxModel {
     /// Sends the open conversation's reply box. Returns true when the plugin took the message. The draft loses the
     /// text sent; anything typed after it while the send was out stays for the next message.
     func reply(_ kind: InboxSendKind, client: InboxClient) async -> Bool {
-        guard let open else { return false }
+        guard let open, selection == .conversation(open.id) else { return false }
         let id = open.id
         let text = drafts.reply(id)
         guard await send(kind, fromInbox: isInInbox(open), {
@@ -603,18 +622,27 @@ final class InboxModel {
 
     /// Answers the open card with an option, and the reply box as an optional note.
     func answer(_ option: Int, client: InboxClient) async -> Bool {
-        guard let open, cardOption(option, in: open) != nil else { return false }
-        let note = drafts.reply(open.id).trimmingCharacters(in: .whitespacesAndNewlines)
+        // A poll can close the card while its replacement messages are still
+        // loading. The plugin serializes answers that race after this check.
+        guard !busy, let open, selection == .conversation(open.id),
+              cardOption(option, in: open) != nil else { return false }
+        if let listed = list.conversations.first(where: { $0.id == open.id }),
+           listed.state == .closed || (listed.updatedAt ?? .distantPast) > (open.updatedAt ?? .distantPast) {
+            await reloadOpenIfChanged(client: client)
+            return false
+        }
+        let draft = drafts.reply(open.id)
+        let note = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard await send(.archiving, fromInbox: isInInbox(open), {
             try await client.answer(open.id, option: option, note: note.isEmpty ? nil : note, delivery: Self.defaultDelivery)
         }) else { return false }
-        drafts.setReply("", for: open.id)
+        drafts.setReply(Self.draftAfterSending(draft, from: drafts.reply(open.id)), for: open.id)
         return true
     }
 
     /// Done: closes the open conversation. It is no longer kept in the inbox.
     func close(client: InboxClient) async -> Bool {
-        guard let id = open?.id else { return false }
+        guard let id = open?.id, selection == .conversation(id) else { return false }
         guard await perform({ try await client.close(id) }) != nil else { return false }
         kept[id] = nil
         return true
@@ -652,6 +680,7 @@ final class InboxModel {
     /// Runs one call that returns the changed conversation, shows it, puts it at the top of the list and returns
     /// it. A failed call returns nil and leaves the selection and the reader as they were.
     private func perform(_ call: () async throws -> InboxConversation) async -> InboxConversation? {
+        guard !busy else { return nil }
         busy = true
         defer { busy = false }
         do {

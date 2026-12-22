@@ -20,7 +20,7 @@ extension AppModel {
         switch destination {
         case .agent: .timeline
         case .inbox: inbox.isShown ? (inbox.selection == nil ? .inbox : .inboxReader) : .other
-        case .seats: inbox.isShown ? .seats : .other
+        case .seats: inbox.isShown ? (inbox.selection == nil ? .seats : .inboxReader) : .other
         default: .other
         }
     }
@@ -36,7 +36,7 @@ extension AppModel {
             guard inbox.isShown else { return }
             openSeats()
             keys.pane = .main
-            if keys.seatRow == nil { keys.seatRow = seatsPage.cards.first?.id }
+            if keys.seatRow == nil { keys.seatRow = seats.workshop.rowIDs.first }
         case .move(let delta):
             moveHighlight(by: delta)
         case .scroll(let move):
@@ -53,7 +53,7 @@ extension AppModel {
                 // Past the end of the content, which the reader's scroll stops at.
                 keys.readerScrolls?.request(last ? .points(.greatestFiniteMagnitude) : .top)
             case .seats:
-                let rows = seatsPage.cards.map(\.id)
+                let rows = seats.workshop.rowIDs
                 keys.seatRow = last ? rows.last : rows.first
             case .other:
                 break
@@ -70,7 +70,7 @@ extension AppModel {
             } else if navMainPage == .inbox, !(keys.inboxRow.map({ navInboxRows.contains($0) }) ?? false) {
                 keys.inboxRow = defaultInboxRow()
             } else if navMainPage == .seats, keys.seatRow == nil {
-                keys.seatRow = seatsPage.cards.first?.id
+                keys.seatRow = seats.workshop.rowIDs.first
             }
         case .nextAttention(let direction):
             keys.lastJump = direction
@@ -191,7 +191,7 @@ extension AppModel {
         }
         switch navMainPage {
         case .inbox: keys.inboxRow = NavKeys.moved(from: keys.inboxRow, in: navInboxRows, by: delta)
-        case .seats: keys.seatRow = NavKeys.moved(from: keys.seatRow, in: seatsPage.cards.map(\.id), by: delta)
+        case .seats: keys.seatRow = NavKeys.moved(from: keys.seatRow, in: seats.workshop.rowIDs, by: delta)
         case .timeline, .inboxReader, .other: break
         }
     }
@@ -215,8 +215,12 @@ extension AppModel {
             guard let id = keys.inboxRow, let row = inboxGroups.index.rows.first(where: { $0.id == id }) else { return }
             openInboxRow(row)
         case .seats:
-            guard let card = seatsPage.cards.first(where: { $0.id == keys.seatRow }) else { return }
-            openSeatSession(card.primarySession.session)
+            guard let row = keys.seatRow else { return }
+            if let thread = seats.workshop.needsYou.first(where: { "c:" + $0.id == row }) {
+                openSeatConversation(thread.id)
+            } else if seats.workshop.projects.contains(where: { $0.id == row }) {
+                seats.workshop.select(row)
+            }
         case .timeline, .inboxReader, .other:
             break
         }

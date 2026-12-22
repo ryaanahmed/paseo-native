@@ -1,21 +1,177 @@
-// The Seats page (Mac only): one block per Strength Architect seat, in the readout's order. A block shows the
-// seat and what it is doing, its open inbox conversations and its plans, with each plan's progress and the results
-// not yet written into it. Every value comes finished from `AppModel.seatsPage`; these views only draw it.
-
-#if os(macOS)
 import PaseoKit
 import SwiftUI
 
+/// Both platforms keep this directory in place while the reader has the keys.
+struct WorkshopDirectory: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        @Bindable var workshop = model.seats.workshop
+        let page = model.seatsPage
+        ScrollViewReader { proxy in
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 12) {
+                    Text("Needs you · \(workshop.needsYou.count)").font(.headline)
+                    if let error = model.inbox.lastError {
+                        Text(error).foregroundStyle(Theme.destructive)
+                    }
+                    ForEach(workshop.needsYou) { thread in
+                        WorkshopThread(thread: thread, project: nil)
+                            .navRow(.seats, id: "c:" + thread.id)
+                    }
+
+                    Divider()
+                    TextField("Search projects", text: $workshop.search)
+                        .textFieldStyle(.roundedBorder)
+                    Picker("Projects", selection: $workshop.filter) {
+                        Text("All").tag(Workshop.Filter.all)
+                        Text("Working").tag(Workshop.Filter.working)
+                        Text("Waiting").tag(Workshop.Filter.waiting)
+                    }
+                    .labelsHidden()
+                    .pickerStyle(.segmented)
+                    if let error = page.error {
+                        Text("Project status may be stale.").font(.headline)
+                        Text(error).foregroundStyle(Theme.destructive).textSelection(.enabled)
+                    }
+                    ForEach(workshop.projects) { project in
+                        Button {
+                            model.keyboard.seatRow = project.id
+                            workshop.select(project.id)
+                        } label: {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(project.id).font(.headline)
+                                HStack {
+                                    Text(project.activity)
+                                    if project.decisions > 0 {
+                                        Text("\(project.decisions) for you").foregroundStyle(Theme.accent)
+                                    }
+                                }
+                                if let step = project.step { Text(step).foregroundStyle(.secondary).lineLimit(2) }
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.vertical, 5)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .navRow(.seats, id: project.id)
+                    }
+                    if workshop.projects.isEmpty && page.error == nil {
+                        Text("No matching projects.").foregroundStyle(.secondary)
+                    }
+                }
+                .padding()
+            }
+            .background { NavListFollower(list: .seats, proxy: proxy) }
+        }
+    }
+}
+
+private struct WorkshopThread: View {
+    let thread: InboxConversation
+    let project: String?
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        Button { model.openSeatConversation(thread.id, project: project) } label: {
+            VStack(alignment: .leading, spacing: 4) {
+                if project == nil { Text(thread.seat).font(.caption).foregroundStyle(Theme.accent) }
+                Text(thread.subject).font(.headline).lineLimit(2)
+                if !thread.snippet.isEmpty { Text(thread.snippet).lineLimit(2).foregroundStyle(.secondary) }
+                if let progress = thread.progressLabel { Text(progress).font(.caption) }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(model.inbox.busy)
+    }
+}
+
+/// Under the project's live sessions, show its other conversations and the
+/// run records that can still be inspected after a worker has returned.
+struct WorkshopRecords: View {
+    let detail: WorkshopDetail
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        if let id = detail.card.agentId {
+            Text(id).font(.caption.monospaced()).textSelection(.enabled)
+        }
+        if let id = detail.card.coordinatorSession?.session?.agentId {
+            Text(id).font(.caption.monospaced()).textSelection(.enabled)
+        }
+        ForEach(detail.followUps) { thread in
+            WorkshopThread(thread: thread, project: detail.card.id)
+        }
+        if !detail.withJohn.isEmpty {
+            Text("With John").font(.headline)
+            ForEach(detail.withJohn) { thread in
+                WorkshopThread(thread: thread, project: detail.card.id)
+            }
+        }
+        if !detail.attempts.isEmpty {
+            Text("Shagirds").font(.headline)
+            ForEach(detail.attempts, id: \.workshopID) { run in
+                DisclosureGroup(run.name ?? run.agentId) {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(run.agentId).font(.caption.monospaced())
+                        if let status = run.status {
+                            Text(status)
+                        } else {
+                            Text("Open")
+                        }
+                        if let outcome = run.outcome { Text(outcome) }
+                        if !run.plan.isEmpty {
+                            Button(run.plan) { model.openSeatFile(run.plan, seatAgentId: detail.card.agentId) }
+                        }
+                        if !run.row.isEmpty { Text(run.row) }
+                        if !run.runDirectory.isEmpty {
+                            Text(run.runDirectory).font(.caption.monospaced())
+                            if run.completedAt != nil {
+                                Button("Open handoff") {
+                                    model.openSeatFile(run.runDirectory + "/handoff.md", seatAgentId: detail.card.agentId)
+                                }
+                            }
+                        }
+                    }
+                    .textSelection(.enabled)
+                }
+            }
+        }
+        if !detail.history.isEmpty {
+            Text("History").font(.headline)
+            ForEach(detail.history) { thread in
+                WorkshopThread(thread: thread, project: detail.card.id)
+            }
+        }
+    }
+}
+
+#if os(macOS)
 struct SeatsView: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
-        VStack(spacing: 0) {
-            SeatsHeader()
-            PaneDivider(.horizontal)
-            SeatCards()
+        let reading = model.inbox.selection != nil
+        ZStack {
+            VStack(spacing: 0) {
+                SeatsHeader()
+                PaneDivider(.horizontal)
+                HStack(spacing: 0) {
+                    WorkshopDirectory().frame(minWidth: 230, idealWidth: 320, maxWidth: 380)
+                    Divider()
+                    SeatCards().frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+            }
+            .opacity(reading ? 0 : 1)
+            .disabled(reading)
+            .allowsHitTesting(!reading)
+            .accessibilityHidden(reading)
+            if reading { InboxView(model: model) }
         }
         .background(Theme.surface0)
+        .navigationTitle("Workshop")
         .task { await model.followSeatsPage() }
     }
 }
@@ -26,8 +182,14 @@ private struct SeatsHeader: View {
 
     var body: some View {
         HStack(spacing: 10) {
-            Text("Seats").font(.ui(size: 16, weight: .medium))
+            Text("Workshop").font(.ui(size: 16, weight: .medium))
             Spacer()
+            WorkshopDiscussionButton()
+            Button("Write", systemImage: "square.and.pencil") {
+                model.prepareWorkshopMessage(project: model.seats.workshop.detail?.card.id)
+                model.inbox.newMessage()
+            }
+            .disabled(model.inbox.busy)
             if model.seats.reading { ProgressView().controlSize(.small) }
             if let readAt = model.seatsPage.readAt {
                 Text(readAt).font(.ui(size: 11)).foregroundStyle(Theme.muted)
@@ -35,14 +197,13 @@ private struct SeatsHeader: View {
             Button { Task { await model.pollSeats(force: true) } } label: { Image(systemName: "arrow.clockwise") }
                 .buttonStyle(.plain).foregroundStyle(Theme.muted)
                 .disabled(model.seats.reading)
-                .help("Read the seats again")
-                .accessibilityLabel("Read the seats again")
+                .help("Refresh Workshop")
+                .accessibilityLabel("Refresh Workshop")
         }
         .padding(.horizontal, 20).frame(height: 44)
     }
 }
 
-/// The blocks, with the last read's error above them.
 private struct SeatCards: View {
     @Environment(AppModel.self) private var model
 
@@ -50,32 +211,31 @@ private struct SeatCards: View {
         #if DEBUG
         let _ = DailyUseBodyCounters.counts?.seatCards += 1
         #endif
-        let page = model.seatsPage
-        ScrollViewReader { proxy in
-        ScrollView {
-            LazyVStack(alignment: .leading, spacing: 0) {
-                if let error = page.error {
-                    Text(error).font(.ui(size: 12)).foregroundStyle(Theme.destructive).lineLimit(3).textSelection(.enabled)
-                        .padding(.horizontal, 20).padding(.top, 12)
+        if let detail = model.seats.workshop.detail {
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 12) {
+                    SeatCardView(card: detail.card)
+                    ForEach(detail.card.conversations) { conversation in
+                        Button { model.openSeatConversation(conversation.id, project: detail.card.id) } label: {
+                            HStack {
+                                Text(conversation.subject).lineLimit(2)
+                                Spacer()
+                                Text(conversation.waitingOn).foregroundStyle(.secondary)
+                            }
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    WorkshopRecords(detail: detail)
                 }
-                ForEach(page.cards) { card in
-                    SeatCardView(card: card)
-                        .navRow(.seats, id: card.id, cornerRadius: 8, inset: 6)
-                    Rectangle().fill(Theme.borderAccent.opacity(0.5)).frame(height: 1)
-                }
-                if page.cards.isEmpty && page.error == nil {
-                    Text("No seats yet.").font(.ui(size: 13)).foregroundStyle(Theme.muted).padding(20)
-                }
+                .padding()
             }
-            .frame(maxWidth: 900, alignment: .leading)
-            .frame(maxWidth: .infinity, alignment: .leading)
-        }
-        .background { NavListFollower(list: .seats, proxy: proxy) }
+            .id(detail.card.id)
         }
     }
 }
 
-/// One seat: its name and state, its open conversations, its plans.
+/// The selected project’s sessions and plans.
 struct SeatCardView: View {
     let card: SeatCard
     @Environment(AppModel.self) private var model
@@ -104,13 +264,6 @@ struct SeatCardView: View {
                 Text("The plan check did not start: \(error)")
                     .font(.ui(size: 12)).foregroundStyle(Theme.destructive).lineLimit(2).textSelection(.enabled)
             }
-            if !card.conversations.isEmpty {
-                VStack(alignment: .leading, spacing: 4) {
-                    ForEach(card.conversations) { conversation in
-                        conversationLine(conversation)
-                    }
-                }
-            }
             if !card.plans.isEmpty {
                 VStack(alignment: .leading, spacing: 6) {
                     ForEach(card.plans) { plan in
@@ -119,7 +272,7 @@ struct SeatCardView: View {
                 }
             }
         }
-        .padding(.horizontal, 20).padding(.vertical, 14)
+        .padding(.vertical, 6)
         .confirmationDialog(Text("Run a plan check of \(card.name)?"),
                             isPresented: Binding(get: { card.check == .confirming },
                                                  set: { if !$0 { model.seats.cancelCheck() } }),
@@ -188,21 +341,7 @@ struct SeatCardView: View {
         }
     }
 
-    // MARK: Conversations and plans
-
-    private func conversationLine(_ conversation: SeatConversationLine) -> some View {
-        Button { model.openSeatConversation(conversation.id) } label: {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Image(systemName: conversation.waitingOnYou ? "circle.fill" : "circle").font(.ui(size: 6))
-                    .foregroundStyle(conversation.waitingOnYou ? Theme.accent : Theme.muted)
-                Text(conversation.subject).font(.ui(size: 13)).lineLimit(1)
-                Text(conversation.waitingOn).font(.ui(size: 12)).foregroundStyle(Theme.muted).lineLimit(1).fixedSize()
-            }
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .help("Open in the Inbox")
-    }
+    // MARK: Plans
 
     private func planLine(_ plan: SeatPlanLine) -> some View {
         VStack(alignment: .leading, spacing: 3) {

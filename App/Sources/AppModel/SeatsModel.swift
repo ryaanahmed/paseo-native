@@ -219,6 +219,8 @@ enum SeatsPage {
                         confirming: String?,
                         session: (String?) -> (serverId: String, agent: Agent)?, runningWorkers: (AgentRef) -> Int,
                         now: Date) -> SeatsPageContent {
+        // Join each thread once, even when there are hundreds of projects.
+        let bySeat = Dictionary(grouping: conversations, by: \.seat)
         let cards = seats(state: state, inboxSeats: inboxSeats).map { seat in
             let split = seat.coordinatorAgentId != nil
             let primary = sessionLine(title: split ? String(localized: "Decider", bundle: AppBuild.resources) : seat.name,
@@ -245,7 +247,7 @@ enum SeatsPage {
                 name: seat.name, primarySession: primary, coordinatorSession: coordinator,
                 agentId: seat.agentId, workerParents: parents,
                 runningWorkers: running, workers: workersText(running),
-                conversations: conversationLines(seat: seat.name, conversations: conversations),
+                conversations: conversationLines(seat: seat.name, conversations: bySeat[seat.name] ?? []),
                 plans: (seat.record?.plans ?? []).map {
                     planLine($0, progress: progress[progressKey(seat: seat.name, root: $0.root)], now: now)
                 },
@@ -513,6 +515,8 @@ func seatErrorText(_ error: Error) -> String {
 
 @MainActor @Observable
 final class SeatsModel {
+    let workshop = Workshop()
+
     private struct Readout: Sendable {
         var state: SeatState?
         var planProgress: [String: SeatPlanProgress] = [:]
@@ -745,5 +749,131 @@ final class SeatsModel {
             if now >= end { checks[seat] = nil } else { earliest = min(earliest ?? end, end) }
         }
         nextCheckExpiry = earliest
+    }
+}
+
+/// A project keeps its assignment name when its session changes. The current RPC
+/// reports activity and runs, but gives no lifecycle or dependency state.
+struct WorkshopProject: Identifiable, Equatable {
+    var id: String { card.id }
+    let card: SeatCard
+    let working: Bool
+    let waiting: Bool
+    let activity: String
+    let step: String?
+    let decisions: Int
+}
+
+/// The same session can return more than one attempt.
+extension SeatRun {
+    var workshopID: String { runDirectory.isEmpty ? agentId : runDirectory }
+}
+
+/// Only the selected project needs its history and individual attempts.
+struct WorkshopDetail: Equatable {
+    let card: SeatCard
+    let followUps: [InboxConversation]
+    let withJohn: [InboxConversation]
+    let history: [InboxConversation]
+    let attempts: [SeatRun]
+}
+
+@MainActor @Observable
+final class Workshop {
+    enum Filter: Hashable { case all, working, waiting }
+
+    var filter = Filter.all {
+        didSet { if filter != oldValue { applyFilter() } }
+    }
+    var search = "" {
+        didSet { if search != oldValue { applyFilter() } }
+    }
+    private(set) var needsYou: [InboxConversation] = []
+    private(set) var projects: [WorkshopProject] = []
+    private(set) var detail: WorkshopDetail?
+    private(set) var rowIDs: [String] = []
+
+    @ObservationIgnored private var directory: [WorkshopProject] = []
+    @ObservationIgnored private var records: [String: SeatRecord] = [:]
+    @ObservationIgnored private var threads: [String: [InboxConversation]] = [:]
+    @ObservationIgnored private var selected: String?
+
+    func update(page: SeatsPageContent, state: SeatState?, conversations: [InboxConversation]) {
+        // Inbox owns the audience and badge rule. A thread can outlive its assignment.
+        needsYou = conversations.filter(\.needsAnswer)
+        threads = Dictionary(grouping: conversations, by: \.seat)
+        records = Dictionary((state?.seats ?? []).map { ($0.seat, $0) }, uniquingKeysWith: { first, _ in first })
+
+        directory = page.cards.map { card in
+            let mail = threads[card.name] ?? []
+            let decisions = mail.count(where: \.needsAnswer)
+            let john = mail.contains { $0.isForCoFounderOnly && $0.state == .waitingOnYou }
+            let working = card.runningWorkers > 0 || card.primarySession.bucket == .running
+                || card.coordinatorSession?.bucket == .running
+            let waiting = !working && (decisions > 0 || john || card.primarySession.bucket == .needsInput
+                || card.coordinatorSession?.bucket == .needsInput)
+            let activity: String
+            if working {
+                activity = String(localized: "Working", bundle: AppBuild.resources)
+            } else if decisions > 0 {
+                activity = String(localized: "Waiting on you", bundle: AppBuild.resources)
+            } else if john {
+                activity = String(localized: "Waiting on John", bundle: AppBuild.resources)
+            } else if let coordinator = card.coordinatorSession, coordinator.bucket == .needsInput {
+                activity = coordinator.status
+            } else if card.primarySession.session == nil {
+                activity = String(localized: "Unknown", bundle: AppBuild.resources)
+            } else {
+                activity = card.primarySession.status
+            }
+            let run = records[card.id]?.openRuns.first
+            let step = run?.outcome ?? run.flatMap(WorkerNaming.planLine) ?? card.plans.first?.name
+            return WorkshopProject(card: card, working: working, waiting: waiting,
+                                   activity: activity, step: step, decisions: decisions)
+        }
+        applyFilter()
+    }
+
+    private func applyFilter() {
+        let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
+        projects = directory.filter { project in
+            if filter == .working && !project.working { return false }
+            if filter == .waiting && !project.waiting { return false }
+            return query.isEmpty || project.id.localizedCaseInsensitiveContains(query)
+                || project.card.agentId?.localizedCaseInsensitiveContains(query) == true
+                || project.step?.localizedCaseInsensitiveContains(query) == true
+        }
+        rowIDs = needsYou.map { "c:" + $0.id } + projects.map(\.id)
+        select(selected)
+    }
+
+    func select(_ name: String?) {
+        selected = name
+        #if os(macOS)
+        let project = projects.first { $0.id == name } ?? projects.first
+        #else
+        // Answering the last question can remove a project from Waiting.
+        // Keep its detail open until the person goes back to the directory.
+        let project = directory.first { $0.id == name }
+        #endif
+        guard let project else {
+            detail = nil
+            return
+        }
+        let mail = threads[project.id] ?? []
+        let record = records[project.id]
+        var seen = Set<String>()
+        let runs = (record?.openRuns ?? []) + (record?.settledRuns24h ?? [])
+        let attempts = runs.filter { seen.insert($0.workshopID).inserted }
+        detail = WorkshopDetail(card: project.card,
+                                followUps: mail.filter { $0.state == .waitingOnYou && !$0.needsAnswer && !$0.isForCoFounderOnly },
+                                withJohn: mail.filter { $0.isForCoFounderOnly && $0.state == .waitingOnYou },
+                                history: mail.filter { $0.state == .closed },
+                                attempts: attempts)
+    }
+
+    func threadOrder(in project: String?) -> [String] {
+        if let project { return threads[project]?.map(\.id) ?? [] }
+        return needsYou.map(\.id)
     }
 }

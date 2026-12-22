@@ -15,7 +15,7 @@ struct MobileInboxView: View {
                 .navigationBarBackButtonHidden(true)
                 .toolbar {
                     ToolbarItem(placement: .topBarLeading) {
-                        Button("Inbox", systemImage: "chevron.left") { model.inbox.showIndex() }
+                        Button(model.destination == .seats ? "Workshop" : "Inbox", systemImage: "chevron.left") { model.inbox.showIndex() }
                             .disabled(model.inbox.busy)
                     }
                 }
@@ -405,7 +405,7 @@ struct MobileInboxMessageView: View {
     }
 }
 
-private struct MobileInboxWriteView: View {
+struct MobileInboxWriteView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
 
@@ -451,7 +451,7 @@ private struct MobileInboxWriteView: View {
         guard !model.inbox.busy, let client = model.inboxClient() else { return }
         Task {
             guard await model.inbox.write(.archiving, client: client) else { return }
-            model.inbox.showDone = false
+            if model.destination != .seats { model.inbox.showDone = false }
             dismiss()
         }
     }

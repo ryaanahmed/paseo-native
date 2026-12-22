@@ -156,12 +156,19 @@ extension AppModel {
         keyboard.inboxRow = "c:" + id
         keyboard.readerOrder = order
         let client = inboxClient()
-        Task { await inbox.select(id, client: client) }
+        Task {
+            await inbox.select(id, client: client)
+            if client == nil { inbox.report(String(localized: "Inbox is offline", bundle: AppBuild.resources)) }
+        }
     }
 
     /// A number key or an answer button: answers the open card's option at once, with the reply box as its note.
     func answerInboxCard(_ option: Int) {
-        sendFromInbox { await $0.answer(option, client: $1) }
+        guard let question = inbox.openQuestion else { return }
+        sendFromInbox { inbox, client in
+            guard inbox.openQuestion == question else { return false }
+            return await inbox.answer(option, client: client)
+        }
     }
 
     /// A send from the Mac's reader or new message form: a reply, a new message or a card answer. After an
@@ -170,10 +177,11 @@ extension AppModel {
     /// conversation and the index's highlight moves to it, so u and i return to it.
     func sendFromInbox(_ send: @escaping @MainActor (InboxModel, InboxClient) async -> Bool) {
         guard let client = inboxClient() else { return }
-        let from: String? = if case .conversation(let id) = inbox.selection { id } else { nil }
+        let selection = inbox.selection
+        let from: String? = if case .conversation(let id) = selection { id } else { nil }
         let next = from.flatMap { InboxIndex.neighbour(of: $0, in: inboxGroups.index.conversationIds) }.map { "c:" + $0 }
         Task {
-            guard await send(inbox, client) else { return }
+            guard inbox.selection == selection, await send(inbox, client) else { return }
             keyboard.pane = .main
             switch inbox.selection {
             case nil: keyboard.inboxRow = next
@@ -203,7 +211,7 @@ extension AppModel {
     /// the sidebar count. A host without the plugin is never called, except the remembered one at launch.
     func pollInbox(force: Bool = false) async {
         endInboxWaitIfUnanswerable()
-        guard force || inbox.isDue(now: Date(), frontmost: destination == .inbox) else { return }
+        guard force || inbox.isDue(now: Date(), frontmost: destination == .inbox || destination == .seats) else { return }
         let target = InboxModel.pollTarget(hosts.map { ($0.id, $0.listsInboxPlugin) }, current: inbox.hostId)
             ?? rememberedInboxHostToTry
         let client = target.flatMap { host($0) }.flatMap { try? $0.inboxClient() }
@@ -269,7 +277,7 @@ extension AppModel {
     private func pollInboxUntilCancelled() async {
         while !Task.isCancelled {
             await pollInbox()
-            let next = inbox.nextPoll(frontmost: destination == .inbox)
+            let next = inbox.nextPoll(frontmost: destination == .inbox || destination == .seats)
             if next == nil { wakeInboxWhenAHostListsThePlugin() }
             await inbox.wake.sleep(until: next)
         }

@@ -1,0 +1,160 @@
+import Foundation
+import Testing
+@testable import PaseoKit
+@testable import PaseoUI
+
+@MainActor @Suite(.serialized) struct WorkshopTests {
+    @Test func badgeAndDirectoryShareOneDecisionPerThreadAcrossFilters() async throws {
+        let response: JSONValue = [
+            "seats": [["name": "Engine"], ["name": "Tooling"]],
+            "conversations": [
+                ["id": "both", "seat": "Engine", "state": "waiting_on_you", "to": "both",
+                 "subject": "Choose", "snippet": "Release today?"],
+                ["id": "both", "seat": "Engine", "state": "waiting_on_you"],
+                ["id": "mine", "seat": "Engine", "state": "waiting_on_you"],
+                ["id": "other", "seat": "Unlisted", "state": "waiting_on_you"],
+                ["id": "john", "seat": "Engine", "state": "waiting_on_you", "to": "hanley"],
+                ["id": "reply", "seat": "Engine", "state": "waiting_on_you", "needsAnswer": false],
+                ["id": "done", "seat": "Engine", "state": "closed", "progress": "Answered"],
+                ["id": "sent", "seat": "Engine", "state": "waiting_on_seat"]
+            ]
+        ]
+        let model = await InboxNavigationTests.model(FakeInboxPlugin(["list": response]))
+        let workshop = model.seats.workshop
+        workshop.update(page: model.makeSeatsPage(), state: nil, conversations: model.inbox.list.conversations)
+        workshop.select("Engine")
+        #expect(workshop.detail?.withJohn.map(\.id) == ["john"])
+        #expect(workshop.detail?.history.map(\.id) == ["done"])
+        #expect(workshop.detail?.followUps.map(\.id) == ["reply"])
+        #expect(workshop.detail?.card.conversations.map(\.id) == ["both", "mine", "sent"])
+        workshop.search = "tool"
+        #expect(workshop.projects.map(\.id) == ["Tooling"])
+        workshop.filter = .working
+        #expect(workshop.projects.isEmpty)
+        #expect(workshop.needsYou.map(\.id) == ["both", "mine", "other"])
+        #expect(workshop.needsYou.first?.snippet == "Release today?")
+        #expect(workshop.needsYou.count == model.inbox.waitingCount)
+        #expect(workshop.rowIDs == ["c:both", "c:mine", "c:other"])
+    }
+
+    @Test func keyboardOpensTheFullReaderAndReturnsToWorkshopAfterBackAndAnswer() async throws {
+        let plugin = InboxNavigationTests.plugin()
+        let model = await InboxNavigationTests.model(plugin)
+        model.destination = .seats
+        let workshop = model.seats.workshop
+        let follow = Task { await model.followSeatsPage() }
+        defer { follow.cancel() }
+        #expect(await InboxConversationTests.until { workshop.needsYou.count == 2 })
+        workshop.search = "eng"
+        model.performNav(.first)
+        model.performNav(.activate)
+        #expect(await InboxConversationTests.until { model.inbox.openQuestion != nil })
+        #expect(model.navMainPage == .inboxReader)
+        #expect(model.inbox.open?.messages.count == 3)
+        #expect(model.inbox.openQuestion?.files == ["/calendar.md"])
+        #expect(model.inbox.openQuestion?.options.last?.files == ["/schedule.md"])
+
+        // A note begun in Needs you is still there from the project's thread.
+        let previous = model.inbox.drafts.reply("b")
+        defer { model.inbox.drafts.setReply(previous, for: "b") }
+        model.inbox.drafts.setReply("Use next week", for: "b")
+        InboxNavigationTests.press(model, "u")
+        #expect(model.navMainPage == .seats)
+        #expect(workshop.search == "eng")
+        let project = try #require(workshop.detail?.card)
+        model.openSeatConversation("b", project: project.id)
+        #expect(await InboxConversationTests.until { model.inbox.openQuestion != nil })
+        #expect(model.inbox.drafts.reply("b") == "Use next week")
+        InboxNavigationTests.press(model, "2")
+        #expect(await InboxConversationTests.until { workshop.needsYou.map(\.id) == ["a"] })
+        #expect(model.inbox.waitingCount == 1)
+        #expect(model.navMainPage == .seats)
+        #expect(workshop.detail?.history.first?.id == "b")
+        let answers = await plugin.calls.filter { $0.method == "answer" }
+        #expect(answers.count == 1)
+        #expect(answers.first?.input["text"] == "Use next week")
+        #expect(answers.first?.input["id"] == "b")
+
+        // A late message reopens a different archived thread without losing the answered card.
+        await plugin.seatWrites("x", text: "One more thing", at: "2026-12-05T17:00:00Z")
+        await model.inbox.refresh(target: "winbox", client: model.inboxClient())
+        #expect(await InboxConversationTests.until { workshop.needsYou.first?.id == "x" })
+        #expect(workshop.detail?.history.map(\.id) == ["b"])
+    }
+
+    @Test func anAnswerFromJohnClosesTheSameQuestionEvenAfterAPlainFollowUp() async throws {
+        let plugin = InboxNavigationTests.plugin()
+        let model = await InboxNavigationTests.model(plugin)
+        let client = try #require(model.inboxClient())
+        await model.inbox.select("b", client: client)
+        _ = try await client.answer("b", option: 1, note: nil, delivery: .steer)
+        await model.inbox.refresh(target: "winbox", client: client)
+        #expect(!(await model.inbox.answer(2, client: client)))
+        #expect(await plugin.calls.filter { $0.method == "answer" }.count == 1)
+
+        let reopened = InboxModelTests.card([
+            InboxModelTests.message("q", from: "Engine", options: 2),
+            InboxModelTests.message("answer", from: "hanley", answer: 1),
+            InboxModelTests.message("note", from: "Engine")
+        ])
+        #expect(openCardQuestion(reopened) == nil)
+    }
+
+    @Test func replacingTheSessionKeepsTheProjectAndItsDraftWhileOtherWorkRuns() throws {
+        let workshop = Workshop()
+        let inbox = InboxModelTests.makeInbox()
+        let questions = [InboxModelTests.conversation("card", "waiting_on_you")]
+        inbox.drafts.setReply("More context", for: "card")
+        for id in ["original", "replacement"] {
+            let state = try #require(SeatState([
+                "schema": "seat.state.v1", "seats": [
+                    ["seat": "Engine", "agentId": .string(id),
+                     "openRuns": [["agentId": "worker", "row": "A", "outcome": "Compare totals"]]],
+                    ["seat": "Tooling"]
+                ]
+            ]))
+            let page = SeatCardTests.page(state: state, sessions: [id: InboxModelTests.session(id)],
+                                          running: [id: 1], conversations: questions)
+            workshop.update(page: page, state: state, conversations: questions)
+            if id == "original" { workshop.select("Engine") }
+            #expect(workshop.projects.map(\.id) == ["Engine", "Tooling"])
+            #expect(workshop.projects.first?.working == true)
+            #expect(workshop.projects.first?.waiting == false)
+            #expect(workshop.projects.first?.decisions == 1)
+            #expect(workshop.projects.first?.step == "Compare totals")
+            #expect(workshop.detail?.card.agentId == id)
+            #expect(workshop.detail?.attempts.first?.row == "A")
+            let thread = try #require(workshop.detail?.card.conversations.first)
+            #expect(inbox.drafts.reply(thread.id) == "More context")
+        }
+        workshop.search = "replacement"
+        #expect(workshop.projects.map(\.id) == ["Engine"])
+    }
+
+    @Test func writePreselectsOnlyAnEmptyDraft() async {
+        let model = await InboxNavigationTests.model(InboxNavigationTests.plugin())
+        let drafts = model.inbox.drafts
+        let previous = drafts.newMessage
+        defer { drafts.setNewMessage(previous) }
+        drafts.setNewMessage(InboxNewMessageDraft())
+        model.prepareWorkshopMessage(project: "Engine")
+        #expect(drafts.newMessage.seat == "Engine")
+
+        let pending = InboxNewMessageDraft(seat: "Tooling", subject: "Release", text: "Check the build")
+        drafts.setNewMessage(pending)
+        model.prepareWorkshopMessage(project: "Engine")
+        #expect(drafts.newMessage == pending)
+    }
+
+    @Test func largeDirectoryFetchesNoThreadUntilOpened() async {
+        let seats: [JSONValue] = (0..<500).map { ["name": .string("Project \($0)")] }
+        let plugin = FakeInboxPlugin(["list": ["seats": .array(seats), "conversations": []]])
+        let model = await InboxNavigationTests.model(plugin)
+        let workshop = model.seats.workshop
+        workshop.update(page: model.makeSeatsPage(), state: nil, conversations: [])
+        #expect(workshop.projects.count == 500)
+        workshop.search = "Project 498"
+        #expect(workshop.projects.map(\.id) == ["Project 498"])
+        #expect(await plugin.calls.map(\.method) == ["list"])
+    }
+}
