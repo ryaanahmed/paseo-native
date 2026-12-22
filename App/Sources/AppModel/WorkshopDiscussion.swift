@@ -60,7 +60,13 @@ struct WorkshopModelChoice: Equatable {
     }
 
     /// An empty first prompt leaves the chat idle. Check the daemon's actual choice before opening it.
-    func matches(_ agent: Agent, in workspace: Workspace) -> Bool {
+    func launchMode(in entries: [JSONValue]) -> String? {
+        let entry = entries.first { $0["provider"]?.stringValue == provider }
+        return ComposerMenuOptions.defaultMode(entry)
+    }
+
+    func matches(_ agent: Agent, in workspace: Workspace, mode: String?) -> Bool {
+        if let mode, agent.currentModeId != mode { return false }
         guard !agent.id.isEmpty, agent.parentAgentId == nil, !agent.isBackground, agent.archivedAt == nil,
               agent.workspaceId == workspace.id, agent.cwd == workspace.directory,
               agent.provider == provider, agent.model == model else { return false }

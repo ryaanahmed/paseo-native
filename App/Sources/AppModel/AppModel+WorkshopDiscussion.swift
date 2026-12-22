@@ -12,7 +12,7 @@ extension AppModel {
     }
 }
 
-/// Only an imported plan awaiting its first registration can start here.
+/// Only a parked plan without a holder can start here.
 /// A paused holder needs a handover, even if that session is unreachable.
 struct WorkshopStart: Equatable {
     let id: String
@@ -32,17 +32,31 @@ struct WorkshopStart: Equatable {
     }
 
     // The registry performs the claim under lock. Never infer authority from session creation.
-    var request: String {
+    func request(resumeImplementation: Bool) -> String {
+        let direction = resumeImplementation ? """
+        Ryaan chose Resume implementation. Record this direction in plan Status. Check the governing
+        contracts and carry approved work through review, submission and verified plan closure.
+        Use close-plan for product plans. Confirm what landed, reconcile remaining obligations and report
+        the result through workspace-inbox. Do not close a plan with unowned work or missing evidence.
+        Preserve independent holds, design and first-path reviews and release rules. Route open design
+        decisions to Ryaan or Hanley through the Inbox. Continue independent work without another go-ahead.
+        If blocked with no runnable work, report the blocker and next move in the Inbox before going idle.
+        """ : """
+        This starts planning only. Leave the plan's status and all holds intact. Do not start
+        implementation, dispatch, submit, release or make hosted changes from this request.
+        Before going idle send Ryaan the current position and recommended next move through
+        workspace-inbox. Reuse the relevant thread or use bin/inbox ask without options for
+        this requested answer. Only use a decision card for a real decision.
         """
+        return """
         Start as Karigar for the existing Karkhana plan with ID \(id). Use workspace-orchestration.
         Read bin/assignment show --id \(id). Only proceed if paused at generation \(generation)
         with no current holder. Use its exact name and root with bin/assignment register --id \(id)
         --generation \(generation) --name <name> --plan <root> from this session. Never replace or transfer.
         If uncertain, check show again. Stop unless this session is the active holder.
         Read bin/assignment brief --id \(id) and the plan Status. Reconcile outstanding mail,
-        returns and holds. Confirm ownership and summarize the next decision for discussion.
-        This starts planning only. Leave the plan's status and all holds intact. Do not start
-        implementation, dispatch, submit, release or make hosted changes from this request.
+        returns and holds. Check the live records before carrying forward historical pauses.
+        \(direction)
         """
     }
 }
@@ -56,6 +70,11 @@ final class WorkshopDiscussionModel {
     private(set) var deliveryUncertain = false
     let target: SeatRecord?
     let start: WorkshopStart?
+    var resumeImplementation = false
+
+    var openingRequest: String? {
+        start?.request(resumeImplementation: resumeImplementation) ?? source?.discussionRequest
+    }
 
     let source: WorkshopInventory.Item?
 
@@ -190,11 +209,13 @@ final class WorkshopDiscussionModel {
                 return try await requestChange(app, target, host)
             }
             // Never retry a launch from this sheet after an ambiguous response.
-            let request = start?.request ?? source?.discussionRequest
+            let request = openingRequest
             if request != nil { deliveryUncertain = true }
             // Give the discussion its own chat without sending anything until the daemon confirms the settings.
             var config: [String: JSONValue] = ["provider": .string(choice.provider), "model": .string(choice.model),
                                                "cwd": .string(workspace.directory)]
+            let mode = choice.launchMode(in: host.providers)
+            if let mode { config["modeId"] = .string(mode) }
             if let thinking = choice.thinking { config["thinkingOptionId"] = .string(thinking) }
             let (workspaceId, agentId) = try await host.createWorkspace(source: workspace.source, agentConfig: config)
             guard !Task.isCancelled else { return false }
@@ -203,7 +224,7 @@ final class WorkshopDiscussionModel {
             }
             guard host === app.inboxHost, let workspaceId, let created = host.workspaces[workspaceId],
                   WorkshopDiscussion.Root(created) == workspace,
-                  let agent = host.agent(id), choice.matches(agent, in: created) else {
+                  let agent = host.agent(id), choice.matches(agent, in: created, mode: mode) else {
                 error = String(localized: "Session \(id) was created. Check its host, workspace and model settings before continuing.", bundle: AppBuild.resources)
                 return false
             }

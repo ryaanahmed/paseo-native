@@ -47,7 +47,13 @@ private struct NewDiscussionSheet: View {
                 } else if let target = discussion.target {
                     Text(target.seat).font(.headline)
                     if discussion.start != nil {
-                        Text("Start a planning discussion. Implementation stays on hold.")
+                        Toggle("Resume implementation", isOn: $discussion.resumeImplementation)
+                            .disabled(discussion.creating || discussion.deliveryUncertain)
+                        if discussion.resumeImplementation {
+                            Text("Continue approved work. Keep existing holds and ask about open design decisions.")
+                        } else {
+                            Text("Start a planning discussion. Implementation stays on hold.")
+                        }
                     } else if discussion.submitted {
                         Text("Request sent. The current model stays active until handover.")
                     } else {

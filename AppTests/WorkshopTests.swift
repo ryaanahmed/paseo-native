@@ -224,9 +224,17 @@ import Testing
         let picker = WorkshopDiscussionModel(target: original)
         #expect(picker.start == start)
         #expect(picker.choice == .initial)
-        #expect(start.request.contains("register --id pilot"))
-        #expect(start.request.contains("--generation 1"))
-        #expect(start.request.contains("planning only"))
+        #expect(picker.openingRequest?.contains("register --id pilot") == true)
+        #expect(picker.openingRequest?.contains("--generation 1") == true)
+        #expect(picker.openingRequest?.contains("planning only") == true)
+        #expect(picker.openingRequest?.contains("workspace-inbox") == true)
+        picker.resumeImplementation = true
+        let resume = try #require(picker.openingRequest)
+        #expect(resume.contains("Resume implementation"))
+        #expect(resume.contains("--generation 1"))
+        #expect(resume.contains("independent holds"))
+        #expect(!resume.contains("planning only"))
+        #expect(WorkshopDiscussionModel(target: original).resumeImplementation == false)
         #expect(try WorkshopStart(project()) == start)
         #expect(try WorkshopStart(project(root: "other")) != start)
         #expect(try WorkshopStart(project(id: "another")) != start)
@@ -236,7 +244,7 @@ import Testing
         #expect(try WorkshopStart(project(owner: "holder")) == nil)
         let later = try #require(WorkshopStart(project(generation: 4)))
         #expect(later != start)
-        #expect(later.request.contains("--generation 4"))
+        #expect(later.request(resumeImplementation: false).contains("--generation 4"))
     }
 
     @Test func modelRequestRequiresTheSameActiveGeneration() throws {

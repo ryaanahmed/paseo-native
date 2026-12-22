@@ -1,6 +1,26 @@
 {
   "sourceLanguage": "zh-Hans",
   "strings": {
+    "Resume implementation": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "继续实施"
+          }
+        }
+      }
+    },
+    "Continue approved work. Keep existing holds and ask about open design decisions.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "继续已批准的工作。保留现有的暂停要求，并就未决的设计问题征询意见。"
+          }
+        }
+      }
+    },
     "Standing": {
       "localizations": {
         "zh-Hans": {

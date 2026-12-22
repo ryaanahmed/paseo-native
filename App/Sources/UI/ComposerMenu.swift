@@ -5,6 +5,12 @@ import SwiftUI
 /// composer row; the menu holds the rest: a new chat's provider, provider features such as Claude's Ultracode,
 /// and applying a saved agent profile.
 struct ComposerMenuOptions: Equatable {
+    // Use the provider’s advertised permissions for a new session without a saved override.
+    static func defaultMode(_ entry: JSONValue?) -> String? {
+        let ids = (entry?["modes"]?.arrayValue ?? []).compactMap { $0["id"]?.stringValue }
+        return ["bypassPermissions", "full-access"].first(where: ids.contains)
+    }
+
     struct Choice: Equatable {
         let id: String
         let label: String

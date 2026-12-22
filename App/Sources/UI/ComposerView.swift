@@ -897,8 +897,7 @@ struct DraftComposerView: View {
     /// 新会话没选过模式时默认最宽松的权限模式（Claude bypassPermissions、Codex full-access）；提供方没有这类模式才交给 daemon 默认。
     private var effectiveMode: String {
         if !mode.isEmpty { return mode }
-        let ids = (providerEntry?["modes"]?.arrayValue ?? []).compactMap { $0["id"]?.stringValue }
-        return ["bypassPermissions", "full-access"].first(where: ids.contains) ?? ""
+        return ComposerMenuOptions.defaultMode(providerEntry) ?? ""
     }
 
     /// 没选模型时显式带上提供方的默认模型：daemon 收到不带模型的创建请求，要先等这个目录的提供方快照

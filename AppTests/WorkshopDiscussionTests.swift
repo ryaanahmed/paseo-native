@@ -122,17 +122,20 @@ struct WorkshopDiscussionTests {
         let choice = WorkshopModelChoice.initial
         let fields: [String: JSONValue] = [
             "id": "new", "provider": "codex", "model": "gpt-6.3-astra", "thinkingOptionId": "high",
-            "workspaceId": "root", "cwd": "/dev/strengtharchitect"
+            "workspaceId": "root", "cwd": "/dev/strengtharchitect", "currentModeId": "full-access"
         ]
-        #expect(choice.matches(Agent(.object(fields))!, in: root))
+        let mode = choice.launchMode(in: [["provider": "codex", "modes": [["id":"auto"], ["id":"full-access"]]]])
+        #expect(mode == "full-access")
+        #expect(choice.launchMode(in: entries) == nil)
+        #expect(choice.matches(Agent(.object(fields))!, in: root, mode: mode))
         let changes: [String: JSONValue] = [
-            "labels": ["paseo.parent-agent-id": "parent"], "background": true, "workspaceId": "lane",
+            "currentModeId": "auto", "labels": ["paseo.parent-agent-id": "parent"], "background": true, "workspaceId": "lane",
             "cwd": "/other", "model": "other", "provider": "custom", "effectiveThinkingOptionId": "low"
         ]
         for (key, value) in changes {
             var changed = fields
             changed[key] = value
-            #expect(!choice.matches(Agent(.object(changed))!, in: root))
+            #expect(!choice.matches(Agent(.object(changed))!, in: root, mode: mode))
         }
     }
 }
