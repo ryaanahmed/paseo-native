@@ -1,0 +1,120 @@
+import Testing
+@testable import PaseoKit
+@testable import PaseoUI
+
+struct WorkshopDiscussionTests {
+    private let entries: [JSONValue] = [
+        ["provider": "codex", "status": "ready", "models": [
+            ["id": "other", "isDefault": true, "thinkingOptions": [["id": "low"]], "defaultThinkingOptionId": "low"],
+            ["id": "gpt-6.3-astra", "thinkingOptions": [["id": "medium"], ["id": "high"]], "defaultThinkingOptionId": "medium"],
+            ["id": "retired", "isSelectable": false]
+        ]],
+        ["provider": "custom", "status": "ready", "models": [["id": "simple"], ["id": "deep", "thinkingOptions": [["id": "max"]]]]],
+        ["provider": "disabled", "status": "ready", "enabled": false, "models": [["id": "simple"]]],
+        ["provider": "loading", "status": "loading", "models": [["id": "simple"]]],
+        ["provider": "offline", "status": "unavailable", "models": [["id": "simple"]]],
+        ["provider": "empty", "status": "ready", "models": [["id": "old", "isSelectable": false]]]
+    ]
+
+    @MainActor @Test func noInboxHostLeavesCreationDisabled() async {
+        let app = AppModel(testHosts: [])
+        let discussion = WorkshopDiscussionModel()
+        await discussion.load(app)
+        #expect(!discussion.loading)
+        #expect(discussion.error != nil)
+        #expect(!discussion.canOpen)
+        let opened = await discussion.open(app)
+        #expect(!opened)
+        #expect(app.destination == nil)
+    }
+
+    @Test func startsWithAstraHighEvenWhenTheCatalogDefaultsDiffer() {
+        var choice = WorkshopModelChoice.initial
+        choice.selectModel(choice.model, entries: entries)
+        #expect(choice == WorkshopModelChoice(provider: "codex", model: "gpt-6.3-astra", thinking: "high"))
+        #expect(choice.missing(in: entries) == nil)
+        #expect(WorkshopModelChoice.providers(in: entries) == ["codex", "custom"])
+    }
+
+    @Test func aChangedCatalogCannotDowngradeTheChoice() {
+        let choice = WorkshopModelChoice.initial
+        #expect(choice.missing(in: []) == .provider)
+        #expect(choice.missing(in: [
+            ["provider": "codex", "status": "ready", "models": [["id": "other", "isDefault": true]]]
+        ]) == .model)
+        #expect(choice.missing(in: [
+            ["provider": "codex", "status": "ready", "models": [
+                ["id": "gpt-6.3-astra", "thinkingOptions": [["id": "low"]], "defaultThinkingOptionId": "low"]
+            ]]
+        ]) == .thinking)
+        let basic: [JSONValue] = [
+            ["provider": "codex", "status": "ready", "models": [["id": "gpt-6.3-astra"]]]
+        ]
+        #expect(choice.missing(in: basic) == .noReasoning)
+        var confirmed = choice
+        confirmed.selectModel(choice.model, entries: basic)
+        #expect(confirmed.missing(in: basic) == nil)
+        #expect(confirmed.thinking == nil)
+    }
+
+    @Test func changingModelDropsThePreviousReasoningAndChecksSelectability() {
+        var choice = WorkshopModelChoice.initial
+        choice.selectModel("retired", entries: entries)
+        #expect(choice.missing(in: entries) == .model)
+        choice.selectModel("other", entries: entries)
+        #expect(choice.thinking == "low")
+        #expect(choice.missing(in: entries) == nil)
+        choice.thinking = "high"
+        #expect(choice.missing(in: entries) == .thinking)
+    }
+
+    @Test func aNewProviderRequiresItsOwnModelAndOnlySupportedReasoning() {
+        var choice = WorkshopModelChoice.initial
+        choice.selectProvider("custom")
+        #expect(choice.missing(in: entries) == .model)
+        choice.selectModel("deep", entries: entries)
+        #expect(choice.missing(in: entries) == .thinking)
+        choice.thinking = "max"
+        #expect(choice.missing(in: entries) == nil)
+        choice.selectModel("simple", entries: entries)
+        #expect(choice.thinking == nil)
+        #expect(choice.missing(in: entries) == nil)
+    }
+
+    private let root = Workspace(["id": "root", "projectId": "sa", "workspaceKind": "local_checkout",
+                                  "projectRootPath": "/dev/strengtharchitect"])!
+
+    @Test func onlyTheUnambiguousForegroundProjectRootCanOwnAPlan() {
+        var workspaces = [
+            "lane": Workspace(["id": "lane", "projectId": "sa", "projectRootPath": "/dev/strengtharchitect",
+                               "workspaceDirectory": "/dev/strengtharchitect/runs/lane"])!,
+            "worker": Workspace(["id": "worker", "projectId": "sa", "projectRootPath": "/dev/strengtharchitect", "background": true])!,
+            "other": Workspace(["id": "other", "projectRootPath": "/dev/StrengthArchitect-"])!
+        ]
+        #expect(WorkshopDiscussion.workspace(in: workspaces, seatProjects: []) == nil)
+        workspaces[root.id] = root
+        #expect(WorkshopDiscussion.workspace(in: workspaces, seatProjects: []) == root)
+        #expect(WorkshopDiscussion.workspace(in: workspaces, seatProjects: ["another"]) == nil)
+        workspaces["copy"] = Workspace(["id": "copy", "projectId": "copy", "projectRootPath": "/other/strengtharchitect"])
+        #expect(WorkshopDiscussion.workspace(in: workspaces, seatProjects: []) == nil)
+        #expect(WorkshopDiscussion.workspace(in: workspaces, seatProjects: ["sa"]) == root)
+    }
+
+    @Test func aCreatedSessionMustBeTopLevelAndHonorTheRequestedSettings() {
+        let choice = WorkshopModelChoice.initial
+        let fields: [String: JSONValue] = [
+            "id": "new", "provider": "codex", "model": "gpt-6.3-astra", "thinkingOptionId": "high",
+            "workspaceId": "root", "cwd": "/dev/strengtharchitect"
+        ]
+        #expect(choice.matches(Agent(.object(fields))!, in: root))
+        let changes: [String: JSONValue] = [
+            "labels": ["paseo.parent-agent-id": "parent"], "background": true, "workspaceId": "lane",
+            "cwd": "/other", "model": "other", "provider": "custom", "effectiveThinkingOptionId": "low"
+        ]
+        for (key, value) in changes {
+            var changed = fields
+            changed[key] = value
+            #expect(!choice.matches(Agent(.object(changed))!, in: root))
+        }
+    }
+}
