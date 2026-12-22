@@ -38,7 +38,7 @@ private struct NewDiscussionSheet: View {
                 if let target = discussion.target {
                     Text(target.seat).font(.headline)
                     if discussion.start != nil {
-                        Text("A new Karigar will claim this plan and open its discussion. Existing holds stay in place.")
+                        Text("Start a planning discussion. Implementation stays on hold.")
                     } else if discussion.submitted {
                         Text("Request sent. The current model stays active until handover.")
                     } else {

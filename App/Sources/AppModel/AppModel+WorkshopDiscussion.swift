@@ -38,8 +38,9 @@ struct WorkshopStart: Equatable {
         --generation 1 --name <name> --plan <root> from this session. Never replace or transfer.
         If uncertain, check show again. Stop unless this session is the active holder.
         Read bin/assignment brief --id \(id) and the plan Status. Reconcile outstanding mail,
-        returns and holds. Confirm ownership and the next step. Continue only previously approved
-        work. Starting a Karigar grants no new implementation, release or hosted approval.
+        returns and holds. Confirm ownership and summarize the next decision for discussion.
+        This starts planning only. Leave the plan's status and all holds intact. Do not start
+        implementation, dispatch, submit, release or make hosted changes from this request.
         """
     }
 }

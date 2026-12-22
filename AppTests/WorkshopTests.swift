@@ -226,6 +226,7 @@ import Testing
         #expect(picker.choice == .initial)
         #expect(start.request.contains("register --id pilot"))
         #expect(start.request.contains("--generation 1"))
+        #expect(start.request.contains("planning only"))
         #expect(try WorkshopStart(project()) == start)
         #expect(try WorkshopStart(project(root: "other")) != start)
         #expect(try WorkshopStart(project(id: "another")) != start)

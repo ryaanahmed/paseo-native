@@ -281,12 +281,12 @@
         }
       }
     },
-    "A new Karigar will claim this plan and open its discussion. Existing holds stay in place.": {
+    "Start a planning discussion. Implementation stays on hold.": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "新的 Karigar 将接手此计划并打开讨论。现有的暂停条件保持不变。"
+            "value": "开始讨论计划。实施工作仍将暂停。"
           }
         }
       }
