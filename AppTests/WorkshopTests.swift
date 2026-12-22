@@ -212,7 +212,7 @@ import Testing
         #expect(workshop.projects.first?.decisions == 1)
     }
 
-    @Test func onlyTheSameUnclaimedFirstGenerationCanStart() throws {
+    @Test func onlyAnUnclaimedMatchingGenerationCanStart() throws {
         func project(_ state: String = "paused", generation: Int = 1, owner: JSONValue = .null,
                      id: String = "pilot", root: String = "docs/plans/pilot") throws -> SeatRecord {
             try #require(SeatRecord(["seat": "Pilot", "agentId": owner, "assignmentId": .string(id),
@@ -234,7 +234,9 @@ import Testing
         #expect(try WorkshopStart(project("closed")) == nil)
         #expect(try WorkshopStart(project("active")) == nil)
         #expect(try WorkshopStart(project(owner: "holder")) == nil)
-        #expect(try WorkshopStart(project(generation: 2)) == nil)
+        let later = try #require(WorkshopStart(project(generation: 4)))
+        #expect(later != start)
+        #expect(later.request.contains("--generation 4"))
     }
 
     @Test func modelRequestRequiresTheSameActiveGeneration() throws {

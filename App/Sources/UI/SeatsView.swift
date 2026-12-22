@@ -23,10 +23,11 @@ struct WorkshopDirectory: View {
                     }
 
                     Divider()
+                    WorkshopInventoryButton()
                     TextField("Search projects", text: $workshop.search)
                         .textFieldStyle(.roundedBorder)
                     Picker("Projects", selection: $workshop.filter) {
-                        Text("Current").tag(Workshop.Filter.current)
+                        Text("Active").tag(Workshop.Filter.current)
                         Text("Working").tag(Workshop.Filter.working)
                         Text("Waiting").tag(Workshop.Filter.waiting)
                         Text("Parked").tag(Workshop.Filter.parked)

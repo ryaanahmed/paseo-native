@@ -813,6 +813,7 @@ final class Workshop {
     }
     private(set) var needsYou: [InboxConversation] = []
     private(set) var projects: [WorkshopProject] = []
+    private(set) var assignments: [String: SeatRecord] = [:]
     private(set) var detail: WorkshopDetail?
     private(set) var rowIDs: [String] = []
 
@@ -825,6 +826,9 @@ final class Workshop {
         // Inbox owns the audience and badge rule. A thread can outlive its assignment.
         needsYou = conversations.filter(\.needsAnswer)
         threads = projectMail(state, conversations)
+        assignments = Dictionary((state?.seats ?? []).compactMap { record in
+            record.assignmentId.map { ($0, record) }
+        }, uniquingKeysWith: { first, _ in first })
         records = Dictionary((state?.seats ?? []).map { ($0.seat, $0) }, uniquingKeysWith: { first, _ in first })
 
         directory = page.cards.map { card in
@@ -832,17 +836,20 @@ final class Workshop {
             let decisions = mail.count(where: \.needsAnswer)
             let john = mail.contains { $0.isForCoFounderOnly && $0.state == .waitingOnYou }
             let record = records[card.id]
-            let parked = record?.assignmentState == "paused" || record?.assignmentState == "closed"
+            let parked = record?.assignmentState == "paused" && record?.agentId == nil
+            let paused = record?.assignmentState == "paused" && !parked
             let blocked = (record?.blockedRows ?? 0) > 0
             let held = (record?.heldRows ?? 0) > 0
-            let working = !parked && (card.runningWorkers > 0 || card.primarySession.bucket == .running
+            let working = !parked && !paused && (card.runningWorkers > 0 || card.primarySession.bucket == .running
                 || card.coordinatorSession?.bucket == .running)
-            let waiting = !working && !parked && (blocked || held || decisions > 0 || john || card.primarySession.bucket == .needsInput
+            let waiting = !working && !parked && (paused || blocked || held || decisions > 0 || john || card.primarySession.bucket == .needsInput
                 || card.coordinatorSession?.bucket == .needsInput)
             let activity: String
             if record?.assignmentState == "closed" {
                 activity = String(localized: "Closed", bundle: AppBuild.resources)
             } else if parked {
+                activity = String(localized: "Parked", bundle: AppBuild.resources)
+            } else if paused {
                 activity = String(localized: "Paused", bundle: AppBuild.resources)
             } else if working {
                 activity = String(localized: "Working", bundle: AppBuild.resources)
@@ -872,7 +879,8 @@ final class Workshop {
     private func applyFilter() {
         let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
         projects = directory.filter { project in
-            if filter == .current && project.parked && query.isEmpty { return false }
+            if records[project.id]?.assignmentState == "closed" && filter != .all { return false }
+            if filter == .current && project.parked { return false }
             if filter == .parked && !project.parked { return false }
             if filter == .working && !project.working { return false }
             if filter == .waiting && !project.waiting { return false }

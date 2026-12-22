@@ -4,18 +4,21 @@ import SwiftUI
 struct WorkshopDiscussionButton: View {
     @Environment(AppModel.self) private var app
     var target: SeatRecord? = nil
+    var source: WorkshopInventory.Item? = nil
+    var onOpen: (() -> Void)? = nil
     @State private var showing = false
 
     var body: some View {
         Button {
             showing = true
         } label: {
-            if target == nil { Label("New discussion", systemImage: "bubble.left.and.bubble.right") }
+            if source != nil { Label("Discuss", systemImage: "bubble.left.and.bubble.right") }
+            else if target == nil { Label("New discussion", systemImage: "bubble.left.and.bubble.right") }
             else if target?.assignmentState == "paused" { Label("Start Karigar", systemImage: "play.fill") }
             else { Label("Change model", systemImage: "slider.horizontal.3") }
         }
         .sheet(isPresented: $showing) {
-            NewDiscussionSheet(app: app, discussion: WorkshopDiscussionModel(target: target))
+            NewDiscussionSheet(app: app, discussion: WorkshopDiscussionModel(target: target, source: source), onOpen: onOpen)
         }
     }
 }
@@ -25,7 +28,10 @@ private struct NewDiscussionSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var discussion: WorkshopDiscussionModel
 
-    init(app: AppModel, discussion: WorkshopDiscussionModel) {
+    let onOpen: (() -> Void)?
+
+    init(app: AppModel, discussion: WorkshopDiscussionModel, onOpen: (() -> Void)?) {
+        self.onOpen = onOpen
         self.app = app
         _discussion = State(initialValue: discussion)
     }
@@ -35,7 +41,10 @@ private struct NewDiscussionSheet: View {
     var body: some View {
         NavigationStack {
             Form {
-                if let target = discussion.target {
+                if let source = discussion.source {
+                    Text(source.title).font(.headline)
+                    Text("Start a planning discussion. Implementation stays on hold.")
+                } else if let target = discussion.target {
                     Text(target.seat).font(.headline)
                     if discussion.start != nil {
                         Text("Start a planning discussion. Implementation stays on hold.")
@@ -77,7 +86,10 @@ private struct NewDiscussionSheet: View {
                     Button {
                         guard opening == nil else { return }
                         opening = Task {
-                            if await discussion.open(app) { dismiss() }
+                            if await discussion.open(app) {
+                                dismiss()
+                                onOpen?()
+                            }
                             opening = nil
                         }
                     } label: {
@@ -90,7 +102,7 @@ private struct NewDiscussionSheet: View {
             }
         }
         #if os(macOS)
-        .frame(width: 490, height: discussion.target == nil ? 350 : 460)
+        .frame(width: 490, height: discussion.target == nil && discussion.source == nil ? 350 : 460)
         #endif
         .interactiveDismissDisabled(discussion.creating)
         .task(id: reload) { await discussion.load(app) }

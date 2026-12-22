@@ -18,24 +18,26 @@ struct WorkshopStart: Equatable {
     let id: String
     let name: String
     let root: String
+    let generation: Int
 
     init?(_ record: SeatRecord) {
-        guard record.assignmentState == "paused", record.generation == 1,
+        guard record.assignmentState == "paused", let generation = record.generation, generation > 0,
               record.agentId == nil, record.coordinatorAgentId == nil,
               let id = record.assignmentId, id.wholeMatch(of: /[a-z][a-z0-9-]{0,79}/) != nil,
               let root = record.plans.first?.root, !root.isEmpty else { return nil }
         self.id = id
         name = record.seat
         self.root = root
+        self.generation = generation
     }
 
     // The registry performs the claim under lock. Never infer authority from session creation.
     var request: String {
         """
         Start as Karigar for the existing Workshop plan with ID \(id). Use workspace-orchestration.
-        Read bin/assignment show --id \(id). Only proceed if paused at generation 1 with no holder
-        or previous sessions. Use its exact name and root with bin/assignment register --id \(id)
-        --generation 1 --name <name> --plan <root> from this session. Never replace or transfer.
+        Read bin/assignment show --id \(id). Only proceed if paused at generation \(generation)
+        with no current holder. Use its exact name and root with bin/assignment register --id \(id)
+        --generation \(generation) --name <name> --plan <root> from this session. Never replace or transfer.
         If uncertain, check show again. Stop unless this session is the active holder.
         Read bin/assignment brief --id \(id) and the plan Status. Reconcile outstanding mail,
         returns and holds. Confirm ownership and summarize the next decision for discussion.
@@ -55,7 +57,10 @@ final class WorkshopDiscussionModel {
     let target: SeatRecord?
     let start: WorkshopStart?
 
-    init(target: SeatRecord? = nil) {
+    let source: WorkshopInventory.Item?
+
+    init(target: SeatRecord? = nil, source: WorkshopInventory.Item? = nil) {
+        self.source = source
         self.target = target
         start = target.flatMap(WorkshopStart.init)
         if let provider = target?.provider, let model = target?.model {
@@ -186,7 +191,8 @@ final class WorkshopDiscussionModel {
                 return try await requestChange(app, target, host)
             }
             // Never retry a launch from this sheet after an ambiguous response.
-            if start != nil { deliveryUncertain = true }
+            let request = start?.request ?? source?.discussionRequest
+            if request != nil { deliveryUncertain = true }
             let id = try await host.createAgent(workspace: current, provider: choice.provider, model: choice.model,
                                                 modeId: nil, thinkingOptionId: choice.thinking, prompt: "")
             guard !Task.isCancelled else { return false }
@@ -194,9 +200,9 @@ final class WorkshopDiscussionModel {
                 error = String(localized: "Session \(id) was created. Check its host, workspace and model settings before continuing.", bundle: AppBuild.resources)
                 return false
             }
-            if let start {
+            if let request {
                 do {
-                    try await host.send(start.request, to: id, steer: true)
+                    try await host.send(request, to: id, steer: true)
                 } catch {
                     self.error = String(localized: "Check session \(id) before retrying. Start may have reached it.", bundle: AppBuild.resources)
                     return false
