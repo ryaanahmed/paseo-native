@@ -4,7 +4,7 @@ import PaseoKit
 
 extension AppModel {
     /// Use the same seat projects as the sidebar on both platforms, even before the sidebar has been drawn.
-    func discussionWorkspace(on host: HostStore) -> Workspace? {
+    func discussionWorkspace(on host: HostStore) -> WorkshopDiscussion.Root? {
         guard host === inboxHost, host.state == .connected else { return nil }
         let seats = SeatSidebarFilter.make(serverId: host.id, seatIds: inbox.seatAgentIds,
                                            agents: host.agents, workspaces: host.workspaces)
@@ -50,7 +50,7 @@ struct WorkshopStart: Equatable {
 @MainActor @Observable
 final class WorkshopDiscussionModel {
     private(set) var host: HostStore?
-    private(set) var workspace: Workspace?
+    private(set) var workspace: WorkshopDiscussion.Root?
     private(set) var choice: WorkshopModelChoice
     private(set) var submitted = false
     private(set) var deliveryUncertain = false
@@ -164,8 +164,7 @@ final class WorkshopDiscussionModel {
 
     func open(_ app: AppModel) async -> Bool {
         guard !Task.isCancelled, canOpen, let host, let workspace else { return false }
-        guard let current = app.discussionWorkspace(on: host), current.id == workspace.id,
-              current.directory == workspace.directory else {
+        guard app.discussionWorkspace(on: host) == workspace else {
             workspaceUnavailable()
             return false
         }
@@ -182,7 +181,7 @@ final class WorkshopDiscussionModel {
                 guard let client = app.inboxClient(),
                       let live = try await client.seatState(seat: start.name).seats.first(where: { $0.assignmentId == start.id }),
                       WorkshopStart(live) == start, host === app.inboxHost,
-                      app.discussionWorkspace(on: host)?.id == current.id, !Task.isCancelled else {
+                      app.discussionWorkspace(on: host) == workspace, !Task.isCancelled else {
                     error = String(localized: "The assignment changed. Refresh Karkhana.", bundle: AppBuild.resources)
                     app.seats.wake.wake()
                     return false
@@ -193,10 +192,18 @@ final class WorkshopDiscussionModel {
             // Never retry a launch from this sheet after an ambiguous response.
             let request = start?.request ?? source?.discussionRequest
             if request != nil { deliveryUncertain = true }
-            let id = try await host.createAgent(workspace: current, provider: choice.provider, model: choice.model,
-                                                modeId: nil, thinkingOptionId: choice.thinking, prompt: "")
+            // Give the discussion its own chat without sending anything until the daemon confirms the settings.
+            var config: [String: JSONValue] = ["provider": .string(choice.provider), "model": .string(choice.model),
+                                               "cwd": .string(workspace.directory)]
+            if let thinking = choice.thinking { config["thinkingOptionId"] = .string(thinking) }
+            let (workspaceId, agentId) = try await host.createWorkspace(source: workspace.source, agentConfig: config)
             guard !Task.isCancelled else { return false }
-            guard host === app.inboxHost, let agent = host.agent(id), choice.matches(agent, in: current) else {
+            guard let id = agentId else {
+                throw HostStore.ActionError.rejected(String(localized: "工作区已创建，但会话没有启动", bundle: AppBuild.resources))
+            }
+            guard host === app.inboxHost, let workspaceId, let created = host.workspaces[workspaceId],
+                  WorkshopDiscussion.Root(created) == workspace,
+                  let agent = host.agent(id), choice.matches(agent, in: created) else {
                 error = String(localized: "Session \(id) was created. Check its host, workspace and model settings before continuing.", bundle: AppBuild.resources)
                 return false
             }

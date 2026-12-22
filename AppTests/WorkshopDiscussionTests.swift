@@ -93,11 +93,29 @@ struct WorkshopDiscussionTests {
         ]
         #expect(WorkshopDiscussion.workspace(in: workspaces, seatProjects: []) == nil)
         workspaces[root.id] = root
-        #expect(WorkshopDiscussion.workspace(in: workspaces, seatProjects: []) == root)
+        #expect(WorkshopDiscussion.workspace(in: workspaces, seatProjects: []) == WorkshopDiscussion.Root(root))
         #expect(WorkshopDiscussion.workspace(in: workspaces, seatProjects: ["another"]) == nil)
         workspaces["copy"] = Workspace(["id": "copy", "projectId": "copy", "projectRootPath": "/other/strengtharchitect"])
         #expect(WorkshopDiscussion.workspace(in: workspaces, seatProjects: []) == nil)
-        #expect(WorkshopDiscussion.workspace(in: workspaces, seatProjects: ["sa"]) == root)
+        #expect(WorkshopDiscussion.workspace(in: workspaces, seatProjects: ["sa"]) == WorkshopDiscussion.Root(root))
+    }
+
+    @Test func separateChatsInOneCheckoutResolveToOneDiscussionRoot() throws {
+        var chats: [String: Workspace] = [:]
+        for index in 0..<8 {
+            let id = "chat-\(index)"
+            chats[id] = Workspace(["id": .string(id), "projectId": "sa", "workspaceKind": "local_checkout",
+                                   "projectRootPath": "/dev/strengtharchitect", "workspaceDirectory": "/dev/strengtharchitect"])
+        }
+        let selected = try #require(WorkshopDiscussion.workspace(in: chats, seatProjects: ["sa"]))
+        #expect(selected.source == ["kind": "directory", "path": "/dev/strengtharchitect", "projectId": "sa"])
+        #expect(WorkshopDiscussion.workspace(in: chats, seatProjects: []) == selected)
+
+        chats["other"] = Workspace(["id": "other", "projectId": "other", "projectRootPath": "/dev/strengtharchitect"])
+        #expect(WorkshopDiscussion.workspace(in: chats, seatProjects: []) == nil)
+        #expect(WorkshopDiscussion.workspace(in: chats, seatProjects: ["sa"]) == selected)
+        chats["copy"] = Workspace(["id": "copy", "projectId": "sa", "projectRootPath": "/copy/strengtharchitect"])
+        #expect(WorkshopDiscussion.workspace(in: chats, seatProjects: ["sa"]) == nil)
     }
 
     @Test func aCreatedSessionMustBeTopLevelAndHonorTheRequestedSettings() {

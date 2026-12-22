@@ -70,15 +70,31 @@ struct WorkshopModelChoice: Equatable {
 }
 
 enum WorkshopDiscussion {
-    /// Registration checks the exact workspace root. A lane or a background workspace cannot own the discussion.
-    static func workspace(in workspaces: [String: Workspace], seatProjects: Set<String>) -> Workspace? {
-        var root: Workspace?
-        for workspace in workspaces.values where !workspace.isBackground && workspace.kind != "worktree" {
-            guard workspace.directory == workspace.projectRootPath,
-                  workspace.directory.hasSuffix("/strengtharchitect"),
-                  seatProjects.isEmpty || seatProjects.contains(workspace.projectId) else { continue }
-            guard root == nil else { return nil }
-            root = workspace
+    struct Root: Equatable {
+        let projectId: String
+        let directory: String
+
+        init?(_ workspace: Workspace) {
+            guard !workspace.isBackground, workspace.kind != "worktree", !workspace.projectId.isEmpty,
+                  workspace.directory == workspace.projectRootPath,
+                  workspace.directory.hasSuffix("/strengtharchitect") else { return nil }
+            projectId = workspace.projectId
+            directory = workspace.directory
+        }
+
+        var source: JSONValue {
+            ["kind": "directory", "path": .string(directory), "projectId": .string(projectId)]
+        }
+    }
+
+    /// Each chat can have its own workspace in the same checkout.
+    static func workspace(in workspaces: [String: Workspace], seatProjects: Set<String>) -> Root? {
+        var root: Root?
+        for workspace in workspaces.values {
+            guard let candidate = Root(workspace),
+                  seatProjects.isEmpty || seatProjects.contains(candidate.projectId) else { continue }
+            if let root, root != candidate { return nil }
+            root = candidate
         }
         return root
     }
