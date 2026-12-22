@@ -12,6 +12,7 @@ public enum SAInbox {
     enum Method {
         static let list = "list"
         static let get = "get"
+        static let markRead = "mark_read"
         static let send = "send"
         static let answer = "answer"
         static let close = "close"
@@ -122,6 +123,8 @@ public struct InboxConversation: Sendable, Identifiable, Equatable {
     public let to: String
     /// Whether the conversation has an unanswered question for the owner.
     public let needsAnswer: Bool
+    /// The latest incoming message still unread across devices. Older mail has no marker.
+    public var unreadMessageId: String?
     public let createdAt: Date?
     public let updatedAt: Date?
     public let snippet: String
@@ -151,6 +154,7 @@ public struct InboxConversation: Sendable, Identifiable, Equatable {
         to = recipient
         // Older plugins only report the inbox state and recipient.
         needsAnswer = v["needsAnswer"]?.boolValue ?? (state == .waitingOnYou && recipient != Self.coFounderRecipient)
+        unreadMessageId = v["unreadMessageId"]?.stringValue
         kind = v["kind"]?.stringValue.flatMap(Kind.init(rawValue:)) ?? .mail
         subject = v["subject"]?.stringValue ?? ""
         seat = v["seat"]?.stringValue ?? ""
@@ -245,6 +249,17 @@ public struct InboxClient: Sendable {
 
     public func get(_ id: String) async throws -> InboxConversation {
         try await conversation(SAInbox.Method.get, ["id": .string(id)])
+    }
+
+    /// The plugin returns the outstanding message if newer mail won the race.
+    public func markRead(_ id: String, messageId: String) async throws -> String? {
+        let output = try await transport.invoke(SAInbox.Method.markRead, ["id": .string(id), "messageId": .string(messageId)])
+        if let message = output["error"]?.stringValue { throw InboxError.plugin(message) }
+        switch output["unreadMessageId"] {
+        case .some(.null): return nil
+        case .some(.string(let remaining)) where !remaining.isEmpty: return remaining
+        default: throw InboxError.invalidResponse(SAInbox.Method.markRead)
+        }
     }
 
     /// A message in an existing conversation.

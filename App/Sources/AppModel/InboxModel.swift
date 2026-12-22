@@ -398,6 +398,7 @@ final class InboxModel {
     private(set) var newMessageRequests = 0
 
     @ObservationIgnored private var lastPoll: Date?
+    @ObservationIgnored private var readingMessage: (host: String, thread: String, message: String)?
     /// Wakes the poll loop before its due time: the inbox came to the front or left it, or a host began to list
     /// the plugin.
     @ObservationIgnored let wake = LoopWake()
@@ -595,13 +596,49 @@ final class InboxModel {
         }
     }
 
-    /// Use the list's progress label directly when the open conversation's mail is unchanged.
+    /// A receipt changes only the unread marker. Keep the decision and list position intact.
+    func markRead(_ id: String, messageId: String, client: InboxClient) async {
+        guard let hostId, selection == .conversation(id), open?.id == id,
+              open?.unreadMessageId == messageId, !messageId.isEmpty,
+              let last = open?.messages.last, last.id == messageId, !last.isFromOwner else { return }
+
+        // A remount can report the same visible message while its request is in flight.
+        let key = (hostId, id, messageId)
+        if let readingMessage, readingMessage == key { return }
+        readingMessage = key
+        defer {
+            if let current = readingMessage, current == key { readingMessage = nil }
+        }
+
+        do {
+            let remaining = try await client.markRead(id, messageId: messageId)
+            guard self.hostId == hostId, remaining != messageId else { return }
+            // A poll, reply or archive can have replaced either marker during the call.
+            if open?.id == id, open?.unreadMessageId == messageId {
+                open?.unreadMessageId = remaining
+            }
+            if let index = list.conversations.firstIndex(where: { $0.id == id }),
+               list.conversations[index].unreadMessageId == messageId {
+                var rows = list.conversations
+                rows[index].unreadMessageId = remaining
+                list = InboxList(conversations: rows, seats: list.seats)
+            }
+        } catch {
+            guard self.hostId == hostId, open?.id == id, open?.unreadMessageId == messageId,
+                  !Task.isCancelled else { return }
+            lastError = "\(error)"
+        }
+    }
+
+    /// A read on another device changes only the marker. Fetch messages only for changed mail.
     private func reloadOpenIfChanged(client: InboxClient) async {
         guard case .conversation(let id) = selection else { return }
         let listed = list.conversations.first { $0.id == id }
+        let missingMessage = listed?.unreadMessageId != nil && listed?.unreadMessageId != open?.messages.last?.id
         guard open?.id != id || listed?.updatedAt != open?.updatedAt || listed?.state != open?.state
-                || listed?.to != open?.to else {
+                || listed?.to != open?.to || missingMessage else {
             if open?.progressLabel != listed?.progressLabel { open?.progressLabel = listed?.progressLabel }
+            if open?.unreadMessageId != listed?.unreadMessageId { open?.unreadMessageId = listed?.unreadMessageId }
             return
         }
         if let conversation = try? await client.get(id) { await show(conversation) }

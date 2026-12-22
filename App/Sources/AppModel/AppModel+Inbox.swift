@@ -73,6 +73,13 @@ extension AppModel {
 
     func inboxClient() -> InboxClient? { inboxClientForTests ?? (try? inboxHost?.inboxClient()) }
 
+    /// Only a message row in the foreground reader can acknowledge mail.
+    func inboxMessageVisible(_ id: String, messageId: String, foreground: Bool) async {
+        guard foreground, appActive, destination == .inbox || destination == .seats,
+              !Task.isCancelled, let client = inboxClient() else { return }
+        await inbox.markRead(id, messageId: messageId, client: client)
+    }
+
     /// The list's groups: the plugin's conversations, plus the prompts from every host's sessions, the seat status
     /// of the open conversation. Walks every host's sessions.
     private func makeInboxSections() -> InboxGroups {

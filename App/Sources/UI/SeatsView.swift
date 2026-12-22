@@ -16,10 +16,13 @@ struct WorkshopDirectory: View {
                         Text(error).foregroundStyle(Theme.destructive)
                     }
                     ForEach(workshop.needsYou) { thread in
-                        WorkshopThread(thread: thread, project: nil)
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 7)
-                            .navRow(.seats, id: "c:" + thread.id, cornerRadius: 7, inset: 0)
+                        directoryThread(thread)
+                    }
+                    if !workshop.unread.isEmpty {
+                        Text("Unread · \(workshop.unread.count)").font(.headline)
+                        ForEach(workshop.unread) { thread in
+                            directoryThread(thread)
+                        }
                     }
 
                     Divider()
@@ -73,6 +76,13 @@ struct WorkshopDirectory: View {
             .background { NavListFollower(list: .seats, proxy: proxy) }
         }
     }
+
+    private func directoryThread(_ thread: InboxConversation) -> some View {
+        WorkshopThread(thread: thread, project: nil)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 7)
+            .navRow(.seats, id: "c:" + thread.id, cornerRadius: 7, inset: 0)
+    }
 }
 
 private struct WorkshopThread: View {
@@ -83,7 +93,14 @@ private struct WorkshopThread: View {
     var body: some View {
         Button { model.openSeatConversation(thread.id, project: project) } label: {
             VStack(alignment: .leading, spacing: 4) {
-                if project == nil { Text(thread.seat).font(.caption).foregroundStyle(Theme.accent) }
+                if project == nil || thread.unreadMessageId != nil {
+                    HStack {
+                        if project == nil { Text(thread.seat) }
+                        if thread.unreadMessageId != nil { Text("Unread").bold() }
+                    }
+                    .font(.caption)
+                    .foregroundStyle(Theme.accent)
+                }
                 Text(thread.subject).font(.headline).lineLimit(2)
                 if !thread.snippet.isEmpty { Text(thread.snippet).lineLimit(2).foregroundStyle(.secondary) }
                 if let progress = thread.progressLabel { Text(progress).font(.caption) }
