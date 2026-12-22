@@ -1030,7 +1030,7 @@ import SwiftUI
             let plans: [JSONValue] = (1...6).map { i in
                 let product = i % 2 == 0
                 let root = (product ? "StrengthArchitect-/docs/plans/" : "docs/plans/") + "\(seat.lowercased())-plan-\(i)" + (i % 3 == 0 ? ".md" : "")
-                let stale: [JSONValue] = (0..<(i % 3)).map { r in
+                let stale: [JSONValue] = (0..<(5 + i % 3)).map { r in
                     ["runDirectory": .string("runs/\(seat)/item-\(i)-\(r)"), "plan": .string(root), "row": .string("R\(i)\(r)"),
                      "returnedAt": "2026-12-04T09:12:00Z"]
                 }
@@ -1081,8 +1081,9 @@ import SwiftUI
         #expect(model.seatsPage.cards[0].coordinatorSession?.session?.agentId == "dispatcher")
         #expect(model.seatsPage.cards[1].check != .ready)
 
-        // The blocks fill more than the window, and the page holds still once laid out: no layout writes state.
-        let scroll = try #require(InboxConversationTests.scrollViews(in: view).first)
+        // The selected project's detail is the wider pane in this 1000-point window.
+        let panes = InboxConversationTests.scrollViews(in: view)
+        let scroll = try #require(panes.first { $0.frame.width > 500 })
         let height = scroll.documentView?.frame.height ?? 0
         #expect(height > 700, "document height \(height)")
         let page = model.seatsPage
@@ -1092,12 +1093,16 @@ import SwiftUI
         }
         #expect(model.seatsPage == page)
 
-        // Scrolled to the end, the last seat's rows lay out too.
+        // Scroll to the end of the selected project and verify the last project also mounts.
         scroll.contentView.scroll(to: NSPoint(x: 0, y: max(0, height - 700)))
         for _ in 0..<10 {
             view.layoutSubtreeIfNeeded()
             try? await Task.sleep(for: .milliseconds(15))
         }
+        let last = try #require(page.cards.last)
+        model.seats.workshop.select(last.id)
+        view.layoutSubtreeIfNeeded()
+        #expect(model.seats.workshop.detail?.card.id == last.id)
         #expect(Date().timeIntervalSince(started) < 15)
 
         if let out = ProcessInfo.processInfo.environment["PASEO_SEATS_PNG"] {

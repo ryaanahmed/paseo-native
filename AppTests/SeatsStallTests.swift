@@ -85,7 +85,9 @@ import Testing
         let mountQueue = await Self.mainQueueDelay()
         let paint = clock.measure { view.displayIfNeeded() }
         print("SEATS attach=\(attach) mountLayout=\(mountLayout) mountQueue=\(mountQueue) paint=\(paint)")
-        let scroll = try #require(InboxConversationTests.scrollViews(in: view).first)
+        // The selected project's detail is the wider pane in this 1000-point window.
+        let panes = InboxConversationTests.scrollViews(in: view)
+        let scroll = try #require(panes.first { $0.frame.width > 500 })
         let initialOffset = scroll.contentView.bounds.minY
         let cg = try #require(CGEvent(scrollWheelEvent2Source: nil, units: .pixel,
                                      wheelCount: 1, wheel1: -280, wheel2: 0, wheel3: 0))
