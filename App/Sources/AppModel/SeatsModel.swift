@@ -812,6 +812,7 @@ final class Workshop {
         didSet { if search != oldValue { applyFilter() } }
     }
     private(set) var needsYou: [InboxConversation] = []
+    private(set) var unread: [InboxConversation] = []
     private(set) var projects: [WorkshopProject] = []
     private(set) var detail: WorkshopDetail?
     private(set) var rowIDs: [String] = []
@@ -824,6 +825,8 @@ final class Workshop {
     func update(page: SeatsPageContent, state: SeatState?, conversations: [InboxConversation]) {
         // Inbox owns the audience and badge rule. A thread can outlive its assignment.
         needsYou = conversations.filter(\.needsAnswer)
+        // An unread decision stays in Needs you with an unread label on its row.
+        unread = conversations.filter { !$0.needsAnswer && $0.unreadMessageId != nil }
         threads = projectMail(state, conversations)
         records = Dictionary((state?.seats ?? []).map { ($0.seat, $0) }, uniquingKeysWith: { first, _ in first })
 
@@ -881,7 +884,7 @@ final class Workshop {
                 || project.card.agentId?.localizedCaseInsensitiveContains(query) == true
                 || project.step?.localizedCaseInsensitiveContains(query) == true
         }
-        rowIDs = needsYou.map { "c:" + $0.id } + projects.map(\.id)
+        rowIDs = threadOrder(in: nil).map { "c:" + $0 } + projects.map(\.id)
         select(selected)
     }
 
@@ -913,6 +916,6 @@ final class Workshop {
 
     func threadOrder(in project: String?) -> [String] {
         if let project { return threads[project]?.map(\.id) ?? [] }
-        return needsYou.map(\.id)
+        return needsYou.map(\.id) + unread.map(\.id)
     }
 }
