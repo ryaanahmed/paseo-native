@@ -156,6 +156,7 @@ public struct SeatPlan: Sendable, Equatable, Identifiable {
 /// that names a worker the daemon lists, whose session title is only `sa-worker:<attempt id>`. Every field but
 /// the agent id may be missing from an older readout.
 public struct SeatRun: Sendable, Equatable {
+    public let attemptId: String?
     public let agentId: String
     public let runDirectory: String
     /// The plan path and row its dispatch recorded.
@@ -171,10 +172,11 @@ public struct SeatRun: Sendable, Equatable {
     public let status: String?
     public let completedAt: Date?
 
-    public init(agentId: String, runDirectory: String = "", plan: String = "", row: String = "", name: String? = nil,
+    public init(agentId: String, attemptId: String? = nil, runDirectory: String = "", plan: String = "", row: String = "", name: String? = nil,
                 outcome: String? = nil, job: String? = nil, startedAt: Date? = nil, status: String? = nil,
                 completedAt: Date? = nil) {
         self.agentId = agentId
+        self.attemptId = attemptId
         self.runDirectory = runDirectory
         self.plan = plan
         self.row = row
@@ -189,6 +191,7 @@ public struct SeatRun: Sendable, Equatable {
     init?(_ v: JSONValue) {
         guard let agentId = v["agentId"]?.stringValue, !agentId.isEmpty else { return nil }
         self.agentId = agentId
+        attemptId = nonEmpty(v["attemptId"])
         runDirectory = v["runDirectory"]?.stringValue ?? ""
         plan = v["plan"]?.stringValue ?? ""
         row = v["row"]?.stringValue ?? ""
@@ -203,7 +206,13 @@ public struct SeatRun: Sendable, Equatable {
 
 /// One seat in the readout.
 public struct SeatRecord: Sendable, Equatable, Identifiable {
-    public var id: String { seat }
+    public var id: String { assignmentId ?? seat }
+    public let assignmentId: String?
+    public let assignmentState: String?
+    public let generation: Int?
+    public let provider: String?
+    public let model: String?
+    public let thinking: String?
     /// The seat's name, e.g. "Engine".
     public let seat: String
     /// The seat's current Paseo session, from the seat table.
@@ -219,6 +228,12 @@ public struct SeatRecord: Sendable, Equatable, Identifiable {
     init?(_ v: JSONValue) {
         guard let seat = v["seat"]?.stringValue, !seat.isEmpty else { return nil }
         self.seat = seat
+        assignmentId = nonEmpty(v["assignmentId"])
+        assignmentState = nonEmpty(v["assignmentState"])
+        generation = v["generation"]?.doubleValue.flatMap { Int(exactly: $0) }
+        provider = nonEmpty(v["provider"])
+        model = nonEmpty(v["model"])
+        thinking = nonEmpty(v["thinking"])
         agentId = v["agentId"]?.stringValue
         coordinatorAgentId = nonEmpty(v["coordinator"]?["agentId"])
         plans = (v["plans"]?.arrayValue ?? []).compactMap(SeatPlan.init)

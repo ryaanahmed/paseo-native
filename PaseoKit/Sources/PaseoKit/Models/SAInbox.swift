@@ -117,6 +117,7 @@ public struct InboxConversation: Sendable, Identifiable, Equatable {
     /// The seat's name, e.g. "Engine".
     public let seat: String
     public let seatAgentId: String?
+    public let assignmentId: String?
     public let state: State
     public let to: String
     /// Whether the conversation has an unanswered question for the owner.
@@ -154,6 +155,7 @@ public struct InboxConversation: Sendable, Identifiable, Equatable {
         subject = v["subject"]?.stringValue ?? ""
         seat = v["seat"]?.stringValue ?? ""
         seatAgentId = v["seatAgentId"]?.stringValue
+        assignmentId = v["assignmentId"]?.stringValue
         createdAt = v["createdAt"]?.dateValue
         updatedAt = v["updatedAt"]?.dateValue
         snippet = v["snippet"]?.stringValue ?? ""
@@ -163,12 +165,14 @@ public struct InboxConversation: Sendable, Identifiable, Equatable {
 }
 
 public struct InboxSeat: Sendable, Equatable, Identifiable {
-    public var id: String { name }
+    public var id: String { assignmentId ?? name }
+    public let assignmentId: String?
     public let name: String
     public let agentId: String?
     public let coordinatorAgentId: String?
 
-    init(name: String, agentId: String?, coordinatorAgentId: String? = nil) {
+    init(name: String, agentId: String?, coordinatorAgentId: String? = nil, assignmentId: String? = nil) {
+        self.assignmentId = assignmentId
         self.name = name
         self.agentId = agentId
         self.coordinatorAgentId = coordinatorAgentId
@@ -192,7 +196,7 @@ public struct InboxList: Sendable, Equatable {
             guard let name = s["name"]?.stringValue else { return nil }
             let coordinatorId = s["coordinatorAgentId"]?.stringValue
             return InboxSeat(name: name, agentId: s["agentId"]?.stringValue,
-                             coordinatorAgentId: coordinatorId == "" ? nil : coordinatorId)
+                             coordinatorAgentId: coordinatorId == "" ? nil : coordinatorId, assignmentId: s["assignmentId"]?.stringValue)
         }
     }
 }
