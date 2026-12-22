@@ -115,7 +115,8 @@ extension AppModel {
     func openSeatFile(_ raw: String, seatAgentId: String?) {
         guard let host = inboxHost else { return }
         let seat = seatAgentId.flatMap { host.agents[$0] }
-        let (path, line) = inboxFilePath(raw, base: seat?.cwd)
+        let root = seat == nil ? discussionWorkspace(on: host)?.directory : nil
+        let (path, line) = seatFilePath(raw, session: seat?.cwd, workspace: root)
         guard path.hasPrefix("/") else { return }
         let workspaceId = seat?.workspaceId ?? host.workspaces.values
             .filter { path.hasPrefix($0.directory.hasSuffix("/") ? $0.directory : $0.directory + "/") }
@@ -142,5 +143,71 @@ extension AppModel {
     /// The question's "Run" answer.
     func startSeatCheck(_ seat: String) {
         Task { await seats.startCheck(seat: seat, client: inboxClient()) }
+    }
+}
+
+/// A parked plan has no session directory. Its paths still belong to the inbox host.
+func seatFilePath(_ raw: String, session: String?, workspace: String?) -> (path: String, line: Int?) {
+    inboxFilePath(raw, base: session ?? workspace)
+}
+
+struct ParkedPlanPreview: Equatable, Sendable {
+    let purpose: String
+    let status: String
+
+    // Read only the selected project. Cancelled selections must never publish into another project.
+    @MainActor static func load(_ plan: SeatPlan, app: AppModel) async -> Self? {
+        guard let host = app.inboxHost, let base = app.discussionWorkspace(on: host)?.directory else { return nil }
+        let folder = plan.kind == .directory
+        let root = plan.root.hasSuffix("/") ? String(plan.root.dropLast()) : plan.root
+        let readme = folder ? root + "/README.md" : root
+        let first = try? await host.readFile(cwd: base, path: readme, maxBytes: 1024 * 1024)
+        guard !Task.isCancelled else { return nil }
+        var second: FileContent?
+        if folder {
+            second = try? await host.readFile(cwd: base, path: root + "/STATUS.md", maxBytes: 1024 * 1024)
+        }
+        guard !Task.isCancelled, host === app.inboxHost else { return nil }
+        return await extract(first, second)
+    }
+
+    private static func extract(_ first: FileContent?, _ second: FileContent?) async -> Self {
+        let text = first?.text ?? ""
+        return Self(purpose: paragraph(text, current: false), status: paragraph(second?.text ?? text, current: true))
+    }
+
+    // Quote plan prose. Ignore front matter, owner labels, tables and code samples.
+    static func paragraph(_ text: String, current: Bool) -> String {
+        var metadata = text.hasPrefix("---\n")
+        var code = false
+        var lines: [String] = []
+        var section = ""
+
+        let headings = ["resume here", "start now", "current status", "status", "building now", "next step", "sequence for", "where we are", "now"]
+        for raw in text.split(separator: "\n", omittingEmptySubsequences: false).dropFirst(metadata ? 1 : 0) {
+            let line = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            if metadata {
+                if line == "---" { metadata = false }
+                continue
+            }
+            if line.hasPrefix("```") { code.toggle(); continue }
+            if code || line.hasPrefix("|") || line.hasPrefix("Owner:") || line.hasPrefix("<!--") { continue }
+            if line.hasPrefix("#") {
+                if !lines.isEmpty { break }
+                section = line.drop(while: { $0 == "#" }).trimmingCharacters(in: .whitespaces).lowercased()
+                continue
+            }
+            if line.isEmpty {
+                if !lines.isEmpty { break }
+                continue
+            }
+            if current && !headings.contains(where: { section.hasPrefix($0) }) {
+                continue
+            }
+            lines.append(line)
+            if lines.count == 10 { break }
+        }
+        let result = lines.joined(separator: " ")
+        return result.count > 420 ? String(result.prefix(419)) + "…" : result
     }
 }

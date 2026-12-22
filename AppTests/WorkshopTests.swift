@@ -212,6 +212,19 @@ import Testing
         #expect(workshop.projects.first?.decisions == 1)
     }
 
+    @Test func parkedFilesUseTheWorkspaceAndExposeSourceProse() {
+        let folder = "StrengthArchitect-/docs/plans/example"
+        let root = "/dev/strengtharchitect"
+        for path in [folder + "/README.md", folder + "/STATUS.md", "docs/plans/task.md"] {
+            #expect(seatFilePath(path, session: nil, workspace: root).path == root + "/" + path)
+        }
+        #expect(seatFilePath("a.md:8", session: "/lane", workspace: root).path == "/lane/a.md")
+        let plan = "---\ntype: plan\n---\n# Title\nOwner: App\n\nPurpose across\ntwo lines.\n\n## Status\nFix pending."
+        #expect(ParkedPlanPreview.paragraph(plan, current: false) == "Purpose across two lines.")
+        #expect(ParkedPlanPreview.paragraph(plan, current: true) == "Fix pending.")
+        #expect(ParkedPlanPreview.paragraph("# State\n## Resume here\nOne hold.", current: true) == "One hold.")
+    }
+
     @Test func onlyAnUnclaimedMatchingGenerationCanStart() throws {
         func project(_ state: String = "paused", generation: Int = 1, owner: JSONValue = .null,
                      id: String = "pilot", root: String = "docs/plans/pilot") throws -> SeatRecord {

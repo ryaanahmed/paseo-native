@@ -21,6 +21,26 @@
         }
       }
     },
+    "Current work": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "当前工作"
+          }
+        }
+      }
+    },
+    "No preview available. Open the plan to read it.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "没有可用的预览。请打开计划查看。"
+          }
+        }
+      }
+    },
     "Standing": {
       "localizations": {
         "zh-Hans": {

@@ -260,6 +260,7 @@ private struct SeatCards: View {
                 LazyVStack(alignment: .leading, spacing: 12) {
                     if let plan = detail.startablePlan {
                         WorkshopDiscussionButton(target: plan).buttonStyle(.borderedProminent)
+                        if let source = plan.plans.first { ParkedPlanSummary(plan: source).id(source.root) }
                     }
                     SeatCardView(card: detail.card)
                     ForEach(detail.card.conversations) { conversation in

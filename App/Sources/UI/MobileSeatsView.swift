@@ -58,6 +58,7 @@ struct MobileSeatsView: View {
         return List {
             if let plan = detail.startablePlan {
                 WorkshopDiscussionButton(target: plan).buttonStyle(.borderedProminent)
+                if let source = plan.plans.first { ParkedPlanSummary(plan: source).id(source.root) }
             }
             MobileSeatState(card: card)
             ForEach(card.conversations) { conversation in

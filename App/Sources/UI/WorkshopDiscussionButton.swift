@@ -177,3 +177,36 @@ struct WorkshopModelPicker: View {
         .environment(\.controlsInSheet, true)
     }
 }
+
+/// Read the selected source once, independently of the refresh loop for the directory.
+struct ParkedPlanSummary: View {
+    let plan: SeatPlan
+    @Environment(AppModel.self) private var app
+    @State private var preview: ParkedPlanPreview?
+    @State private var loading = true
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            if let preview, !preview.purpose.isEmpty || !preview.status.isEmpty {
+                if !preview.purpose.isEmpty {
+                    Text(verbatim: preview.purpose).font(.body)
+                }
+                if !preview.status.isEmpty && preview.status != preview.purpose {
+                    Text("Current work").font(.caption).foregroundStyle(.secondary)
+                    Text(verbatim: preview.status).font(.callout)
+                }
+            } else if loading {
+                ProgressView()
+            } else {
+                Text("No preview available. Open the plan to read it.").foregroundStyle(.secondary)
+            }
+        }
+        .textSelection(.enabled)
+        .task {
+            let value = await ParkedPlanPreview.load(plan, app: app)
+            guard !Task.isCancelled else { return }
+            preview = value
+            loading = false
+        }
+    }
+}
