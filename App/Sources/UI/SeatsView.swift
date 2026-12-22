@@ -17,7 +17,9 @@ struct WorkshopDirectory: View {
                     }
                     ForEach(workshop.needsYou) { thread in
                         WorkshopThread(thread: thread, project: nil)
-                            .navRow(.seats, id: "c:" + thread.id)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 7)
+                            .navRow(.seats, id: "c:" + thread.id, cornerRadius: 7, inset: 0)
                     }
 
                     Divider()
@@ -52,11 +54,14 @@ struct WorkshopDirectory: View {
                                 if let step = project.step { Text(step).foregroundStyle(.secondary).lineLimit(2) }
                             }
                             .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.vertical, 5)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 7)
                             .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
-                        .navRow(.seats, id: project.id)
+                        .background(workshop.detail?.card.id == project.id ? Theme.selection : .clear,
+                                    in: RoundedRectangle(cornerRadius: 7))
+                        .navRow(.seats, id: project.id, cornerRadius: 7, inset: 0)
                     }
                     if workshop.projects.isEmpty && page.error == nil {
                         Text("No matching projects.").foregroundStyle(.secondary)
