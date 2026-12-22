@@ -284,9 +284,9 @@ struct RootView: View {
         case .seats:
             if model.inbox.isShown {
                 #if os(macOS)
-                SeatsView().navigationTitle("Seats")
+                SeatsView().navigationTitle("Workshop")
                 #else
-                MobileSeatsView().navigationTitle("Seats")
+                MobileSeatsView().navigationTitle("Workshop")
                 #endif
             } else {
                 missing

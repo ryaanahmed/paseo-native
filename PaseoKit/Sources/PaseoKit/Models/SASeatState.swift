@@ -209,6 +209,9 @@ public struct SeatRecord: Sendable, Equatable, Identifiable {
     public var id: String { assignmentId ?? seat }
     public let assignmentId: String?
     public let assignmentState: String?
+    public let pendingAnswers: Int
+    public let blockedRows: Int
+    public let heldRows: Int
     public let generation: Int?
     public let provider: String?
     public let model: String?
@@ -229,6 +232,10 @@ public struct SeatRecord: Sendable, Equatable, Identifiable {
         guard let seat = v["seat"]?.stringValue, !seat.isEmpty else { return nil }
         self.seat = seat
         assignmentId = nonEmpty(v["assignmentId"])
+        pendingAnswers = v["owedAnswers"]?.arrayValue?.count ?? 0
+        let roots = v["plans"]?.arrayValue ?? []
+        blockedRows = roots.reduce(0) { $0 + wholeCount($1["blocked"]) }
+        heldRows = roots.reduce(0) { $0 + wholeCount($1["held"]) }
         assignmentState = nonEmpty(v["assignmentState"])
         generation = v["generation"]?.doubleValue.flatMap { Int(exactly: $0) }
         provider = nonEmpty(v["provider"])

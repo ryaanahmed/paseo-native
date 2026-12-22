@@ -24,12 +24,14 @@ struct WorkshopDirectory: View {
                     TextField("Search projects", text: $workshop.search)
                         .textFieldStyle(.roundedBorder)
                     Picker("Projects", selection: $workshop.filter) {
-                        Text("All").tag(Workshop.Filter.all)
+                        Text("Current").tag(Workshop.Filter.current)
                         Text("Working").tag(Workshop.Filter.working)
                         Text("Waiting").tag(Workshop.Filter.waiting)
+                        Text("Parked").tag(Workshop.Filter.parked)
+                        Text("All").tag(Workshop.Filter.all)
                     }
                     .labelsHidden()
-                    .pickerStyle(.segmented)
+                    .pickerStyle(.menu)
                     if let error = page.error {
                         Text("Project status may be stale.").font(.headline)
                         Text(error).foregroundStyle(Theme.destructive).textSelection(.enabled)
@@ -95,6 +97,15 @@ struct WorkshopRecords: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
+        if let label = detail.modelLabel { Text(label).font(.caption) }
+        if let record = detail.record {
+            if record.assignmentState == "active" || record.seat == "Ustad" {
+                WorkshopDiscussionButton(target: record)
+            }
+            if record.pendingAnswers > 0 { Text("Answers to apply · \(record.pendingAnswers)") }
+            if record.blockedRows > 0 { Text("Blocked steps · \(record.blockedRows)") }
+            if record.heldRows > 0 { Text("Steps on hold · \(record.heldRows)") }
+        }
         if let id = detail.card.agentId {
             Text(id).font(.caption.monospaced()).textSelection(.enabled)
         }
@@ -116,6 +127,7 @@ struct WorkshopRecords: View {
                 DisclosureGroup(run.name ?? run.agentId) {
                     VStack(alignment: .leading, spacing: 6) {
                         Text(run.agentId).font(.caption.monospaced())
+                        if let attempt = run.attemptId { Text(attempt).font(.caption.monospaced()) }
                         if let status = run.status {
                             Text(status)
                         } else {

@@ -157,4 +157,44 @@ import Testing
         #expect(workshop.projects.map(\.id) == ["Project 498"])
         #expect(await plugin.calls.map(\.method) == ["list"])
     }
+
+    @Test func pausedProjectKeepsItsOwnThreadAndOwedAnswers() throws {
+        let state = try #require(SeatState([
+            "schema": "seat.state.v1", "seats": [
+                ["seat":"Migration", "assignmentId":"move", "assignmentState":"paused",
+                 "owedAnswers":[["id":"answered"]], "plans":[["root":"plan", "blocked":2]]]
+            ]
+        ]))
+        let mail = try #require(InboxList(["conversations":[
+            ["id":"keep","seat":"Previous","assignmentId":"move","state":"waiting_on_you"],
+            ["id":"other","seat":"Migration","assignmentId":"other","state":"waiting_on_you"]
+        ],"seats":[]]))
+        let page = SeatCardTests.page(state: state, sessions: [:], running: [:], conversations: mail.conversations)
+        let workshop = Workshop()
+        workshop.update(page: page, state: state, conversations: mail.conversations)
+        #expect(workshop.needsYou.count == 2)
+        #expect(workshop.projects.isEmpty)
+        workshop.filter = .parked
+        workshop.select("Migration")
+        #expect(workshop.detail?.card.conversations.map(\.id) == ["keep"])
+        #expect(workshop.detail?.record?.pendingAnswers == 1)
+        #expect(workshop.detail?.record?.blockedRows == 2)
+        #expect(workshop.projects.first?.decisions == 1)
+    }
+
+    @Test func modelRequestRequiresTheSameActiveGeneration() throws {
+        func project(_ generation: Int, _ state: String) throws -> SeatRecord {
+            try #require(SeatRecord(["seat":"A", "agentId":"owner", "assignmentId":"first",
+                                     "generation":.number(Double(generation)), "assignmentState":.string(state),
+                                     "provider":"custom", "model":"simple"]))
+        }
+        let original = try project(1, "active")
+        let picker = WorkshopDiscussionModel(target: original)
+        #expect(picker.choice.provider == "custom")
+        #expect(picker.choice.model == "simple")
+        #expect(picker.choice.thinking == nil)
+        #expect(WorkshopDiscussionModel.sameHolder(original, original))
+        #expect(try !WorkshopDiscussionModel.sameHolder(original, project(2, "active")))
+        #expect(try !WorkshopDiscussionModel.sameHolder(original, project(1, "paused")))
+    }
 }

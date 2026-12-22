@@ -321,7 +321,7 @@ struct SidebarView: View {
         return Button { model.openSeats() } label: {
             HStack(spacing: 8) {
                 Image(systemName: "person.3").font(.ui(size: 12)).frame(width: 18)
-                Text("Seats").font(.ui(size: 13))
+                Text("Workshop").font(.ui(size: 13))
                 Spacer()
             }
             .foregroundStyle(Theme.foreground)
@@ -331,7 +331,7 @@ struct SidebarView: View {
         }
         .buttonStyle(.plain)
         .padding(.horizontal, 8).padding(.bottom, 2)
-        .help("Seats: what each seat is doing, its open conversations and its plans")
+        .help("Projects, decisions and Karigars")
     }
 
     private var inboxNavigationRowHeight: CGFloat {

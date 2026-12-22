@@ -366,7 +366,7 @@ struct ShortcutsHelpView: View {
         return [(String(localized: "Outside text fields", bundle: AppBuild.resources), [
             ("i", String(localized: "Open the Inbox's list, from a conversation too", bundle: AppBuild.resources)),
             ("a", String(localized: "Open the Archive's list, from a conversation too", bundle: AppBuild.resources)),
-            ("s", String(localized: "Open the Seats page", bundle: AppBuild.resources)),
+            ("s", String(localized: "Open Workshop", bundle: AppBuild.resources)),
             ("j / k  ↓ / ↑", String(localized: "Next / previous row; in a session, scroll a few lines", bundle: AppBuild.resources)),
             ("↩", String(localized: "Open the highlighted row", bundle: AppBuild.resources)),
             ("h / l", String(localized: "Move the keys to the sidebar / the main pane", bundle: AppBuild.resources)),

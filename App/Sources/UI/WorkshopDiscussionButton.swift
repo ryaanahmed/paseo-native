@@ -3,16 +3,18 @@ import SwiftUI
 
 struct WorkshopDiscussionButton: View {
     @Environment(AppModel.self) private var app
+    var target: SeatRecord? = nil
     @State private var showing = false
 
     var body: some View {
         Button {
             showing = true
         } label: {
-            Label("New discussion", systemImage: "bubble.left.and.bubble.right")
+            if target == nil { Label("New discussion", systemImage: "bubble.left.and.bubble.right") }
+            else { Label("Change model", systemImage: "slider.horizontal.3") }
         }
         .sheet(isPresented: $showing) {
-            NewDiscussionSheet(app: app)
+            NewDiscussionSheet(app: app, discussion: WorkshopDiscussionModel(target: target))
         }
     }
 }
@@ -20,53 +22,70 @@ struct WorkshopDiscussionButton: View {
 private struct NewDiscussionSheet: View {
     let app: AppModel
     @Environment(\.dismiss) private var dismiss
-    @State private var discussion = WorkshopDiscussionModel()
+    @State private var discussion: WorkshopDiscussionModel
+
+    init(app: AppModel, discussion: WorkshopDiscussionModel) {
+        self.app = app
+        _discussion = State(initialValue: discussion)
+    }
     @State private var reload = 0
     @State private var opening: Task<Void, Never>?
 
     var body: some View {
         NavigationStack {
             Form {
+                if let target = discussion.target {
+                    Text(target.seat).font(.headline)
+                    if discussion.submitted {
+                        Text("Request sent. The current model stays active until handover.")
+                    } else {
+                        Text("The current Karigar will receive this request in the Inbox.")
+                    }
+                }
                 if discussion.loading {
                     ProgressView()
                 } else if let host = discussion.host, let workspace = discussion.workspace {
                     WorkshopModelPicker(host: host, cwd: workspace.directory, providers: discussion.providers,
                                         providerName: discussion.providerName, choice: discussion.choice,
                                         missing: discussion.missing, select: discussion.select)
-                        .disabled(discussion.creating)
+                        .disabled(discussion.creating || discussion.submitted || discussion.deliveryUncertain)
                         .onChange(of: host.providers) { discussion.updateCatalog() }
                 }
                 if let error = discussion.error {
                     Text(error).foregroundStyle(Theme.destructive).textSelection(.enabled)
                 }
-                if !discussion.loading && !discussion.creating {
+                if !discussion.loading && !discussion.creating && !discussion.submitted && !discussion.deliveryUncertain {
                     Button("Reload models") { reload += 1 }
                 }
                 if discussion.creating { ProgressView() }
             }
             .formStyle(.grouped)
-            .navigationTitle("New discussion")
+            .navigationTitle(discussion.target == nil ? Text("New discussion") : Text("Change model"))
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
             #endif
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { dismiss() }.disabled(discussion.creating)
+                    if discussion.submitted { Button("Done") { dismiss() } }
+                    else { Button("Cancel") { dismiss() }.disabled(discussion.creating) }
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Open discussion") {
+                    Button {
                         guard opening == nil else { return }
                         opening = Task {
                             if await discussion.open(app) { dismiss() }
                             opening = nil
                         }
+                    } label: {
+                        if discussion.target == nil { Text("Open discussion") }
+                        else { Text("Send request") }
                     }
                     .disabled(!discussion.canOpen)
                 }
             }
         }
         #if os(macOS)
-        .frame(width: 490, height: 350)
+        .frame(width: 490, height: discussion.target == nil ? 350 : 460)
         #endif
         .interactiveDismissDisabled(discussion.creating)
         .task(id: reload) { await discussion.load(app) }

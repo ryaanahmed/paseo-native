@@ -16,7 +16,19 @@ extension AppModel {
 final class WorkshopDiscussionModel {
     private(set) var host: HostStore?
     private(set) var workspace: Workspace?
-    private(set) var choice = WorkshopModelChoice.initial
+    private(set) var choice: WorkshopModelChoice
+    private(set) var submitted = false
+    private(set) var deliveryUncertain = false
+    let target: SeatRecord?
+
+    init(target: SeatRecord? = nil) {
+        self.target = target
+        if let provider = target?.provider, let model = target?.model {
+            choice = WorkshopModelChoice(provider: provider, model: model, thinking: target?.thinking)
+        } else {
+            choice = .initial
+        }
+    }
     private(set) var providerName = ""
     private(set) var providers: [ComposerMenuOptions.Choice] = []
     private(set) var missing: WorkshopModelChoice.Requirement?
@@ -68,7 +80,46 @@ final class WorkshopDiscussionModel {
         error = nil
     }
 
-    var canOpen: Bool { !loading && !creating && host != nil && missing == nil }
+    var canOpen: Bool {
+        guard !loading, !creating, !deliveryUncertain, !submitted, host != nil, missing == nil else { return false }
+        guard let target else { return true }
+        return target.provider != choice.provider || target.model != choice.model || target.thinking != choice.thinking
+    }
+
+    // A request goes to the current holder. Only the lifecycle procedure can transfer authority.
+    static func sameHolder(_ target: SeatRecord, _ live: SeatRecord) -> Bool {
+        target.agentId != nil && target.agentId == live.agentId && target.seat == live.seat
+            && target.assignmentId == live.assignmentId && target.generation == live.generation
+            && (live.assignmentState == "active" || (live.assignmentId == nil && live.seat == "Ustad"))
+    }
+
+    private func requestChange(_ app: AppModel, _ target: SeatRecord, _ host: HostStore) async throws -> Bool {
+        guard let client = app.inboxClient(),
+              let live = try await client.seatState(seat: target.seat).seats.first(where: { $0.seat == target.seat }),
+              Self.sameHolder(target, live), host === app.inboxHost, !Task.isCancelled else {
+            error = String(localized: "The assignment changed. Refresh Workshop.", bundle: AppBuild.resources)
+            return false
+        }
+        let reasoning = choice.thinking ?? "no reasoning option"
+        let request = """
+        Change the model for \(target.seat) to \(choice.provider) / \(choice.model) / \(reasoning).
+        This request is for session \(live.agentId ?? "") only. Check current custody before acting.
+        Use the authorized handover procedure, preserving open work, decisions, holds and service coverage.
+        Keep the current model if the selection is unavailable. Confirm once the actual session is verified.
+        """
+        // Delivery may succeed even if its acknowledgement is lost. Let the user inspect the Inbox.
+        deliveryUncertain = true
+        do {
+            _ = try await client.write(seat: target.seat, subject: "Change model", text: request, delivery: .steer)
+        } catch {
+            self.error = String(localized: "Check the Inbox before sending another request.", bundle: AppBuild.resources)
+            return false
+        }
+        submitted = true
+        deliveryUncertain = false
+        app.inbox.wake.wake()
+        return false
+    }
 
     func open(_ app: AppModel) async -> Bool {
         guard !Task.isCancelled, canOpen, let host, let workspace else { return false }
@@ -85,6 +136,7 @@ final class WorkshopDiscussionModel {
         error = nil
         defer { creating = false }
         do {
+            if let target { return try await requestChange(app, target, host) }
             let id = try await host.createAgent(workspace: current, provider: choice.provider, model: choice.model,
                                                 modeId: nil, thinkingOptionId: choice.thinking, prompt: "")
             guard !Task.isCancelled else { return false }
