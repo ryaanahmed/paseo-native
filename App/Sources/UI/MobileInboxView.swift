@@ -226,7 +226,7 @@ struct MobileInboxConversationView: View {
         guard !model.inbox.busy, model.inbox.selection == .conversation(id), model.inbox.open?.id == id,
               !model.inbox.drafts.reply(id).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
               let client = model.inboxClient() else { return false }
-        return await model.inbox.reply(.archiving, client: client)
+        return await model.inbox.reply(.archiving, client: client, reactivate: model.reactivateInbox)
     }
 }
 
@@ -401,7 +401,7 @@ struct MobileInboxMessageView: View {
     static func answer(_ model: AppModel, message: InboxMessage, option: Int) async {
         guard !model.inbox.busy, model.inbox.open?.state != .closed, model.inbox.openQuestion == message,
               let client = model.inboxClient() else { return }
-        _ = await model.inbox.answer(option, client: client)
+        _ = await model.inbox.answer(option, client: client, reactivate: model.reactivateInbox)
     }
 
     /// The plugin carries a free-text recommendation. Mark the option when it gives a number or exact option text.

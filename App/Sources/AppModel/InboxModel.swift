@@ -636,7 +636,7 @@ final class InboxModel {
         let listed = list.conversations.first { $0.id == id }
         let missingMessage = listed?.unreadMessageId != nil && listed?.unreadMessageId != open?.messages.last?.id
         guard open?.id != id || listed?.updatedAt != open?.updatedAt || listed?.state != open?.state
-                || listed?.to != open?.to || missingMessage else {
+                || listed?.replyRoute != open?.replyRoute || listed?.to != open?.to || missingMessage else {
             if open?.progressLabel != listed?.progressLabel { open?.progressLabel = listed?.progressLabel }
             if open?.unreadMessageId != listed?.unreadMessageId { open?.unreadMessageId = listed?.unreadMessageId }
             return
@@ -644,14 +644,55 @@ final class InboxModel {
         if let conversation = try? await client.get(id) { await show(conversation) }
     }
 
+    typealias Reactivate = @MainActor (InboxConversation, InboxClient) async throws -> Void
+
+    /// Leave the draft in place until the registry confirms the next active generation.
+    private func destination(_ thread: InboxConversation, client: InboxClient,
+                             reactivate: Reactivate?) async throws -> InboxReplyRoute? {
+        guard let route = thread.replyRoute else { return nil }
+        switch route.kind {
+        case .active, .intake: return route
+        case .unavailable: throw RouteError.changed
+        case .paused: break
+        }
+        guard let reactivate else { throw RouteError.paused }
+        let host = hostId
+        let current = try await client.get(thread.id)
+        guard current.replyRoute == route, current.messages.last?.id == thread.messages.last?.id,
+              hostId == host, selection == .conversation(thread.id) else { throw RouteError.changed }
+        try await reactivate(current, client)
+        for _ in 0..<45 {
+            try await Task.sleep(for: .seconds(2))
+            let latest = try await client.get(thread.id)
+            guard let target = latest.replyRoute, target.assignmentId == route.assignmentId,
+                  hostId == host, selection == .conversation(thread.id),
+                  latest.messages.last?.id == thread.messages.last?.id else { throw RouteError.changed }
+            if target.kind == .active, target.generation == route.generation + 1 { return target }
+            guard target == route || (target.kind == .paused && target.generation == route.generation + 1)
+            else { throw RouteError.changed }
+        }
+        throw RouteError.paused
+    }
+
+    enum RouteError: Error, CustomStringConvertible {
+        case changed, paused
+        var description: String {
+            switch self {
+            case .changed: String(localized: "The recipient changed. Check the thread before sending.", bundle: AppBuild.resources)
+            case .paused: String(localized: "The project hasn’t resumed. Your message wasn’t sent. Check Karkhana before trying again.", bundle: AppBuild.resources)
+            }
+        }
+    }
+
     /// Sends the open conversation's reply box. Returns true when the plugin took the message. The draft loses the
     /// text sent; anything typed after it while the send was out stays for the next message.
-    func reply(_ kind: InboxSendKind, client: InboxClient) async -> Bool {
+    func reply(_ kind: InboxSendKind, client: InboxClient, reactivate: Reactivate? = nil) async -> Bool {
         guard let open, selection == .conversation(open.id) else { return false }
         let id = open.id
         let text = drafts.reply(id)
         guard await send(kind, fromInbox: isInInbox(open), {
-            try await client.send(id, text: text, delivery: Self.defaultDelivery)
+            let route = try await destination(open, client: client, reactivate: reactivate)
+            return try await client.send(id, text: text, delivery: Self.defaultDelivery, expectedRoute: route)
         }) else { return false }
         drafts.setReply(Self.draftAfterSending(text, from: drafts.reply(id)), for: id)
         return true
@@ -676,7 +717,7 @@ final class InboxModel {
     }
 
     /// Answers the open card with an option, and the reply box as an optional note.
-    func answer(_ option: Int, client: InboxClient) async -> Bool {
+    func answer(_ option: Int, client: InboxClient, reactivate: Reactivate? = nil) async -> Bool {
         // A poll can close the card while its replacement messages are still
         // loading. The plugin serializes answers that race after this check.
         guard !busy, let open, selection == .conversation(open.id),
@@ -689,7 +730,8 @@ final class InboxModel {
         let draft = drafts.reply(open.id)
         let note = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard await send(.archiving, fromInbox: isInInbox(open), {
-            try await client.answer(open.id, option: option, note: note.isEmpty ? nil : note, delivery: Self.defaultDelivery)
+            let route = try await destination(open, client: client, reactivate: reactivate)
+            return try await client.answer(open.id, option: option, note: note.isEmpty ? nil : note, delivery: Self.defaultDelivery, expectedRoute: route)
         }) else { return false }
         drafts.setReply(Self.draftAfterSending(draft, from: drafts.reply(open.id)), for: open.id)
         return true

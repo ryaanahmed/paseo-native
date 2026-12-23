@@ -104,6 +104,31 @@ public struct InboxMessage: Sendable, Identifiable, Equatable {
     }
 }
 
+/// The plugin resolves custody independently of the original sender and archive state.
+public struct InboxReplyRoute: Equatable, Sendable {
+    public enum Kind: String, Sendable { case active, intake, paused, unavailable }
+    public let kind: Kind
+    public let assignmentId: String
+    public let generation: Int
+    public let name: String
+
+    init(_ value: JSONValue) {
+        name = value["name"]?.stringValue ?? ""
+        assignmentId = value["assignmentId"]?.stringValue ?? ""
+        generation = value["generation"]?.doubleValue.flatMap { Int(exactly: $0) } ?? 0
+        if generation > 0, !assignmentId.isEmpty, !name.isEmpty {
+            kind = value["kind"]?.stringValue.flatMap(Kind.init(rawValue:)) ?? .unavailable
+        } else {
+            kind = .unavailable
+        }
+    }
+
+    var expected: JSONValue {
+        ["kind": .string(kind.rawValue), "assignmentId": .string(assignmentId),
+         "generation": .number(Double(generation)), "name": .string(name)]
+    }
+}
+
 public struct InboxConversation: Sendable, Identifiable, Equatable {
     public enum Kind: String, Sendable { case mail, card }
     public enum State: String, Sendable {
@@ -118,6 +143,7 @@ public struct InboxConversation: Sendable, Identifiable, Equatable {
     /// The seat's name, e.g. "Engine".
     public let seat: String
     public let seatAgentId: String?
+    public let replyRoute: InboxReplyRoute?
     public let assignmentId: String?
     public let state: State
     public let to: String
@@ -159,6 +185,7 @@ public struct InboxConversation: Sendable, Identifiable, Equatable {
         subject = v["subject"]?.stringValue ?? ""
         seat = v["seat"]?.stringValue ?? ""
         seatAgentId = v["seatAgentId"]?.stringValue
+        replyRoute = v["replyRoute"].map(InboxReplyRoute.init)
         assignmentId = v["assignmentId"]?.stringValue
         createdAt = v["createdAt"]?.dateValue
         updatedAt = v["updatedAt"]?.dateValue
@@ -263,8 +290,11 @@ public struct InboxClient: Sendable {
     }
 
     /// A message in an existing conversation.
-    public func send(_ id: String, text: String, delivery: InboxDelivery) async throws -> InboxConversation {
-        try await conversation(SAInbox.Method.send, ["id": .string(id), "text": .string(text), "delivery": .string(delivery.rawValue)])
+    public func send(_ id: String, text: String, delivery: InboxDelivery,
+                     expectedRoute: InboxReplyRoute? = nil) async throws -> InboxConversation {
+        var input: [String: JSONValue] = ["id": .string(id), "text": .string(text), "delivery": .string(delivery.rawValue)]
+        input["expectedRoute"] = expectedRoute?.expected
+        return try await conversation(SAInbox.Method.send, input)
     }
 
     /// A new conversation with a seat under a subject.
@@ -274,8 +304,10 @@ public struct InboxClient: Sendable {
     }
 
     /// Answers a card with an option number and an optional note.
-    public func answer(_ id: String, option: Int, note: String?, delivery: InboxDelivery) async throws -> InboxConversation {
+    public func answer(_ id: String, option: Int, note: String?, delivery: InboxDelivery,
+                       expectedRoute: InboxReplyRoute? = nil) async throws -> InboxConversation {
         var input: [String: JSONValue] = ["id": .string(id), "option": .number(Double(option)), "delivery": .string(delivery.rawValue)]
+        input["expectedRoute"] = expectedRoute?.expected
         if let note, !note.isEmpty { input["text"] = .string(note) }
         return try await conversation(SAInbox.Method.answer, input)
     }

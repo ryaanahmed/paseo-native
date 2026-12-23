@@ -169,12 +169,38 @@ extension AppModel {
         }
     }
 
+    /// Wake only the verified holder, or use Karkhana’s normal start for a parked project.
+    func reactivateInbox(_ thread: InboxConversation, _ client: InboxClient) async throws {
+        guard let host = inboxHost, let route = thread.replyRoute, route.kind == .paused,
+              let target = try await client.seatState(seat: route.name).seats.first(where: { $0.assignmentId == route.assignmentId }),
+              target.assignmentRole == "project", target.assignmentState == "paused",
+              target.generation == route.generation, host === inboxHost, !Task.isCancelled else {
+            throw InboxModel.RouteError.changed
+        }
+        if target.hasHolder {
+            guard let holder = thread.seatAgentId, !holder.isEmpty else { throw InboxModel.RouteError.paused }
+            let request = """
+            Run bin/assignment resume --id \(route.assignmentId) --generation \(route.generation).
+            Stop on failure. Read the brief. Discussion only, preserve independent holds.
+            Wait for the Inbox message before answering. Do not send an opening message.
+            """
+            try await host.send(request, to: holder, steer: true)
+        } else {
+            let discussion = WorkshopDiscussionModel(target: target)
+            guard discussion.start != nil else { throw InboxModel.RouteError.changed }
+            await discussion.load(self)
+            guard host === inboxHost, await discussion.open(self, forInbox: true) else {
+                throw InboxModel.RouteError.paused
+            }
+        }
+    }
+
     /// A number key or an answer button: answers the open card's option at once, with the reply box as its note.
     func answerInboxCard(_ option: Int) {
         guard let question = inbox.openQuestion else { return }
         sendFromInbox { inbox, client in
             guard inbox.openQuestion == question else { return false }
-            return await inbox.answer(option, client: client)
+            return await inbox.answer(option, client: client, reactivate: self.reactivateInbox)
         }
     }
 

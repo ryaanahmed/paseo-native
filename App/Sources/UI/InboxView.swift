@@ -576,7 +576,7 @@ private struct InboxConversationView: View {
     /// send leaves it where it is, with the reader on it.
     private func reply(_ kind: InboxSendKind) {
         guard canSend, !inputMethodComposing() else { return }
-        model.sendFromInbox { await $0.reply(kind, client: $1) }
+        model.sendFromInbox { await $0.reply(kind, client: $1, reactivate: model.reactivateInbox) }
     }
 
     private func answer(_ n: Int) {

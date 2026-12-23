@@ -164,7 +164,7 @@ final class WorkshopDiscussionModel {
         return false
     }
 
-    func open(_ app: AppModel) async -> Bool {
+    func open(_ app: AppModel, forInbox: Bool = false) async -> Bool {
         guard !Task.isCancelled, canOpen, let host, let workspace else { return false }
         guard app.discussionWorkspace(on: host) == workspace else {
             workspaceUnavailable()
@@ -194,7 +194,14 @@ final class WorkshopDiscussionModel {
             }
             defer { if let start { app.seats.workshop.release(start) } }
             // Never retry a launch from this sheet after an ambiguous response.
-            let request = openingRequest
+            var request = openingRequest
+            if forInbox, let start {
+                request = """
+                Use workspace-orchestration. Run bin/assignment start --id \(start.id) --generation \(start.generation).
+                Stop on failure. Read the brief. Discussion only, preserve independent holds.
+                Wait for the Inbox message before answering. Do not send an opening message.
+                """
+            }
             if request != nil { deliveryUncertain = true }
             // Give the discussion its own chat without sending anything until the daemon confirms the settings.
             var config: [String: JSONValue] = ["provider": .string(choice.provider), "model": .string(choice.model),
@@ -227,7 +234,7 @@ final class WorkshopDiscussionModel {
                 app.seats.wake.wake()
                 app.inbox.wake.wake()
             }
-            app.openSeatSession(AgentRef(serverId: host.id, agentId: id))
+            if !forInbox { app.openSeatSession(AgentRef(serverId: host.id, agentId: id)) }
             return true
         } catch {
             self.error = String(describing: error)
