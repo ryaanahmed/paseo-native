@@ -1072,3 +1072,65 @@ actor FakeInboxPlugin: InboxTransport {
         #expect(cycledChoice(seats, from: "Gone", by: 1) == "")
     }
 }
+
+@MainActor @Suite struct InboxRouteTests {
+    static let paused: JSONValue = ["kind": "paused", "assignmentId": "plan", "name": "Plan", "generation": 3]
+    static let active: JSONValue = ["kind": "active", "assignmentId": "plan", "name": "Plan", "generation": 4]
+    static let intake: JSONValue = ["kind": "intake", "assignmentId": "ustad", "name": "Ustad", "generation": 2]
+
+    static func thread(_ route: JSONValue) -> JSONValue {
+        ["id": "w-7", "seat": "Plan", "kind": "card", "state": "waiting_on_you", "replyRoute": route,
+         "messages": [["id": "m-1", "from": "Plan", "text": "Proceed?", "options": ["Yes", "No"]]]]
+    }
+
+    static func reading(_ plugin: FakeInboxPlugin) async -> (InboxModel, InboxClient) {
+        let client = InboxClient(transport: plugin)
+        let inbox = InboxModelTests.makeInbox()
+        await inbox.select("w-7", client: client)
+        inbox.drafts.setReply("Keep the hold", for: "w-7")
+        return (inbox, client)
+    }
+
+    @Test func closedProjectPreservesTheSenderAndConfirmsIntake() async throws {
+        let plugin = FakeInboxPlugin(["get": Self.thread(Self.intake), "answer": Self.thread(Self.intake)])
+        let (inbox, client) = await Self.reading(plugin)
+        #expect(inbox.open?.seat == "Plan")
+        #expect(inbox.open?.replyRoute?.kind == .intake)
+        #expect(await inbox.answer(1, client: client))
+        let call = await plugin.calls.last
+        #expect(call?.input["expectedRoute"] == Self.intake)
+    }
+
+    @Test func onlySendAfterTheProjectResumes() async throws {
+        let plugin = FakeInboxPlugin(["get": Self.thread(Self.paused), "send": Self.thread(Self.active)])
+        let (inbox, client) = await Self.reading(plugin)
+        let sent = await inbox.reply(.keeping, client: client) { _, _ in
+            #expect(await plugin.calls.allSatisfy { $0.method == "get" })
+            await plugin.set("get", Self.thread(Self.active))
+        }
+        #expect(sent)
+        let sends = await plugin.calls.filter { $0.method == "send" }
+        #expect(sends.count == 1)
+        #expect(sends.first?.input["expectedRoute"] == Self.active)
+    }
+
+    @Test func aFailedWakeKeepsBothTheAnswerAndDraftUnsent() async {
+        let plugin = FakeInboxPlugin(["get": Self.thread(Self.paused)])
+        let (inbox, client) = await Self.reading(plugin)
+        let sent = await inbox.answer(1, client: client) { _, _ in throw InboxModel.RouteError.paused }
+        #expect(!sent)
+        #expect(inbox.lastError != nil)
+        #expect(inbox.drafts.reply("w-7") == "Keep the hold")
+        #expect(await plugin.calls.allSatisfy { $0.method == "get" })
+    }
+
+    @Test func aHandoffBeforeActivationNeedsAnotherLook() async {
+        let plugin = FakeInboxPlugin(["get": Self.thread(Self.paused)])
+        let (inbox, client) = await Self.reading(plugin)
+        await plugin.set("get", Self.thread(Self.intake))
+        let sent = await inbox.reply(.keeping, client: client) { _, _ in Issue.record("Unexpected start") }
+        #expect(!sent)
+        #expect(inbox.drafts.reply("w-7") == "Keep the hold")
+        #expect(await plugin.calls.allSatisfy { $0.method == "get" })
+    }
+}
