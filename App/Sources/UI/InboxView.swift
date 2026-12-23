@@ -540,6 +540,9 @@ private struct InboxConversationView: View {
 
     private func composer(question: InboxMessage?) -> some View {
         VStack(alignment: .leading, spacing: 8) {
+            if let failure = model.inbox.replyFailure {
+                Text(verbatim: failure).font(.ui(size: 12)).foregroundStyle(Theme.destructive)
+            }
             InboxReplyNotice(route: conversation.replyRoute)
                 .font(.ui(size: 12))
                 .fixedSize(horizontal: false, vertical: true)

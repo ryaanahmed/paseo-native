@@ -1119,7 +1119,7 @@ actor FakeInboxPlugin: InboxTransport {
         let (inbox, client) = await Self.reading(plugin)
         let sent = await inbox.answer(1, client: client) { _, _ in throw InboxModel.RouteError.paused }
         #expect(!sent)
-        #expect(inbox.lastError != nil)
+        #expect(inbox.replyFailure != nil)
         #expect(inbox.drafts.reply("w-7") == "Keep the hold")
         #expect(await plugin.calls.allSatisfy { $0.method == "get" })
     }

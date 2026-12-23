@@ -379,6 +379,8 @@ final class InboxModel {
     var archiveFilter: InboxArchiveFilter = .all
     /// The search text. Empty shows the chosen list.
     var filter = ""
+    // A successful background poll must not hide an unsent reply.
+    private(set) var replyFailure: String?
     private(set) var busy = false
     /// Counts the sends the plugin took (replies, answers, new messages), so the open conversation scrolls to his
     /// message once per send, whichever key or button sent it.
@@ -584,6 +586,7 @@ final class InboxModel {
 
     /// Loads a conversation's messages and shows it.
     func select(_ id: String, client: InboxClient?) async {
+        if selection != .conversation(id) { replyFailure = nil }
         selection = .conversation(id)
         replyFocusPending = nil
         guard let client else { return }
@@ -751,7 +754,13 @@ final class InboxModel {
     /// the message, so the caller clears the draft and nothing is sent twice.
     private func send(_ kind: InboxSendKind, fromInbox: Bool, _ call: () async throws -> InboxConversation) async -> Bool {
         let wasWriting = selection == .write
-        guard let conversation = await perform(call) else { return false }
+        guard !busy else { return false }
+        let original = selection
+        replyFailure = nil
+        guard let conversation = await perform(call) else {
+            if !wasWriting, selection == original { replyFailure = lastError }
+            return false
+        }
         lastSendKind = kind
         sends += 1
         switch kind {

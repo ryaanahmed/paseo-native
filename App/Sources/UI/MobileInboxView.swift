@@ -199,7 +199,7 @@ struct MobileInboxConversationView: View {
             InboxReplyNotice(route: conversation.replyRoute)
                 .font(.footnote)
                 .fixedSize(horizontal: false, vertical: true)
-            if let error = model.inbox.lastError {
+            if let error = model.inbox.replyFailure ?? model.inbox.lastError {
                 Text(error).font(.footnote).foregroundStyle(Theme.destructive)
             }
             HStack(alignment: .bottom) {
