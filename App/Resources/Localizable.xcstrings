@@ -13080,6 +13080,86 @@
         }
       }
     },
+    "The original sender is no longer active. Replies and answers go to %@.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The original sender is no longer active. Replies and answers go to %@."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "原发件人已不再活跃。回复和回答将发送给 %@。"
+          }
+        }
+      }
+    },
+    "Your reply or answer goes to %@ and reactivates the project for discussion. Existing holds stay in place.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Your reply or answer goes to %@ and reactivates the project for discussion. Existing holds stay in place."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "回复或回答将发送给 %@，同时会重新激活项目以便讨论。现有的暂停要求仍然有效。"
+          }
+        }
+      }
+    },
+    "You can’t send a reply or answer right now.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "You can’t send a reply or answer right now."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "暂时无法发送回复或回答。"
+          }
+        }
+      }
+    },
+    "The recipient changed. Check the thread before sending.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The recipient changed. Check the thread before sending."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "收件人已更改。请先查看对话再发送。"
+          }
+        }
+      }
+    },
+    "The project hasn’t resumed. Your message wasn’t sent. Check Karkhana before trying again.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The project hasn’t resumed. Your message wasn’t sent. Check Karkhana before trying again."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "项目尚未恢复，消息未发送。请先查看Karkhana再重试。"
+          }
+        }
+      }
+    },
     "Reply to %@…": {
       "localizations": {
         "en": {
