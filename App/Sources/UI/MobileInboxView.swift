@@ -141,7 +141,7 @@ struct MobileInboxConversationView: View {
                 VStack(spacing: 0) {
                     header(conversation)
                     MobileInboxHistory(thread: id, marker: conversation.unreadMessageId, messages: conversation.messages)
-                    composer(closed: conversation.state == .closed)
+                    composer(conversation)
                 }
                 .navigationTitle(conversation.subject)
                 .toolbar {
@@ -191,10 +191,14 @@ struct MobileInboxConversationView: View {
         .padding(.vertical, 8)
     }
 
-    private func composer(closed: Bool) -> some View {
-        let canAnswer = !closed && model.inbox.openQuestion != nil
+    private func composer(_ conversation: InboxConversation) -> some View {
+        let unavailable = conversation.replyRoute?.kind == .unavailable
+        let canAnswer = !unavailable && conversation.state != .closed && model.inbox.openQuestion != nil
         return VStack(alignment: .leading, spacing: 6) {
             Divider()
+            InboxReplyNotice(route: conversation.replyRoute)
+                .font(.footnote)
+                .fixedSize(horizontal: false, vertical: true)
             if let error = model.inbox.lastError {
                 Text(error).font(.footnote).foregroundStyle(Theme.destructive)
             }
@@ -210,7 +214,7 @@ struct MobileInboxConversationView: View {
                     }
                 }
                 .buttonStyle(.borderedProminent)
-                .disabled(model.inbox.busy || replyText.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .disabled(unavailable || model.inbox.busy || replyText.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
             .disabled(model.inbox.busy)
         }
@@ -376,7 +380,7 @@ struct MobileInboxMessageView: View {
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.bordered)
-                    .disabled(inbox.busy)
+                    .disabled(inbox.busy || inbox.open?.replyRoute?.kind == .unavailable)
                 } else {
                     optionLabel(option)
                 }

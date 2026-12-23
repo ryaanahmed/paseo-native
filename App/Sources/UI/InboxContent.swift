@@ -142,6 +142,27 @@ struct InboxReceiptMark: View {
     }
 }
 
+/// Both readers keep the composer visible while the card's options scroll.
+struct InboxReplyNotice: View {
+    let route: InboxReplyRoute?
+
+    var body: some View {
+        if let route {
+            switch route.kind {
+            case .active:
+                EmptyView()
+            case .intake:
+                Label("The original sender is no longer active. Replies and answers go to \(route.name).", systemImage: "arrowshape.turn.up.right")
+            case .paused:
+                Label("Your reply or answer goes to \(route.name) and reactivates the project for discussion. Existing holds stay in place.", systemImage: "pause.circle")
+            case .unavailable:
+                Label("You can’t send a reply or answer right now.", systemImage: "exclamationmark.triangle")
+                    .foregroundStyle(Theme.destructive)
+            }
+        }
+    }
+}
+
 /// Keep file taps separate from the button that submits an answer.
 struct InboxOptionDetails: View {
     let option: InboxOption

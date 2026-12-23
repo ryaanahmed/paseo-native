@@ -504,19 +504,23 @@ private struct InboxConversationView: View {
         return Binding(get: { drafts.reply(id) }, set: { drafts.setReply($0, for: id) })
     }
 
+    private var deliveryEnabled: Bool {
+        conversation.replyRoute?.kind != .unavailable && !model.inbox.busy
+    }
+
     private var canSend: Bool {
-        !model.inbox.drafts.reply(conversation.id).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !model.inbox.busy
+        deliveryEnabled && !model.inbox.drafts.reply(conversation.id).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     private func tabOrder(question: InboxMessage?) -> [InboxFocus] {
-        InboxTabOrder.conversation(options: question?.options.map(\.n) ?? [], canAnswer: !model.inbox.busy, canSend: canSend,
+        InboxTabOrder.conversation(options: question?.options.map(\.n) ?? [], canAnswer: deliveryEnabled, canSend: canSend,
                                    canClose: conversation.state != .closed && !model.inbox.busy)
     }
 
     /// Space on a focused control presses it.
     private func press(_ target: InboxFocus) -> Bool {
         switch target {
-        case .option(let n): answer(n)
+        case .option(let n): if deliveryEnabled { answer(n) } else { return false }
         case .send: if canSend { reply(.archiving) } else { return false }
         case .done: close()
         case .to, .subject, .text: return false
@@ -524,8 +528,21 @@ private struct InboxConversationView: View {
         return true
     }
 
+    private func replyPlaceholder(question: InboxMessage?) -> String {
+        if conversation.replyRoute?.kind == .unavailable {
+            return String(localized: "Reply", bundle: AppBuild.resources)
+        }
+        let recipient = conversation.replyRoute?.name ?? conversation.seat
+        return question == nil
+            ? String(localized: "Reply to \(recipient)…", bundle: AppBuild.resources)
+            : String(localized: "Reply to \(recipient), or a note for your answer…", bundle: AppBuild.resources)
+    }
+
     private func composer(question: InboxMessage?) -> some View {
         VStack(alignment: .leading, spacing: 8) {
+            InboxReplyNotice(route: conversation.replyRoute)
+                .font(.ui(size: 12))
+                .fixedSize(horizontal: false, vertical: true)
             if let question {
                 HStack(spacing: 6) {
                     Text("Answer").font(.ui(size: 12)).foregroundStyle(Theme.muted)
@@ -533,21 +550,20 @@ private struct InboxConversationView: View {
                         Button("\(o.n)") { answer(o.n) }
                             .font(.ui(size: 13, weight: .medium))
                             .help(o.text)
-                            .disabled(model.inbox.busy)
+                            .disabled(!deliveryEnabled)
                             .focusable()
                             .focused($focus, equals: .option(o.n))
                     }
-                    Text("or press its number; the text below goes with it as a note")
-                        .font(.ui(size: 11)).foregroundStyle(Theme.extraMuted).lineLimit(1)
+                    if conversation.replyRoute?.kind != .unavailable {
+                        Text("or press its number; the text below goes with it as a note")
+                            .font(.ui(size: 11)).foregroundStyle(Theme.extraMuted).lineLimit(1)
+                    }
                 }
             }
-            InboxTextBox(text: text, placeholder: question == nil
-                ? String(localized: "Reply to \(conversation.seat)…", bundle: AppBuild.resources)
-                : String(localized: "Reply to \(conversation.seat), or a note for your answer…", bundle: AppBuild.resources),
-                focus: $focus, send: reply)
+            InboxTextBox(text: text, placeholder: replyPlaceholder(question: question), focus: $focus, send: reply)
                 .modifier(InboxColumnProbe(target: .replyBox))
             HStack(spacing: 10) {
-                InboxSendButton(enabled: canSend, busy: model.inbox.busy, focus: $focus) { reply(.archiving) }
+                InboxSendButton(enabled: canSend, busy: model.inbox.busy, focus: $focus, route: conversation.replyRoute) { reply(.archiving) }
                 Spacer()
                 if conversation.state != .closed {
                     Button("Archive") { close() }
@@ -1231,20 +1247,25 @@ private struct InboxMessageView: View {
     }
 }
 
-/// The Send button. Every send joins the seat's running turn; the button's sends move the conversation to Archive,
-/// as Return in the text box does. Command-Return, which keeps the conversation, belongs to the text box alone.
+/// The Send button moves the conversation to Archive, as Return in the text box does.
 private struct InboxSendButton: View {
     let enabled: Bool
     let busy: Bool
     var focus: FocusState<InboxFocus?>.Binding
+    var route: InboxReplyRoute? = nil
     let send: () -> Void
+
+    private var helpText: String {
+        let keys = String(localized: "Return sends and archives the conversation. Command-Return sends and keeps it open for another message. Shift-Return starts a new line.", bundle: AppBuild.resources)
+        if let route, route.kind != .active { return keys }
+        return String(localized: "The seat sees it within seconds and keeps working", bundle: AppBuild.resources) + " " + keys
+    }
 
     var body: some View {
         Button(action: send) { Text("Send").font(.ui(size: 13, weight: .medium)) }
             .buttonStyle(.borderedProminent).tint(Theme.accent)
             .disabled(!enabled || busy)
-            .help(String(localized: "The seat sees it within seconds and keeps working", bundle: AppBuild.resources) + " "
-                  + String(localized: "Return sends and archives the conversation. Command-Return sends and keeps it open for another message. Shift-Return starts a new line.", bundle: AppBuild.resources))
+            .help(helpText)
             .focusable()
             .focused(focus, equals: .send)
     }
