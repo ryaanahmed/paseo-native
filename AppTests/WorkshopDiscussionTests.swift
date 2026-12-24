@@ -4,10 +4,13 @@ import Testing
 
 struct WorkshopDiscussionTests {
     private let entries: [JSONValue] = [
-        ["provider": "codex", "status": "ready", "models": [
+        ["provider": "claude", "status": "ready", "models": [
             ["id": "other", "isDefault": true, "thinkingOptions": [["id": "low"]], "defaultThinkingOptionId": "low"],
-            ["id": "gpt-6.3-astra", "thinkingOptions": [["id": "medium"], ["id": "high"]], "defaultThinkingOptionId": "medium"],
+            ["id": "claude-fable-5-2", "thinkingOptions": [["id": "medium"], ["id": "high"]], "defaultThinkingOptionId": "medium"],
             ["id": "retired", "isSelectable": false]
+        ]],
+        ["provider": "codex", "status": "ready", "models": [
+            ["id": "gpt-6.3-astra", "thinkingOptions": [["id": "high"]], "defaultThinkingOptionId": "high"]
         ]],
         ["provider": "custom", "status": "ready", "models": [["id": "simple"], ["id": "deep", "thinkingOptions": [["id": "max"]]]]],
         ["provider": "disabled", "status": "ready", "enabled": false, "models": [["id": "simple"]]],
@@ -28,27 +31,35 @@ struct WorkshopDiscussionTests {
         #expect(app.destination == nil)
     }
 
-    @Test func startsWithAstraHighEvenWhenTheCatalogDefaultsDiffer() {
+    @Test func startsWithFableHighEvenWhenTheCatalogDefaultsDiffer() {
         var choice = WorkshopModelChoice.initial
         choice.selectModel(choice.model, entries: entries)
+        #expect(choice == WorkshopModelChoice(provider: "claude", model: "claude-fable-5-2", thinking: "high"))
+        #expect(choice.missing(in: entries) == nil)
+        #expect(WorkshopModelChoice.providers(in: entries) == ["claude", "codex", "custom"])
+    }
+
+    @Test func canExplicitlyChooseAstraInstead() {
+        var choice = WorkshopModelChoice.initial
+        choice.selectProvider("codex")
+        choice.selectModel("gpt-6.3-astra", entries: entries)
         #expect(choice == WorkshopModelChoice(provider: "codex", model: "gpt-6.3-astra", thinking: "high"))
         #expect(choice.missing(in: entries) == nil)
-        #expect(WorkshopModelChoice.providers(in: entries) == ["codex", "custom"])
     }
 
     @Test func aChangedCatalogCannotDowngradeTheChoice() {
         let choice = WorkshopModelChoice.initial
         #expect(choice.missing(in: []) == .provider)
         #expect(choice.missing(in: [
-            ["provider": "codex", "status": "ready", "models": [["id": "other", "isDefault": true]]]
+            ["provider": "claude", "status": "ready", "models": [["id": "other", "isDefault": true]]]
         ]) == .model)
         #expect(choice.missing(in: [
-            ["provider": "codex", "status": "ready", "models": [
-                ["id": "gpt-6.3-astra", "thinkingOptions": [["id": "low"]], "defaultThinkingOptionId": "low"]
+            ["provider": "claude", "status": "ready", "models": [
+                ["id": "claude-fable-5-2", "thinkingOptions": [["id": "low"]], "defaultThinkingOptionId": "low"]
             ]]
         ]) == .thinking)
         let basic: [JSONValue] = [
-            ["provider": "codex", "status": "ready", "models": [["id": "gpt-6.3-astra"]]]
+            ["provider": "claude", "status": "ready", "models": [["id": "claude-fable-5-2"]]]
         ]
         #expect(choice.missing(in: basic) == .noReasoning)
         var confirmed = choice
@@ -121,11 +132,11 @@ struct WorkshopDiscussionTests {
     @Test func aCreatedSessionMustBeTopLevelAndHonorTheRequestedSettings() {
         let choice = WorkshopModelChoice.initial
         let fields: [String: JSONValue] = [
-            "id": "new", "provider": "codex", "model": "gpt-6.3-astra", "thinkingOptionId": "high",
-            "workspaceId": "root", "cwd": "/dev/strengtharchitect", "currentModeId": "full-access"
+            "id": "new", "provider": "claude", "model": "claude-fable-5-2", "thinkingOptionId": "high",
+            "workspaceId": "root", "cwd": "/dev/strengtharchitect", "currentModeId": "bypassPermissions"
         ]
-        let mode = choice.launchMode(in: [["provider": "codex", "modes": [["id":"auto"], ["id":"full-access"]]]])
-        #expect(mode == "full-access")
+        let mode = choice.launchMode(in: [["provider": "claude", "modes": [["id":"auto"], ["id":"bypassPermissions"]]]])
+        #expect(mode == "bypassPermissions")
         #expect(choice.launchMode(in: entries) == nil)
         #expect(choice.matches(Agent(.object(fields))!, in: root, mode: mode))
         let changes: [String: JSONValue] = [

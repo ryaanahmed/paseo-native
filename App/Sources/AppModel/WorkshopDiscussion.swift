@@ -7,7 +7,7 @@ struct WorkshopModelChoice: Equatable {
     var model: String
     var thinking: String?
 
-    static let initial = Self(provider: "codex", model: "gpt-6.3-astra", thinking: "high")
+    static let initial = Self(provider: "claude", model: "claude-fable-5-2", thinking: "high")
 
     mutating func selectProvider(_ id: String) {
         guard id != provider else { return }
