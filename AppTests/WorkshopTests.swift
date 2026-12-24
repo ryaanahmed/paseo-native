@@ -264,6 +264,7 @@ import Testing
         func project(_ state: String = "paused", generation: Int = 1, owner: JSONValue = .null,
                      id: String = "pilot", root: String = "docs/plans/pilot") throws -> SeatRecord {
             try #require(SeatRecord(["seat": "Pilot", "agentId": owner, "assignmentId": .string(id),
+                                     "provider": "codex", "model": "gpt-6.3-astra", "thinking": "high",
                                      "generation": .number(Double(generation)), "assignmentState": .string(state),
                                      "plans": [["root": .string(root)]]]))
         }

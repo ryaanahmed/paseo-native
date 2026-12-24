@@ -65,7 +65,7 @@ final class WorkshopDiscussionModel {
         self.source = source
         self.target = target
         start = target.flatMap(WorkshopStart.init)
-        if let provider = target?.provider, let model = target?.model {
+        if start == nil, let provider = target?.provider, let model = target?.model {
             choice = WorkshopModelChoice(provider: provider, model: model, thinking: target?.thinking)
         } else {
             choice = .initial
