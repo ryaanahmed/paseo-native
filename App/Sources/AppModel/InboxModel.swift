@@ -815,7 +815,6 @@ final class InboxModel {
               cardOption(option, in: open) != nil else { return false }
         if let listed = list.conversations.first(where: { $0.id == open.id }),
            listed.state == .closed || (listed.updatedAt ?? .distantPast) > (open.updatedAt ?? .distantPast) {
-            if fresh != before { await updateProjects() }
             await reloadOpenIfChanged(client: client)
             return false
         }
