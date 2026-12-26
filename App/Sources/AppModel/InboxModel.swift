@@ -392,7 +392,7 @@ enum InboxSendKind: Equatable {
 
 @MainActor @Observable
 final class InboxModel {
-    /// The host whose `list` call has succeeded and still lists the plugin; nil hides the inbox.
+    /// The host of the displayed list, including a saved list during launch.
     private(set) var hostId: String?
     /// The host the inbox was last read from, kept between launches. While it is set and no list has arrived, the
     /// inbox page waits quietly instead of offering the start page.
@@ -488,8 +488,60 @@ final class InboxModel {
     /// the plugin.
     @ObservationIgnored let wake = LoopWake()
 
-    init(drafts: InboxDrafts = InboxDrafts()) {
+    private(set) var showingSavedList = false
+    @ObservationIgnored private var readGeneration = 0
+    @ObservationIgnored private let cache: InboxListCache
+    @ObservationIgnored private var cacheWork: Task<Void, Never>?
+
+    init(drafts: InboxDrafts = InboxDrafts(), cache: InboxListCache = InboxListCache(
+        directory: URL.applicationSupportDirectory.appendingPathComponent("Paseo/Inbox/" + AppModel.hostsKey))) {
         self.drafts = drafts
+        self.cache = cache
+    }
+
+    deinit { cacheWork?.cancel() }
+
+    /// Restore before publishing the host directory so the first sidebar pass already knows the seats.
+    func restoreSavedList() async {
+        guard let id = rememberedHostId, hostId == nil, let saved = await cache.read(id),
+              rememberedHostId == id, hostId == nil else { return }
+        let fresh = Self.distinctThreads(saved)
+        let entries = await Task.detached { InboxProjects.make(fresh, kept: []) }.value
+        guard rememberedHostId == id, hostId == nil else { return }
+        list = fresh
+        projects = entries
+        hostId = id
+        showingSavedList = true
+        awaitingFirstList = false
+    }
+
+    func flushSavedList() {
+        cacheWork = Task { [cache, cacheWork] in
+            await cacheWork?.value
+            await cache.flush()
+        }
+    }
+
+    @discardableResult func forgetHost(_ id: String) -> Task<Void, Never> {
+        // Invalidate in-flight reads before deletion, including a first read without a host yet.
+        readGeneration += 1
+        if rememberedHostId == id { remember(hostId: nil) }
+        if hostId == id {
+            clear()
+            lastPoll = nil
+            wake.wake()
+        }
+        let removal = Task { [cache, cacheWork] in
+            await cacheWork?.value
+            await cache.remove(id)
+        }
+        cacheWork = removal
+        return removal
+    }
+
+    func notificationBaseline(for target: String?) -> InboxList? {
+        guard !showingSavedList, let hostId, hostId == target else { return nil }
+        return list
     }
 
     /// Every send joins the seat's running turn: it sees the message within seconds and keeps working.
@@ -536,32 +588,46 @@ final class InboxModel {
     /// Reads the list from `target` with `client`. No target clears the inbox and makes no call. A failure keeps
     /// what was shown; a host whose first call fails stays hidden.
     func refresh(target: String?, client: InboxClient?, now: Date = Date()) async {
+        readGeneration += 1
         guard let target, let client else {
             // No call is made, so the first host to list the plugin is read at once.
-            clear()
+            if !showingSavedList { clear() }
             lastPoll = nil
             return
         }
         lastPoll = now
+        let generation = readGeneration
         do {
             let before = list
-            let response = try await client.list()
+            let (response, frame) = try await client.listWithFrame()
             // An older read must not restore a badge cleared by a send.
-            guard list == before else { return }
-            let fresh = response == before ? before : Self.distinctThreads(response)
+            guard generation == readGeneration, list == before else { return }
+            let changed = response != before
+            let fresh = changed ? Self.distinctThreads(response) : before
+            if changed {
+                // Publish the menu and list together so a removed choice never filters a new list.
+                let remaining = kept.isEmpty ? kept : Self.stillKept(kept, in: fresh)
+                let entries = await Task.detached { InboxProjects.make(fresh, kept: Set(remaining.keys)) }.value
+                guard generation == readGeneration, list == before else { return }
+                if !kept.isEmpty { kept = remaining }
+                projects = entries
+                if entries.entry(project) == nil { project = nil }
+            }
             // Each value is Equatable, so assigning an equal one notifies no view: a quiet poll redraws nothing.
             // The wait ends in the same change as the list arrives, so the sidebar derives once, with the seats.
             if hostId != target { hide() }
             hostId = target
+            showingSavedList = false
             list = fresh
             rememberedHostId = target
             awaitingFirstList = false
             lastError = nil
-            if !kept.isEmpty { kept = Self.stillKept(kept, in: fresh) }
-            if fresh != before { await updateProjects() }
+            if let frame { await cache.receive(frame, list: response, host: target) }
+            guard generation == readGeneration else { return }
             await reloadOpenIfChanged(client: client)
         } catch {
-            if hostId != target { clear() }
+            guard generation == readGeneration else { return }
+            if hostId != target && !showingSavedList { clear() }
             if target == rememberedHostId { awaitingFirstList = false }
             lastError = "\(error)"
         }
@@ -621,6 +687,7 @@ final class InboxModel {
 
     private func clear() {
         hostId = nil
+        showingSavedList = false
         kept = [:]
         replyFocusPending = nil
         list = InboxList()

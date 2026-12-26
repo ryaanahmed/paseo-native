@@ -438,6 +438,7 @@ final class AppModel {
     func flushPendingWrites() {
         flushDrafts()
         flushNavigation()
+        inbox.flushSavedList()
     }
     /// Which settings page opens next (0 通用, 1 机器).
     var settingsTab = 0
@@ -583,6 +584,9 @@ final class AppModel {
                     }
                 }
                 guard let self, !Task.isCancelled else { return }
+                if let id = self.inbox.rememberedHostId, stored.contains(where: { $0.offer.serverId == id }) {
+                    await self.inbox.restoreSavedList()
+                }
                 self.applySavedHosts(stored, developmentSeed: developmentSeed)
                 self.savedHostsLoad = nil
             }
@@ -1709,6 +1713,8 @@ final class AppModel {
     func removeHost(_ serverId: String) {
         guard savedHostsApplied else { return }
         host(serverId)?.stop()
+        if inbox.rememberedHostId == serverId { AppDefaults.store.removeObject(forKey: Self.inboxHostKey) }
+        inbox.forgetHost(serverId)
         AppDefaults.store.removeObject(forKey: "hostAutoConnectPaused." + serverId)
         AppDefaults.store.removeObject(forKey: "hostReconnectProgress." + serverId)
         hosts.removeAll { $0.id == serverId }

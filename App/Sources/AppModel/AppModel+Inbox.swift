@@ -71,7 +71,10 @@ extension AppModel {
         return inbox.lastError
     }
 
-    func inboxClient() -> InboxClient? { inboxClientForTests ?? (try? inboxHost?.inboxClient()) }
+    func inboxClient() -> InboxClient? {
+        guard !inbox.showingSavedList else { return nil }
+        return inboxClientForTests ?? (try? inboxHost?.inboxClient())
+    }
 
     /// Only a message row in the foreground reader can acknowledge mail.
     func inboxMessageVisible(_ id: String, messageId: String, foreground: Bool) async {
@@ -260,15 +263,16 @@ extension AppModel {
         let target = InboxModel.pollTarget(hosts.map { ($0.id, $0.listsInboxPlugin) }, current: inbox.hostId)
             ?? rememberedInboxHostToTry
         let client = target.flatMap { host($0) }.flatMap { try? $0.inboxClient() }
+        let wasSaved = inbox.showingSavedList
         let previousHost = inbox.hostId
         let remembered = inbox.rememberedHostId
         #if os(iOS)
         // The first list from a host is what he has already seen; later ones can bring something new.
-        let previousList = previousHost != nil && previousHost == target ? inbox.list : nil
+        let previousList = inbox.notificationBaseline(for: target)
         #endif
         await inbox.refresh(target: target, client: client)
         // The seats read from the inbox's host: a host found or lost starts or clears them now.
-        if inbox.hostId != previousHost { seats.wake.wake() }
+        if inbox.hostId != previousHost || wasSaved != inbox.showingSavedList { seats.wake.wake() }
         if inbox.rememberedHostId != remembered { AppDefaults.store.set(inbox.rememberedHostId, forKey: Self.inboxHostKey) }
         #if os(iOS)
         if let previousList { notifyNewInboxMessages(InboxModel.newlyWaiting(inbox.list, since: previousList)) }
@@ -278,7 +282,8 @@ extension AppModel {
     /// At launch, the remembered host once it is connected, read without waiting a round trip for its plugin
     /// catalog. A failed call ends the launch wait, and the host is not read again until its catalog lists the plugin.
     private var rememberedInboxHostToTry: String? {
-        guard inbox.awaitingFirstList, let id = inbox.rememberedHostId, host(id)?.state == .connected else { return nil }
+        guard inbox.awaitingFirstList || (inbox.showingSavedList && inbox.lastError == nil),
+              let id = inbox.rememberedHostId, host(id)?.state == .connected else { return nil }
         return id
     }
 

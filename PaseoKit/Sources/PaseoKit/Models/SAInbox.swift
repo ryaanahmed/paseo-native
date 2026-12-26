@@ -269,9 +269,25 @@ public struct InboxClient: Sendable {
     public init(transport: any InboxTransport) { self.transport = transport }
 
     public func list() async throws -> InboxList {
-        let output = try await transport.invoke(SAInbox.Method.list, [:])
+        try await listWithFrame().list
+    }
+
+    /// Only the daemon transport has a wire frame. Standalone transports still return the same list.
+    public func listWithFrame() async throws -> (list: InboxList, frame: Data?) {
+        let output: JSONValue
+        let frame: Data?
+        if let daemon = transport as? DaemonInboxTransport {
+            let (response, bytes) = try await daemon.connection.requestWithFrame(
+                "plugin.rpc.invoke.request", daemon.parameters(SAInbox.Method.list, [:]), timeout: .seconds(15))
+            guard let value = response["payload"]?["output"] else { throw InboxError.invalidResponse(SAInbox.Method.list) }
+            output = value
+            frame = bytes
+        } else {
+            output = try await transport.invoke(SAInbox.Method.list, [:])
+            frame = nil
+        }
         guard let list = InboxList(output) else { throw InboxError.invalidResponse(SAInbox.Method.list) }
-        return list
+        return (list, frame)
     }
 
     public func get(_ id: String) async throws -> InboxConversation {
@@ -349,12 +365,16 @@ struct DaemonInboxTransport: InboxTransport {
         try await invoke(method, input, timeout: .seconds(15))
     }
 
-    func invoke(_ method: String, _ input: [String: JSONValue], timeout: Duration) async throws -> JSONValue {
-        let response = try await connection.request("plugin.rpc.invoke.request", [
+    func parameters(_ method: String, _ input: [String: JSONValue]) -> [String: JSONValue] {
+        [
             "pluginId": .string(SAInbox.pluginId),
             "method": .string(method),
             "input": .object(input),
-        ], timeout: timeout)
+        ]
+    }
+
+    func invoke(_ method: String, _ input: [String: JSONValue], timeout: Duration) async throws -> JSONValue {
+        let response = try await connection.request("plugin.rpc.invoke.request", parameters(method, input), timeout: timeout)
         guard let output = response["payload"]?["output"] else { throw InboxError.invalidResponse(method) }
         return output
     }

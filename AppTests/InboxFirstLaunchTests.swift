@@ -37,6 +37,78 @@ import Testing
         FakeInboxPlugin(["list": InboxModelTests.listJSON([("w-1", "waiting_on_you")])])
     }
 
+    private func frame(_ id: String) -> Data {
+        Data("""
+        {"type":"session","message":{"type":"plugin.rpc.invoke.response","payload":{
+          "requestId":"read-\(id)", "output":{"seats":[{"name":"Engine","agentId":"engine"}],
+          "conversations":[{"id":"\(id)","seat":"Engine","state":"waiting_on_you"}]}}}}
+        """.utf8)
+    }
+
+    @Test func savedListIsDisplayOnlyUntilTheFirstLiveAnswer() async throws {
+        let directory = URL.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let cache = InboxListCache(directory: directory)
+        let url = cache.file("offline")
+        let inbox = InboxModel(cache: cache)
+        inbox.remember(hostId: "offline")
+        await inbox.restoreSavedList()
+        #expect(!inbox.isShown)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try Data("broken".utf8).write(to: url)
+        await inbox.restoreSavedList()
+        #expect(!inbox.isShown)
+        #expect(inbox.awaitingFirstList)
+
+        try frame("saved").write(to: url)
+        await inbox.restoreSavedList()
+        #expect(inbox.showingSavedList)
+        #expect(inbox.seatAgentIds == ["engine"])
+        #expect(!inbox.awaitingFirstList)
+        #expect(inbox.notificationBaseline(for: "offline") == nil)
+        await inbox.refresh(target: nil, client: nil)
+        await inbox.refresh(target: "offline", client: InboxClient(transport: FakeInboxPlugin([:])))
+        #expect(inbox.lastError != nil)
+        #expect(inbox.list.conversations.map(\.id) == ["saved"])
+        #expect(inbox.notificationBaseline(for: "offline") == nil)
+
+        await inbox.refresh(target: "offline", client: InboxClient(transport: Self.listPlugin()))
+        #expect(inbox.lastError == nil)
+        #expect(!inbox.showingSavedList)
+        #expect(inbox.notificationBaseline(for: "offline")?.conversations.map(\.id) == ["w-1"])
+        await inbox.forgetHost("offline").value
+        #expect(inbox.rememberedHostId == nil)
+        #expect(!inbox.isShown)
+        #expect(!FileManager.default.fileExists(atPath: url.path))
+    }
+
+    @Test func coalescesChangedFramesAndDeletesPendingWrites() async throws {
+        let directory = URL.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let cache = InboxListCache(directory: directory)
+        let url = cache.file("host")
+        func put(_ id: String, padding: String = "") async throws {
+            let data = frame(id) + Data(padding.utf8)
+            let message = try JSONDecoder().decode(JSONValue.self, from: data)
+            let output = try #require(message["message"]?["payload"]?["output"])
+            let list = try #require(InboxList(output))
+            await cache.receive(data, list: list, host: "host")
+        }
+        try await put("one")
+        try await put("one", padding: " ")
+        await cache.flush()
+        #expect(try Data(contentsOf: url) == frame("one"))
+        try await put("two")
+        try await put("three")
+        #expect(try Data(contentsOf: url) == frame("one"))
+        await cache.flush()
+        #expect(try Data(contentsOf: url) == frame("three"))
+        try await put("four")
+        await cache.remove("host")
+        await cache.flush()
+        #expect(!FileManager.default.fileExists(atPath: url.path))
+    }
+
     @Test func aLaunchOpensOnTheInbox() {
         let model = AppModel()
         #expect(model.destination == .inbox)

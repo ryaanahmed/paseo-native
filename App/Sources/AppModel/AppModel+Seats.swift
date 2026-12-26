@@ -71,7 +71,7 @@ extension AppModel {
     /// Whether a `seat_state` call can be made: exactly when `inboxClient()` would return a client, so a poll that
     /// finds the host reachable always records a read and the loop never comes round due at once again. A lookup
     /// in the host list; no client is built.
-    private var seatsHostReachable: Bool { inboxHost?.canMakeInboxClient ?? false }
+    private var seatsHostReachable: Bool { !inbox.showingSavedList && inboxHost?.canMakeInboxClient == true }
 
     /// A session a host did not hold before, or whose title changed, in its directory or a parent's child list:
     /// a worker the readout does not name is noted for the next poll. One title check per session that arrives.
