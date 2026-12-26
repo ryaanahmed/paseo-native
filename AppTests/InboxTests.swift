@@ -1172,3 +1172,253 @@ actor FakeInboxPlugin: InboxTransport {
         #expect(await plugin.calls.allSatisfy { $0.method == "get" })
     }
 }
+
+/// Suspend a specific RPC while the other host or poll finishes.
+private actor InboxGate: InboxTransport {
+    private var continuation: CheckedContinuation<JSONValue, Never>?
+    private var started: CheckedContinuation<Void, Never>?
+    private let method: String
+    private let other: JSONValue
+
+    init(_ method: String, other: JSONValue = [:]) {
+        self.method = method
+        self.other = other
+    }
+
+    func invoke(_ method: String, _ input: [String: JSONValue]) async throws -> JSONValue {
+        guard method == self.method else { return other }
+        return await withCheckedContinuation {
+            continuation = $0
+            started?.resume()
+            started = nil
+        }
+    }
+
+    func wait() async {
+        if continuation == nil { await withCheckedContinuation { started = $0 } }
+    }
+
+    func finish(_ output: JSONValue) {
+        continuation?.resume(returning: output)
+        continuation = nil
+    }
+}
+
+actor InboxScopePlugin: InboxTransport {
+    var recent: JSONValue
+    var history: JSONValue?
+    private(set) var reads: [(Bool, String, Duration)] = []
+
+    init(recent: JSONValue, history: JSONValue?) {
+        self.recent = recent
+        self.history = history
+    }
+
+    func setRecent(_ value: JSONValue) { recent = value }
+    func setHistory(_ value: JSONValue?) { history = value }
+
+    func invoke(_ method: String, _ input: [String: JSONValue]) async throws -> JSONValue {
+        throw InboxError.invalidResponse(method)
+    }
+
+    func invoke(_ method: String, _ input: [String: JSONValue], timeout: Duration) async throws -> JSONValue {
+        let all = input["all"] == true
+        reads.append((all, input["since"]?.stringValue ?? "missing", timeout))
+        guard let result = (all ? history : recent) else { throw InboxError.plugin("offline") }
+        return result
+    }
+}
+
+@MainActor @Suite struct InboxConditionalTests {
+    private let quiet: JSONValue = ["kind": "unchanged", "token": "a"]
+    private let empty: JSONValue = ["kind": "full", "token": "a", "seats": [], "conversations": []]
+    private let waiting: JSONValue = ["id": "x", "state": "waiting_on_you", "unreadMessageId": "m"]
+
+    @Test func skewAndFailedConfirmationCannotPublishHistoryOrHideMail() async {
+        let history: JSONValue = ["kind": "full", "token": "h", "seats": [["name": "obsolete"]],
+            "conversations": [["id": "old", "state": "closed", "seat": "Finished"],
+                              ["id": "x", "state": "closed"], ["id": "skip", "state": "closed"],
+                              ["id": "waiting", "state": "waiting_on_you"],
+                              ["id": "unread", "state": "closed", "unreadMessageId": "m"]]]
+        let plugin = InboxScopePlugin(recent: empty, history: history)
+        let client = InboxClient(transport: plugin)
+        let inbox = InboxModelTests.makeInbox()
+        inbox.showDone = true
+        await inbox.refresh(target: "a", client: client)
+        await inbox.waitForHistory()
+        #expect(inbox.archive.conversations.isEmpty)
+        #expect(inbox.historyNote != nil)
+        await inbox.refresh(target: "a", client: InboxClient(transport: FakeInboxPlugin([:])))
+        #expect(inbox.lastError != nil)
+        #expect(inbox.archive.conversations.isEmpty)
+
+        await plugin.setRecent(["kind": "changed", "token": "b", "order": ["new", "x", "skip"],
+                                "changed": [["id": "new", "state": "closed"], waiting, ["id": "skip", "state": "future"]]])
+        await plugin.setHistory(["kind": "unchanged", "token": "h"])
+        var alerts: [String] = []
+        await inbox.refresh(target: "a", client: client) { alerts += $0.map(\.id) }
+        await inbox.waitForHistory()
+        #expect(alerts == ["x"])
+        #expect(inbox.list.conversations.map(\.id) == ["new", "x"])
+        #expect(inbox.archive.conversations.map(\.id) == ["new", "old", "x"])
+        #expect(inbox.archive.seats.isEmpty)
+        #expect(inbox.projects.finished.contains { $0.name == "Finished" })
+        #expect(inbox.waitingCount == 1)
+        #expect(inbox.historyNote == nil)
+        let reads = await plugin.reads
+        #expect(reads.map { $0.1 } == ["", "", "a", "h"])
+        #expect(reads.map { $0.2 } == [.seconds(15), .seconds(60), .seconds(15), .seconds(15)])
+    }
+
+    @Test func failedAndLegacyHistoryWaitForDemand() async {
+        let plugin = InboxScopePlugin(recent: empty, history: nil)
+        let client = InboxClient(transport: plugin)
+        let inbox = InboxModelTests.makeInbox()
+        inbox.filter = "needle"
+        await inbox.refresh(target: "a", client: client)
+        await inbox.waitForHistory()
+        await plugin.setRecent(quiet)
+        await plugin.setHistory(["conversations": [["id": "old", "state": "closed"]]])
+        await inbox.refresh(target: "a", client: client)
+        #expect(await plugin.reads.count == 3)
+        inbox.filter = "edited"
+        await inbox.refresh(target: "a", client: client)
+        await inbox.waitForHistory()
+        await inbox.refresh(target: "a", client: client)
+        await inbox.refresh(target: "a", client: client)
+        let reads = await plugin.reads
+        #expect(reads.filter { $0.0 }.map { $0.2 } == [.seconds(60), .seconds(60)])
+        #expect(inbox.archive.conversations.first?.id == "old")
+        #expect(inbox.historyNote != nil)
+        #expect(inbox.lastError == nil)
+    }
+
+    @Test func failedDetailRetriesOnceAndStaleOrAbsentSummariesStayQuiet() async {
+        let plugin = FakeInboxPlugin(["list": empty])
+        let client = InboxClient(transport: plugin)
+        let inbox = InboxModelTests.makeInbox()
+        await inbox.refresh(target: "a", client: client)
+        await inbox.select("old", client: client)
+        #expect(inbox.lastError != nil)
+        await plugin.set("get", ["id": "old", "state": "closed", "updatedAt": "2026-01-02T00:00:00Z"])
+        await plugin.set("list", quiet)
+        await inbox.refresh(target: "a", client: client)
+        await inbox.refresh(target: "a", client: client)
+        await plugin.set("list", ["conversations": [["id": "old", "state": "waiting_on_you",
+                                                      "updatedAt": "2026-01-01T00:00:00Z"]]])
+        await inbox.refresh(target: "a", client: client)
+        await inbox.refresh(target: "a", client: client)
+        #expect(inbox.open?.state == .closed)
+        #expect(await plugin.calls.filter { $0.method == "get" }.count == 2)
+    }
+
+    @Test func aLocalMarkerNeverBecomesTheNamedBase() async {
+        let full: JSONValue = ["kind": "full", "token": "a", "seats": [], "conversations": .array([waiting])]
+        let detail: JSONValue = ["id": "x", "state": "waiting_on_you", "unreadMessageId": "m",
+                                 "messages": [["id": "m", "from": "App"]]]
+        let plugin = FakeInboxPlugin(["list": full, "get": detail, "mark_read": ["unreadMessageId": "m"]])
+        let client = InboxClient(transport: plugin)
+        let inbox = InboxModelTests.makeInbox()
+        await inbox.refresh(target: "a", client: client)
+        await inbox.select("x", client: client)
+        await plugin.set("list", quiet)
+        await inbox.markRead("x", messageId: "m", client: client)
+        await inbox.refresh(target: "a", client: client)
+        #expect(inbox.open?.unreadMessageId == "m")
+
+        let gate = InboxGate("list")
+        let old = Task { await inbox.refresh(target: "a", client: InboxClient(transport: gate)) }
+        await gate.wait()
+        await plugin.set("mark_read", ["unreadMessageId": .null])
+        await inbox.markRead("x", messageId: "m", client: client)
+        await gate.finish(quiet)
+        await old.value
+        #expect(inbox.list.conversations.first?.unreadMessageId == nil)
+        await inbox.refresh(target: "a", client: client)
+        #expect(inbox.list.conversations.first?.unreadMessageId == "m")
+        #expect(inbox.open?.unreadMessageId == "m")
+        #expect(await plugin.calls.last?.input["since"] == "a")
+    }
+
+    @Test func publicationPrecedesSuspendedDetailAndSurvivesOverlappingPolls() async throws {
+        for mixed in [true, false] {
+            let directory = URL.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            defer { try? FileManager.default.removeItem(at: directory) }
+            let cache = InboxListCache(directory: directory)
+            let saved = try #require(InboxServed(token: "a", rows: [], seats: []))
+            await cache.receive(saved, host: "a")
+            let inbox = InboxModel(cache: cache)
+            inbox.remember(hostId: "a")
+            await inbox.restoreSavedList()
+            var alerts: [String] = []
+            @MainActor func notify(_ rows: [InboxConversation]) { alerts += rows.map(\.id) }
+            let plugin = FakeInboxPlugin(["list": mixed ? quiet : empty])
+            let client = InboxClient(transport: plugin)
+            await inbox.refresh(target: "a", client: client, notify: notify)
+            #expect(alerts.isEmpty)
+            await inbox.select("x", client: nil)
+
+            let late = InboxGate("list")
+            let first = Task { await inbox.refresh(target: "a", client: InboxClient(transport: late), notify: notify) }
+            await late.wait()
+            let full: JSONValue = ["kind": "full", "token": "b", "seats": [], "conversations": .array([waiting])]
+            let delta: JSONValue = ["kind": "changed", "token": "b", "order": ["x"], "changed": .array([waiting])]
+            let gate = InboxGate("get", other: mixed ? delta : full)
+            let second = Task { await inbox.refresh(target: "a", client: InboxClient(transport: gate), notify: notify) }
+            await gate.wait()
+            #expect(alerts == ["x"])
+            #expect(inbox.waitingCount == 1)
+            #expect(inbox.list.conversations.first?.unreadMessageId == "m")
+            await plugin.set("list", mixed ? ["kind": "unchanged", "token": "b"] : full)
+            await inbox.refresh(target: "a", client: client, notify: notify)
+            await plugin.set("list", empty)
+            await inbox.refresh(target: "b", client: client, notify: notify)
+            await late.finish(full)
+            await gate.finish(waiting)
+            await first.value
+            await second.value
+            #expect(alerts == ["x"])
+            #expect(inbox.hostId == "b")
+            #expect(inbox.open == nil)
+            #expect(inbox.list.conversations.isEmpty)
+            #expect(await plugin.calls.last?.input["since"] == "")
+        }
+    }
+
+    @Test func markdownFromThePreviousHostCannotReplaceTheSameSelection() async {
+        let gate = InboxGate("parse")
+        let inbox = InboxModel(parse: { messages in
+            if !messages.isEmpty { _ = try? await gate.invoke("parse", [:]) }
+            return inboxMessageText(messages)
+        })
+        let plugin = FakeInboxPlugin(["list": empty, "get": ["id": "x", "state": "closed",
+            "messages": [["id": "m", "from": "Engine", "text": "**old**"]]]])
+        let client = InboxClient(transport: plugin)
+        await inbox.refresh(target: "a", client: client)
+        let old = Task { await inbox.select("x", client: client) }
+        await gate.wait()
+        await inbox.refresh(target: "b", client: client)
+        await plugin.set("get", waiting)
+        await inbox.select("x", client: client)
+        await gate.finish([:])
+        await old.value
+        #expect(inbox.open?.state == .waitingOnYou)
+        #expect(inbox.openText.isEmpty)
+    }
+
+    @Test func aSendCannotReopenItsThreadOnAnotherHost() async {
+        let plugin = FakeInboxPlugin(["list": empty, "get": waiting])
+        let client = InboxClient(transport: plugin)
+        let inbox = InboxModelTests.makeInbox()
+        await inbox.refresh(target: "a", client: client)
+        await inbox.select("x", client: client)
+        let gate = InboxGate("send")
+        let sending = Task { await inbox.reply(.keeping, client: InboxClient(transport: gate)) }
+        await gate.wait()
+        await inbox.refresh(target: "b", client: client)
+        await gate.finish(["id": "x", "state": "waiting_on_seat"])
+        #expect(await sending.value == false)
+        #expect(inbox.selection == nil)
+        #expect(inbox.list.conversations.isEmpty)
+    }
+}

@@ -48,6 +48,12 @@ actor InboxListCache {
         return Saved(served: served, readAt: date)
     }
 
+    // Enqueue both halves of one publication before another poll or forget can intervene.
+    func receivePoll(host: String, recent: InboxServed?, history: InboxServed?, readAt: Date?) {
+        if let recent { receive(recent, host: host) }
+        if let history, let readAt { receive(history, host: host, readAt: readAt) }
+    }
+
     func receive(_ served: InboxServed, host: String, readAt: Date? = nil) {
         let key = Key(host: host, history: readAt != nil)
         if written[key]?.matches(served) == true {

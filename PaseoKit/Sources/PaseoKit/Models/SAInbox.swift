@@ -360,10 +360,6 @@ public struct InboxClient: Sendable {
         throw InboxError.invalidResponse(SAInbox.Method.list)
     }
 
-    public func list() async throws -> InboxList {
-        try await listWithFrame().list
-    }
-
     public func get(_ id: String) async throws -> InboxConversation {
         try await conversation(SAInbox.Method.get, ["id": .string(id)])
     }

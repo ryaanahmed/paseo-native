@@ -390,6 +390,34 @@ enum InboxSendKind: Equatable {
     case keeping
 }
 
+/// History supplies only the closed, read conversations outside the recent set.
+/// Raw IDs reserve their positions even when the client cannot decode a summary.
+private struct InboxArchive: Sendable {
+    let list: InboxList
+    let byID: [String: InboxConversation]
+    let projects: InboxProjects
+
+    init(recent: InboxList, ids: Set<String>, history: InboxServed?, kept: Set<String>) {
+        let current = Dictionary(uniqueKeysWithValues: recent.conversations.map { ($0.id, $0) })
+        var rows = recent.conversations
+        if let history {
+            rows = rows.filter { !history.ids.contains($0.id) }
+            let older = Dictionary(uniqueKeysWithValues: history.list.conversations.map { ($0.id, $0) })
+            for raw in history.rows {
+                guard let id = raw["id"]?.stringValue else { continue }
+                if let row = current[id] {
+                    rows.append(row)
+                } else if !ids.contains(id), let row = older[id], row.state == .closed, row.unreadMessageId == nil {
+                    rows.append(row)
+                }
+            }
+        }
+        list = InboxList(conversations: rows, seats: recent.seats)
+        byID = Dictionary(uniqueKeysWithValues: rows.map { ($0.id, $0) })
+        projects = InboxProjects.make(list, kept: kept)
+    }
+}
+
 @MainActor @Observable
 final class InboxModel {
     /// The host of the displayed list, including a saved list during launch.
@@ -431,7 +459,16 @@ final class InboxModel {
     }
 
     private(set) var lastError: String?
-    var selection: InboxSelection?
+    var selection: InboxSelection? {
+        didSet {
+            if oldValue != selection {
+                detailGeneration += 1
+                compared = nil
+                retryDetail = false
+                loadingDetail = false
+            }
+        }
+    }
     /// The open conversation with its messages.
     private(set) var open: InboxConversation?
     /// The open conversation's message text with its inline Markdown parsed, by message id. Set with `open`.
@@ -447,21 +484,58 @@ final class InboxModel {
     var project: InboxProject?
     private(set) var projects = InboxProjects()
 
-    private func updateProjects() async {
-        let snapshot = list
-        let keys = Set(kept.keys)
-        let entries = await Task.detached { InboxProjects.make(snapshot, kept: keys) }.value
-        guard list == snapshot, Set(kept.keys) == keys else { return }
-        projects = entries
-        if entries.entry(project) == nil { project = nil }
+    private(set) var archive = InboxList()
+    @ObservationIgnored private var byID: [String: InboxConversation] = [:]
+
+    private func publish(_ result: InboxArchive) {
+        archive = result.list
+        byID = result.byID
+        projects = result.projects
+        if projects.entry(project) == nil { project = nil }
     }
 
-    /// The index lists Archive instead of the inbox.
-    var showDone = false
-    /// Which of Archive's conversations the Archive list shows.
+    private func updateProjects() async {
+        let generation = displayGeneration
+        let snapshot = list
+        let ids = recent?.ids ?? []
+        let older = history
+        let keys = Set(kept.keys)
+        let result = await Task.detached {
+            InboxArchive(recent: snapshot, ids: ids, history: older, kept: keys)
+        }.value
+        guard generation == displayGeneration else { return }
+        publish(result)
+    }
+
+    var showDone = false {
+        didSet { if showDone != oldValue { renewHistory() } }
+    }
     var archiveFilter: InboxArchiveFilter = .all
-    /// The search text. Empty shows the chosen list.
-    var filter = ""
+    var filter = "" {
+        didSet { if filter != oldValue { renewHistory() } }
+    }
+    var wantsHistory: Bool { showDone || !filter.isEmpty }
+    private(set) var historyNote: String?
+
+    // A new demand allows another attempt even after a failure or a legacy reply.
+    func renewHistory() {
+        guard wantsHistory else { return }
+        renewed = true
+        lastPoll = nil
+        wake.wake()
+    }
+
+    private func dateHistory(updating: Bool) {
+        guard let readAt else {
+            historyNote = String(localized: "Older threads load when connected.", bundle: AppBuild.resources)
+            return
+        }
+        let time = readAt.formatted(date: .omitted, time: .shortened)
+        historyNote = updating
+            ? String(localized: "Older threads as of \(time) · Updating…", bundle: AppBuild.resources)
+            : String(localized: "Older threads as of \(time)", bundle: AppBuild.resources)
+    }
+
     // A successful background poll must not hide an unsent reply.
     private(set) var replyFailure: String?
     private(set) var busy = false
@@ -489,29 +563,62 @@ final class InboxModel {
     @ObservationIgnored let wake = LoopWake()
 
     private(set) var showingSavedList = false
+    @ObservationIgnored private(set) var hostGeneration = 0
+    @ObservationIgnored private var displayGeneration = 0
+    @ObservationIgnored private var edited = false
+    @ObservationIgnored private var detailGeneration = 0
+    @ObservationIgnored private var loadingDetail = false
+    @ObservationIgnored private var retryDetail = false
+    @ObservationIgnored private var compared: InboxConversation?
+    @ObservationIgnored private var history: InboxServed?
+    @ObservationIgnored private var readAt: Date?
+    @ObservationIgnored private var staged: (served: InboxServed, date: Date)?
+    @ObservationIgnored private var historyGeneration = 0
+    @ObservationIgnored private var historyTask: Task<Void, Never>?
+    @ObservationIgnored private var historyFailed = false
+    @ObservationIgnored private var renewed = true
+    @ObservationIgnored private var confirmed = false
     @ObservationIgnored private var recent: InboxServed?
     @ObservationIgnored private var readGeneration = 0
+    @ObservationIgnored private let parse: @Sendable ([InboxMessage]) async -> [String: AttributedString]
     @ObservationIgnored private let cache: InboxListCache
     @ObservationIgnored private var cacheWork: Task<Void, Never>?
 
     init(drafts: InboxDrafts = InboxDrafts(), cache: InboxListCache = InboxListCache(
-        directory: URL.applicationSupportDirectory.appendingPathComponent("Paseo/Inbox/" + AppModel.hostsKey))) {
+        directory: URL.applicationSupportDirectory.appendingPathComponent("Paseo/Inbox/" + AppModel.hostsKey)),
+         parse: @escaping @Sendable ([InboxMessage]) async -> [String: AttributedString] = { messages in
+             await Task.detached(priority: .userInitiated) { inboxMessageText(messages) }.value
+         }) {
+        self.parse = parse
         self.drafts = drafts
         self.cache = cache
     }
 
-    deinit { cacheWork?.cancel() }
+    deinit {
+        cacheWork?.cancel()
+        historyTask?.cancel()
+    }
 
-    /// Restore before publishing the host directory so the first sidebar pass already knows the seats.
+    /// Either file can survive a failed write of the other. Neither establishes a live baseline.
     func restoreSavedList() async {
-        guard let id = rememberedHostId, hostId == nil, let saved = await cache.read(id),
-              rememberedHostId == id, hostId == nil else { return }
-        let fresh = saved.served.list
-        let entries = await Task.detached { InboxProjects.make(fresh, kept: []) }.value
-        guard rememberedHostId == id, hostId == nil else { return }
-        recent = saved.served
+        guard let id = rememberedHostId, hostId == nil else { return }
+        let generation = readGeneration
+        let saved = await cache.read(id)
+        guard generation == readGeneration, rememberedHostId == id, hostId == nil else { return }
+        let older = await cache.read(id, history: true)
+        guard generation == readGeneration, rememberedHostId == id, hostId == nil,
+              saved != nil || older != nil else { return }
+        let fresh = saved?.served.list ?? InboxList()
+        let result = await Task.detached {
+            InboxArchive(recent: fresh, ids: saved?.served.ids ?? [], history: older?.served, kept: [])
+        }.value
+        guard generation == readGeneration, rememberedHostId == id, hostId == nil else { return }
+        recent = saved?.served
+        history = older?.served
+        readAt = older?.readAt
+        dateHistory(updating: false)
         list = fresh
-        projects = entries
+        publish(result)
         hostId = id
         showingSavedList = true
         awaitingFirstList = false
@@ -587,61 +694,132 @@ final class InboxModel {
         lastPoll.map { $0.addingTimeInterval(Self.pollInterval(frontmost: frontmost)) }
     }
 
-    /// Reads the list from `target` with `client`. No target clears the inbox and makes no call. A failure keeps
-    /// what was shown; a host whose first call fails stays hidden.
-    func refresh(target: String?, client: InboxClient?, now: Date = Date()) async {
+    /// A history reply is eligible only for a recent request that starts after it returned.
+    /// A concurrent history completion stays staged for the following poll.
+    func refresh(target: String?, client: InboxClient?, now: Date = Date(), frontmost: Bool = true,
+                 notify: @MainActor ([InboxConversation]) -> Void = { _ in }) async {
         readGeneration += 1
         guard let target, let client else {
-            // No call is made, so the first host to list the plugin is read at once.
             if !showingSavedList { clear() }
             lastPoll = nil
             return
         }
+        if let hostId, hostId != target { clear() }
         lastPoll = now
         let generation = readGeneration
+        let host = hostGeneration
+        let base = recent
+        let pending = staged
+        let older = pending?.served ?? history
+        let before = list
+        let baseline = notificationBaseline(for: target)
+        func current() -> Bool {
+            host == hostGeneration && generation == readGeneration && recent === base && !Task.isCancelled
+        }
         do {
-            let before = list
-            let served = try await client.list(all: false, after: hostId == target ? recent : nil, timeout: .seconds(15))
-            let response = served.list
-            // An older read must not restore a badge cleared by a send.
-            guard generation == readGeneration, list == before else { return }
-            let changed = response != before
-            let fresh = response
-            if changed {
-                // Publish the menu and list together so a removed choice never filters a new list.
-                let remaining = kept.isEmpty ? kept : Self.stillKept(kept, in: fresh)
-                let entries = await Task.detached { InboxProjects.make(fresh, kept: Set(remaining.keys)) }.value
-                guard generation == readGeneration, list == before else { return }
-                if !kept.isEmpty { kept = remaining }
-                projects = entries
-                if entries.entry(project) == nil { project = nil }
+            let served = try await client.list(all: false, after: base, timeout: .seconds(15))
+            guard current() else { return }
+            let changed = served !== base || edited
+            var arrivals: [InboxConversation] = []
+            if changed || older !== history {
+                let previousKept = kept
+                let (result, remaining, waiting) = await Task.detached {
+                    let fresh = served.list
+                    let remaining = Self.stillKept(previousKept, in: fresh)
+                    let result = InboxArchive(recent: fresh, ids: served.ids, history: older, kept: Set(remaining.keys))
+                    let arrivals = changed && baseline != nil ? Self.newlyWaiting(fresh, since: before) : []
+                    return (result, remaining, arrivals)
+                }.value
+                guard current() else { return }
+                displayGeneration += 1
+                kept = remaining
+                list = served.list
+                edited = false
+                publish(result)
+                arrivals = waiting
             }
-            // Each value is Equatable, so assigning an equal one notifies no view: a quiet poll redraws nothing.
-            // The wait ends in the same change as the list arrives, so the sidebar derives once, with the seats.
-            if hostId != target { hide() }
+
+            // Publish and notify in one main-actor turn, before cache or detail work can suspend.
+            let previousHistory = history
+            if let pending {
+                history = pending.served
+                readAt = pending.date
+                confirmed = true
+                staged = nil
+                historyNote = nil
+            }
+            recent = served
             hostId = target
             showingSavedList = false
-            list = fresh
             rememberedHostId = target
             awaitingFirstList = false
             lastError = nil
-            if recent !== served {
-                recent = served
-                await cache.receive(served, host: target)
+            if !arrivals.isEmpty { notify(arrivals) }
+
+            if frontmost && wantsHistory { requestHistory(client: client, target: target) }
+            if served !== base || history !== previousHistory {
+                await cache.receivePoll(host: target, recent: served !== base ? served : nil,
+                                        history: history !== previousHistory ? history : nil, readAt: readAt)
             }
-            guard generation == readGeneration else { return }
+            guard host == hostGeneration, generation == readGeneration else { return }
             await reloadOpenIfChanged(client: client)
         } catch {
-            guard generation == readGeneration else { return }
-            if hostId != target && !showingSavedList { clear() }
+            guard current() else { return }
             if target == rememberedHostId { awaitingFirstList = false }
             lastError = "\(error)"
+            confirmed = false
+            dateHistory(updating: false)
         }
+    }
+
+    #if DEBUG
+    func waitForHistory() async { await historyTask?.value }
+    #endif
+
+    private func requestHistory(client: InboxClient, target: String) {
+        guard historyTask == nil, staged == nil else { return }
+        let base = history
+        guard renewed || (!historyFailed && base?.token != nil) else {
+            if !historyFailed { dateHistory(updating: false) }
+            return
+        }
+
+        let timeout: Duration = !confirmed || historyFailed ? .seconds(60) : .seconds(15)
+        if renewed || !confirmed { dateHistory(updating: true) }
+        renewed = false
+        historyGeneration += 1
+        let generation = historyGeneration
+        let host = hostGeneration
+        historyTask = Task { [weak self] in
+            let result = try? await client.list(all: true, after: base, timeout: timeout)
+            guard let self, !Task.isCancelled, self.hostId == target, self.hostGeneration == host,
+                  self.historyGeneration == generation, self.history === base else { return }
+            self.historyTask = nil
+            self.historyFailed = result == nil
+            if let result {
+                self.staged = (result, Date())
+            } else {
+                self.confirmed = false
+                self.dateHistory(updating: false)
+            }
+        }
+    }
+
+    /// A write can overtake both list requests. Only the displayed copy includes the edit.
+    private func invalidateReads() {
+        readGeneration += 1
+        displayGeneration += 1
+        edited = true
+        historyGeneration += 1
+        historyTask?.cancel()
+        historyTask = nil
+        if !historyFailed && (staged != nil || !confirmed) { renewed = true }
+        staged = nil
     }
 
     /// The conversations in `fresh` that wait on him and did not in `previous`, or that changed since: a new message
     /// or card for him. One he has seen and that has not changed is not new again.
-    static func newlyWaiting(_ fresh: InboxList, since previous: InboxList) -> [InboxConversation] {
+    nonisolated static func newlyWaiting(_ fresh: InboxList, since previous: InboxList) -> [InboxConversation] {
         let before = Dictionary(previous.conversations.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         return fresh.conversations.filter { conversation in
             guard conversation.isWaitingOnOwner else { return false }
@@ -653,7 +831,7 @@ final class InboxModel {
     /// The kept mail a fresh list leaves kept. A closed conversation was archived, here or on another device. One
     /// a seat wrote in after his send waits on him again, and from then on the plugin's rule places it. A list read
     /// before the send still shows the older state with an older time, so it ends no keep.
-    static func stillKept(_ kept: [String: Date], in list: InboxList) -> [String: Date] {
+    nonisolated static func stillKept(_ kept: [String: Date], in list: InboxList) -> [String: Date] {
         var still = kept
         for c in list.conversations {
             guard let sentAt = kept[c.id] else { continue }
@@ -680,6 +858,24 @@ final class InboxModel {
     }
 
     private func clear() {
+        hostGeneration += 1
+        invalidateReads()
+        edited = false
+        history = nil
+        readAt = nil
+        confirmed = false
+        historyFailed = false
+        renewed = true
+        historyNote = nil
+        archive = InboxList()
+        byID = [:]
+        selection = nil
+        detailGeneration += 1
+        readingMessage = nil
+        busy = false
+        replyFailure = nil
+        lastError = nil
+        files.closeAll()
         recent = nil
         hostId = nil
         showingSavedList = false
@@ -706,16 +902,17 @@ final class InboxModel {
     /// Shows a conversation the plugin returned, if it is still the one selected and it changed. The Markdown of
     /// messages not shown before is parsed off the main actor first, so the views only draw; a message keeps its
     /// text once sent, so the others reuse what was parsed.
-    private func show(_ conversation: InboxConversation) async {
-        guard conversation != open else { return }
+    private func show(_ conversation: InboxConversation, whileCurrent current: () -> Bool) async -> Bool {
+        guard conversation != open else { return current() }
         let known = open?.id == conversation.id ? openText : [:]
         let fresh = conversation.messages.filter { known[$0.id] == nil }
-        let parsed = await Task.detached(priority: .userInitiated) { inboxMessageText(fresh) }.value
-        guard selection == .conversation(conversation.id) else { return }
+        let parsed = await parse(fresh)
+        guard current() else { return false }
         open = conversation
         openText = known.merging(parsed) { _, new in new }
         openQuestion = openCardQuestion(conversation)
         openAnswers = answeredOptions(conversation)
+        return true
     }
 
     /// Leaves the reader or the new message form for the index. The open conversation is dropped; opening it again
@@ -737,12 +934,40 @@ final class InboxModel {
         if selection != .conversation(id) { replyFailure = nil }
         selection = .conversation(id)
         replyFocusPending = nil
-        guard let client else { return }
+        guard let client else {
+            retryDetail = true
+            return
+        }
+        await loadDetail(id, client: client)
+    }
+
+    private func loadDetail(_ id: String, client: InboxClient) async {
+        let host = hostGeneration
+        let summary = byID[id]
+        detailGeneration += 1
+        let generation = detailGeneration
+        loadingDetail = true
+        retryDetail = true
+        defer { if generation == detailGeneration { loadingDetail = false } }
+        func current() -> Bool {
+            hostGeneration == host && generation == detailGeneration && selection == .conversation(id)
+                && byID[id] == summary && !Task.isCancelled
+        }
         do {
             let conversation = try await client.get(id)
-            await show(conversation)
+            guard current(), conversation.id == id else { return }
+            if let open, open.id == id, (conversation.updatedAt ?? .distantPast) < (open.updatedAt ?? .distantPast) {
+                // A stale get cannot roll back newer mail or keep the same comparison alive.
+                compared = summary
+                retryDetail = false
+                return
+            }
+            guard await show(conversation, whileCurrent: current), current() else { return }
+            compared = summary
+            retryDetail = false
             lastError = nil
         } catch {
+            guard current() else { return }
             lastError = "\(error)"
         }
     }
@@ -754,16 +979,20 @@ final class InboxModel {
               let last = open?.messages.last, last.id == messageId, !last.isFromOwner else { return }
 
         // A remount can report the same visible message while its request is in flight.
+        let host = hostGeneration
+        let summary = byID[id]
         let key = (hostId, id, messageId)
         if let readingMessage, readingMessage == key { return }
         readingMessage = key
         defer {
-            if let current = readingMessage, current == key { readingMessage = nil }
+            if host == hostGeneration, let current = readingMessage, current == key { readingMessage = nil }
         }
 
         do {
             let remaining = try await client.markRead(id, messageId: messageId)
-            guard self.hostId == hostId, remaining != messageId else { return }
+            guard hostGeneration == host, self.hostId == hostId, byID[id] == summary,
+                  remaining != messageId, !Task.isCancelled else { return }
+            invalidateReads()
             // A poll, reply or archive can have replaced either marker during the call.
             if open?.id == id, open?.unreadMessageId == messageId {
                 open?.unreadMessageId = remaining
@@ -773,9 +1002,11 @@ final class InboxModel {
                 var rows = list.conversations
                 rows[index].unreadMessageId = remaining
                 list = InboxList(conversations: rows, seats: list.seats)
+                if selection == .conversation(id) { compared = rows[index] }
             }
+            await updateProjects()
         } catch {
-            guard self.hostId == hostId, open?.id == id, open?.unreadMessageId == messageId,
+            guard hostGeneration == host, byID[id] == summary, self.hostId == hostId, open?.id == id, open?.unreadMessageId == messageId,
                   !Task.isCancelled else { return }
             lastError = "\(error)"
         }
@@ -783,17 +1014,29 @@ final class InboxModel {
 
     /// A read on another device changes only the marker. Fetch messages only for changed mail.
     private func reloadOpenIfChanged(client: InboxClient) async {
-        guard case .conversation(let id) = selection else { return }
-        let listed = list.conversations.first { $0.id == id }
-        let missingMessage = listed?.unreadMessageId != nil && listed?.unreadMessageId != open?.messages.last?.id
-        guard open?.id != id || listed?.updatedAt != open?.updatedAt || listed?.state != open?.state
-                || listed?.replyRoute != open?.replyRoute || listed?.to != open?.to
-                || listed?.isForCoFounderOnly != open?.isForCoFounderOnly || missingMessage else {
-            if open?.progressLabel != listed?.progressLabel { open?.progressLabel = listed?.progressLabel }
-            if open?.unreadMessageId != listed?.unreadMessageId { open?.unreadMessageId = listed?.unreadMessageId }
+        guard case .conversation(let id) = selection, !loadingDetail, !busy else { return }
+        if retryDetail || open?.id != id {
+            await loadDetail(id, client: client)
             return
         }
-        if let conversation = try? await client.get(id) { await show(conversation) }
+        guard let listed = byID[id] else {
+            compared = nil
+            return
+        }
+        guard compared != listed else { return }
+        if (listed.updatedAt ?? .distantPast) < (open?.updatedAt ?? .distantPast) {
+            compared = listed
+            return
+        }
+        let missingMessage = listed.unreadMessageId != nil && listed.unreadMessageId != open?.messages.last?.id
+        if listed.updatedAt != open?.updatedAt || listed.state != open?.state || listed.replyRoute != open?.replyRoute
+            || listed.to != open?.to || listed.isForCoFounderOnly != open?.isForCoFounderOnly || missingMessage {
+            await loadDetail(id, client: client)
+            return
+        }
+        compared = listed
+        if open?.progressLabel != listed.progressLabel { open?.progressLabel = listed.progressLabel }
+        if open?.unreadMessageId != listed.unreadMessageId { open?.unreadMessageId = listed.unreadMessageId }
     }
 
     typealias Reactivate = @MainActor (InboxConversation, InboxClient) async throws -> Void
@@ -808,16 +1051,18 @@ final class InboxModel {
         case .paused: break
         }
         guard let reactivate else { throw RouteError.paused }
-        let host = hostId
+        let host = hostGeneration
         let current = try await client.get(thread.id)
         guard current.replyRoute == route, current.messages.last?.id == thread.messages.last?.id,
-              hostId == host, selection == .conversation(thread.id) else { throw RouteError.changed }
+              hostGeneration == host, selection == .conversation(thread.id) else { throw RouteError.changed }
         try await reactivate(current, client)
+        guard hostGeneration == host else { throw RouteError.changed }
         for _ in 0..<45 {
             try await Task.sleep(for: .seconds(2))
+            guard hostGeneration == host, selection == .conversation(thread.id) else { throw RouteError.changed }
             let latest = try await client.get(thread.id)
             guard let target = latest.replyRoute, target.assignmentId == route.assignmentId,
-                  hostId == host, selection == .conversation(thread.id),
+                  hostGeneration == host, selection == .conversation(thread.id),
                   latest.messages.last?.id == thread.messages.last?.id else { throw RouteError.changed }
             if target.kind == .active, target.generation == route.generation + 1 { return target }
             guard target == route || (target.kind == .paused && target.generation == route.generation + 1)
@@ -892,10 +1137,11 @@ final class InboxModel {
     /// Done: closes the open conversation. It is no longer kept in the inbox.
     func close(client: InboxClient) async -> Bool {
         guard let id = open?.id, selection == .conversation(id) else { return false }
+        let host = hostGeneration
         guard await perform({ try await client.close(id) }) != nil else { return false }
         kept[id] = nil
         await updateProjects()
-        return true
+        return hostGeneration == host
     }
 
     /// Every send (a reply, a new message, a card answer) goes through here: the call, always with the default
@@ -905,10 +1151,11 @@ final class InboxModel {
     private func send(_ kind: InboxSendKind, fromInbox: Bool, _ call: () async throws -> InboxConversation) async -> Bool {
         let wasWriting = selection == .write
         guard !busy else { return false }
+        let host = hostGeneration
         let original = selection
         replyFailure = nil
         guard let conversation = await perform(call) else {
-            if !wasWriting, selection == original { replyFailure = lastError }
+            if hostGeneration == host, !wasWriting, selection == original { replyFailure = lastError }
             return false
         }
         lastSendKind = kind
@@ -931,23 +1178,39 @@ final class InboxModel {
             if wasWriting { replyFocusPending = conversation.id }
         }
         await updateProjects()
-        return true
+        return hostGeneration == host
     }
 
     /// Runs one call that returns the changed conversation, shows it, puts it at the top of the list and returns
     /// it. A failed call returns nil and leaves the selection and the reader as they were.
     private func perform(_ call: () async throws -> InboxConversation) async -> InboxConversation? {
         guard !busy else { return nil }
+        let host = hostGeneration
+        let original = selection
+        let before = open
+        let summary = before.flatMap { byID[$0.id] }
+        let generation = detailGeneration
+        func current() -> Bool {
+            hostGeneration == host && selection == original && detailGeneration == generation && !Task.isCancelled
+                && before.flatMap({ byID[$0.id] }) == summary
+        }
         busy = true
-        defer { busy = false }
+        defer { if host == hostGeneration { busy = false } }
         do {
             let conversation = try await call()
+            guard current(), open == before else { return nil }
+            guard await show(conversation, whileCurrent: { current() && self.open == before }), current() else { return nil }
+            invalidateReads()
             selection = .conversation(conversation.id)
-            await show(conversation)
+            detailGeneration += 1
+            retryDetail = false
+            loadingDetail = false
+            compared = conversation
             upsert(conversation)
             lastError = nil
             return conversation
         } catch {
+            guard current() else { return nil }
             lastError = "\(error)"
             return nil
         }

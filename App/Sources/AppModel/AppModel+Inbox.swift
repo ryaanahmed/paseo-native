@@ -83,66 +83,56 @@ extension AppModel {
         await inbox.markRead(id, messageId: messageId, client: client)
     }
 
-    /// The list's groups: the plugin's conversations, plus the prompts from every host's sessions, the seat status
-    /// of the open conversation. Walks every host's sessions.
-    private func makeInboxSections() -> InboxGroups {
-        var prompts = InboxGroups.prompts(in: hosts.map { ($0.id, $0.label, Array($0.agents.values)) }, workerRuns: seats.workerRuns)
-        var threads = inbox.list.conversations
-        // Search owns the whole index, even when Archive is narrowed to unanswered mail.
-        if inbox.filter.allSatisfy(\.isWhitespace), let project = inbox.projects.entry(inbox.project) {
-            threads = threads.filter { InboxProject($0) == project.id }
-            prompts = prompts.filter { prompt in
-                guard let seat = project.agentId, let server = inbox.hostId else { return false }
-                let ref = prompt.ref
-                if ref.serverId == server && ref.agentId == seat { return true }
-                guard let agent = host(ref.serverId)?.agents[ref.agentId] else { return false }
-                return agent.parentAgentId == seat && (agent.parentServerId ?? ref.serverId) == server
+    /// Capture observable inputs in one pass. The worker groups and sorts immutable snapshots.
+    private func inboxDerivation() -> @Sendable () -> InboxGroups {
+        let hosts = self.hosts.map { (id: $0.id, label: $0.label, agents: $0.agents) }
+        let runs = seats.workerRuns
+        let server = inbox.hostId
+        let list = inbox.wantsHistory ? inbox.archive : inbox.list
+        let kept = Set(inbox.kept.keys)
+        let open = inbox.open
+        let filter = inbox.filter
+        let done = inbox.showDone
+        let archiveFilter = inbox.archiveFilter
+        let project = filter.allSatisfy(\.isWhitespace) ? inbox.projects.entry(inbox.project) : nil
+        return {
+            var prompts = InboxGroups.prompts(in: hosts.map { ($0.id, $0.label, Array($0.agents.values)) }, workerRuns: runs)
+            var threads = list.conversations
+            if let project {
+                threads = threads.filter { InboxProject($0) == project.id }
+                prompts = prompts.filter { prompt in
+                    guard let seat = project.agentId, let server else { return false }
+                    let ref = prompt.ref
+                    if ref.serverId == server && ref.agentId == seat { return true }
+                    guard let agent = hosts.first(where: { $0.id == ref.serverId })?.agents[ref.agentId] else { return false }
+                    return agent.parentAgentId == seat && (agent.parentServerId ?? ref.serverId) == server
+                }
             }
+            var groups = InboxGroups.make(conversations: threads, prompts: prompts, kept: kept)
+            if let open {
+                let agents = hosts.first { $0.id == server }?.agents ?? [:]
+                groups.seatStatuses[open.id] = InboxGroups.seatStatus(of: open, seats: list.seats, agents: agents)
+            }
+            groups.index = InboxIndex.make(groups, done: done, archiveFilter: archiveFilter, filter: filter)
+            return groups
         }
-        var groups = InboxGroups.make(conversations: threads, prompts: prompts, kept: Set(inbox.kept.keys))
-        if let open = inbox.open {
-            let agents = inboxHost?.agents ?? [:]
-            groups.seatStatuses[open.id] = InboxGroups.seatStatus(of: open, seats: inbox.list.seats, agents: agents)
-        }
-        return groups
     }
 
     #if DEBUG
-    func makeInboxGroups() -> InboxGroups {
-        var groups = makeInboxSections()
-        groups.index = InboxIndex.make(groups, done: inbox.showDone, archiveFilter: inbox.archiveFilter, filter: inbox.filter)
-        return groups
-    }
+    func makeInboxGroups() -> InboxGroups { inboxDerivation()() }
     #endif
 
-    /// Keeps `inboxGroups` current while the inbox is on screen; the inbox's `.task` runs it and cancels it when the
-    /// inbox goes. The groups read every host's sessions, so they are derived here once per change of what they
-    /// read, at most ten times a second, not in the list's `body` on every pass. An equal result assigns nothing a
-    /// view sees.
     func followInboxGroups() async {
         var search: Task<Void, Never>?
         defer { search?.cancel() }
-        await followDerivation({
-            (self.makeInboxSections(), self.inbox.showDone, self.inbox.archiveFilter, self.inbox.filter)
-        }, cost: derivationCost) { sections, done, archiveFilter, filter in
+        await followDerivation({ self.inboxDerivation() }, cost: derivationCost) { derive in
             search?.cancel()
-            if filter.isEmpty {
-                var groups = sections
-                groups.index = InboxIndex.make(sections, done: done, archiveFilter: archiveFilter, filter: filter)
-                self.inboxGroups = groups
-                search = nil
-                return
-            }
-
-            // Keep matching both lists and sorting matches off the main actor.
+            let host = self.inbox.hostGeneration
+            let filter = self.inbox.filter
             search = Task {
-                let work = Task.detached(priority: .userInitiated) {
-                    InboxIndex.make(sections, done: done, archiveFilter: archiveFilter, filter: filter)
-                }
-                let index = await withTaskCancellationHandler { await work.value } onCancel: { work.cancel() }
-                guard !Task.isCancelled, self.inbox.filter == filter else { return }
-                var groups = sections
-                groups.index = index
+                let work = Task.detached(priority: .userInitiated) { derive() }
+                let groups = await withTaskCancellationHandler { await work.value } onCancel: { work.cancel() }
+                guard !Task.isCancelled, self.inbox.filter == filter, self.inbox.hostGeneration == host else { return }
                 self.inboxGroups = groups
             }
         }
@@ -177,10 +167,12 @@ extension AppModel {
         keyboard.pane = .main
         keyboard.inboxRow = "c:" + id
         keyboard.readerOrder = order
+        let generation = inbox.hostGeneration
         let client = inboxClient()
         Task {
+            guard generation == inbox.hostGeneration else { return }
             await inbox.select(id, client: client)
-            if client == nil { inbox.report(String(localized: "Inbox is offline", bundle: AppBuild.resources)) }
+            if generation == inbox.hostGeneration, client == nil { inbox.report(String(localized: "Inbox is offline", bundle: AppBuild.resources)) }
         }
     }
 
@@ -225,11 +217,12 @@ extension AppModel {
     /// conversation and the index's highlight moves to it, so u and i return to it.
     func sendFromInbox(_ send: @escaping @MainActor (InboxModel, InboxClient) async -> Bool) {
         guard let client = inboxClient() else { return }
+        let generation = inbox.hostGeneration
         let selection = inbox.selection
         let from: String? = if case .conversation(let id) = selection { id } else { nil }
         let next = from.flatMap { InboxIndex.neighbour(of: $0, in: inboxGroups.index.conversationIds) }.map { "c:" + $0 }
         Task {
-            guard inbox.selection == selection, await send(inbox, client) else { return }
+            guard generation == inbox.hostGeneration, inbox.selection == selection, await send(inbox, client) else { return }
             keyboard.pane = .main
             switch inbox.selection {
             case nil: keyboard.inboxRow = next
@@ -244,8 +237,9 @@ extension AppModel {
     func archiveInboxConversation() {
         guard case .conversation(let id) = inbox.selection, let client = inboxClient() else { return }
         let next = InboxIndex.neighbour(of: id, in: inboxGroups.index.conversationIds).map { "c:" + $0 }
+        let generation = inbox.hostGeneration
         Task {
-            guard await inbox.close(client: client) else { return }
+            guard generation == inbox.hostGeneration, await inbox.close(client: client) else { return }
             inbox.showIndex()
             keyboard.pane = .main
             keyboard.inboxRow = next
@@ -266,17 +260,15 @@ extension AppModel {
         let wasSaved = inbox.showingSavedList
         let previousHost = inbox.hostId
         let remembered = inbox.rememberedHostId
-        #if os(iOS)
-        // The first list from a host is what he has already seen; later ones can bring something new.
-        let previousList = inbox.notificationBaseline(for: target)
-        #endif
-        await inbox.refresh(target: target, client: client)
+        if force && destination == .inbox { inbox.renewHistory() }
+        await inbox.refresh(target: target, client: client, frontmost: destination == .inbox) { arrivals in
+            #if os(iOS)
+            self.notifyNewInboxMessages(arrivals)
+            #endif
+        }
         // The seats read from the inbox's host: a host found or lost starts or clears them now.
         if inbox.hostId != previousHost || wasSaved != inbox.showingSavedList { seats.wake.wake() }
         if inbox.rememberedHostId != remembered { AppDefaults.store.set(inbox.rememberedHostId, forKey: Self.inboxHostKey) }
-        #if os(iOS)
-        if let previousList { notifyNewInboxMessages(InboxModel.newlyWaiting(inbox.list, since: previousList)) }
-        #endif
     }
 
     /// At launch, the remembered host once it is connected, read without waiting a round trip for its plugin
@@ -313,8 +305,12 @@ extension AppModel {
     func openInboxNotification(_ id: String) {
         destination = .inbox
         revealDetail += 1
+        let generation = inbox.hostGeneration
         let client = inboxClient()
-        Task { await inbox.select(id, client: client) }
+        Task {
+            guard generation == inbox.hostGeneration else { return }
+            await inbox.select(id, client: client)
+        }
     }
 
     /// The main window's `.task` holds this for the window's life. Every main window shares one loop.
