@@ -75,16 +75,6 @@ public actor DaemonConnection {
     }
     private var pending: [String: PendingRequest] = [:]
     private var pendingOpenResponses = 0
-    // Only callers persisting a reply retain its original frame, through request completion.
-    private var responseFrames: [String: Data] = [:]
-
-    func requestWithFrame(_ type: String, _ params: [String: JSONValue], timeout: Duration) async throws -> (JSONValue, Data?) {
-        let id = UUID().uuidString.lowercased()
-        responseFrames[id] = Data()
-        defer { responseFrames[id] = nil }
-        let response = try await request(type, params, timeout: timeout, requestId: id)
-        return (response, responseFrames[id])
-    }
 
     /// Streaming RPCs: `….update` messages sharing the request id before the final response.
     private var updateHandlers: [String: @Sendable (JSONValue) -> Void] = [:]
@@ -444,7 +434,6 @@ public actor DaemonConnection {
                                                   entries: inner["payload"]?["entries"]?.arrayValue?.count ?? 0,
                                                   duration: decodeTime ?? .zero)
                     }
-                    if !responseFrames.isEmpty, responseFrames[requestId] != nil { responseFrames[requestId] = data }
                     resolve(requestId, .success(inner))
                 }
                 continue
