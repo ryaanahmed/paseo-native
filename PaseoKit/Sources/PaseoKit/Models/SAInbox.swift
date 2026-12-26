@@ -246,6 +246,82 @@ public struct InboxList: Sendable, Equatable {
     }
 }
 
+/// The plugin names the complete document, including rows this version cannot draw.
+/// Identity stays stable across quiet reads and never follows edits to the displayed list.
+public final class InboxServed: Sendable {
+    public let token: String?
+    public let rows: [JSONValue]
+    public let seats: [JSONValue]
+    public let list: InboxList
+    public let ids: Set<String>
+
+    public init?(token: String?, rows: [JSONValue], seats: [JSONValue]) {
+        var ids = Set<String>()
+        for row in rows {
+            if let id = row["id"]?.stringValue, !ids.insert(id).inserted { return nil }
+        }
+        guard let list = InboxList(["conversations": .array(rows), "seats": .array(seats)]) else { return nil }
+        if list.conversations.count < rows.count {
+            NSLog("Inbox skipped %d undecodable conversations", rows.count - list.conversations.count)
+        }
+        self.token = token
+        self.rows = rows
+        self.seats = seats
+        self.list = list
+        self.ids = ids
+    }
+
+    public func matches(_ other: InboxServed) -> Bool {
+        if token != nil || other.token != nil { return token == other.token }
+        return rows == other.rows && seats == other.seats
+    }
+
+    static func merge(_ output: JSONValue, after base: InboxServed?) -> InboxServed? {
+        let result: InboxServed?
+        if output["kind"] == nil {
+            guard let rows = output["conversations"]?.arrayValue else { return nil }
+            result = InboxServed(token: nil, rows: rows, seats: output["seats"]?.arrayValue ?? [])
+        } else {
+            guard let token = output["token"]?.stringValue, !token.isEmpty else { return nil }
+            switch output["kind"]?.stringValue {
+            case "unchanged":
+                return base?.token == token ? base : nil
+            case "full":
+                guard let rows = output["conversations"]?.arrayValue,
+                      let seats = output["seats"]?.arrayValue else { return nil }
+                result = InboxServed(token: token, rows: rows, seats: seats)
+            case "changed":
+                guard let base, base.token != nil, let order = output["order"]?.arrayValue,
+                      let changed = output["changed"]?.arrayValue else { return nil }
+                let seats = output["seats"] ?? .array(base.seats)
+                guard let directory = seats.arrayValue else { return nil }
+
+                // Consume every replacement exactly once. Omitting an old ID drops it.
+                var held: [String: JSONValue] = [:]
+                for row in base.rows {
+                    if let id = row["id"]?.stringValue { held[id] = row }
+                }
+                var replacements: [String: JSONValue] = [:]
+                for row in changed {
+                    guard let id = row["id"]?.stringValue, replacements[id] == nil else { return nil }
+                    replacements[id] = row
+                }
+                var rows: [JSONValue] = []
+                for item in order {
+                    guard let id = item.stringValue, let row = replacements.removeValue(forKey: id) ?? held[id]
+                    else { return nil }
+                    rows.append(row)
+                }
+                guard replacements.isEmpty else { return nil }
+                result = InboxServed(token: token, rows: rows, seats: directory)
+            default: return nil
+            }
+        }
+        if let base, result?.matches(base) == true { return base }
+        return result
+    }
+}
+
 /// Calls the plugin with a method name and an input object, returning its output.
 public protocol InboxTransport: Sendable {
     func invoke(_ method: String, _ input: [String: JSONValue]) async throws -> JSONValue
@@ -271,8 +347,39 @@ public struct InboxClient: Sendable {
 
     public init(transport: any InboxTransport) { self.transport = transport }
 
+    public func list(all: Bool, after base: InboxServed?, timeout: Duration) async throws -> InboxServed {
+        // Retry malformed replies once without a base. Transport failures wait for the next poll.
+        for candidate in [base, nil] {
+            try Task.checkCancellation()
+            let input: [String: JSONValue] = ["all": .bool(all), "since": .string(candidate?.token ?? "")]
+            let output = try await transport.invoke(SAInbox.Method.list, input, timeout: timeout)
+            if let served = await Task.detached(operation: { InboxServed.merge(output, after: candidate) }).value {
+                return served
+            }
+        }
+        throw InboxError.invalidResponse(SAInbox.Method.list)
+    }
+
     public func list() async throws -> InboxList {
         try await listWithFrame().list
+    }
+
+    /// Only the daemon transport has a wire frame. Standalone transports still return the same list.
+    public func listWithFrame() async throws -> (list: InboxList, frame: Data?) {
+        let output: JSONValue
+        let frame: Data?
+        if let daemon = transport as? DaemonInboxTransport {
+            let (response, bytes) = try await daemon.connection.requestWithFrame(
+                "plugin.rpc.invoke.request", daemon.parameters(SAInbox.Method.list, [:]), timeout: .seconds(15))
+            guard let value = response["payload"]?["output"] else { throw InboxError.invalidResponse(SAInbox.Method.list) }
+            output = value
+            frame = bytes
+        } else {
+            output = try await transport.invoke(SAInbox.Method.list, [:])
+            frame = nil
+        }
+        guard let list = InboxList(output) else { throw InboxError.invalidResponse(SAInbox.Method.list) }
+        return (list, frame)
     }
 
     /// Only the daemon transport has a wire frame. Standalone transports still return the same list.

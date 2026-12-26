@@ -161,6 +161,44 @@ actor FakeInboxPlugin: InboxTransport {
         #expect(InboxList(try JSONValue.parse(#"{"seats":[]}"#)) == nil)
     }
 
+    @Test func replacementsAreWholeRawRowsInServerOrder() throws {
+        let full: JSONValue = ["kind": "full", "token": "a", "seats": [["name": "App"]],
+            "conversations": [["id": "x", "state": "closed", "unreadMessageId": "m"],
+                              ["id": "gone"], ["id": "future", "state": "unknown"]]]
+        let a = try #require(InboxServed.merge(full, after: nil))
+        #expect(InboxServed.merge(["kind": "unchanged", "token": "a"], after: a) === a)
+        let b = try #require(InboxServed.merge(["kind": "changed", "token": "b", "order": ["future", "x"],
+            "changed": [["id": "x", "state": "closed"]]], after: a))
+        #expect(b.rows == [a.rows[2], ["id": "x", "state": "closed"]])
+        #expect(b.list.conversations.first?.unreadMessageId == nil)
+        #expect(b.seats == a.seats)
+        let c = try #require(InboxServed.merge(["kind": "changed", "token": "c", "order": ["x"],
+            "changed": [], "seats": []], after: b))
+        #expect(c.seats.isEmpty)
+        #expect(a.list.conversations.first?.unreadMessageId == "m")
+    }
+
+    @Test func malformedRepliesRetryOnceWithoutABase() async throws {
+        let base = try #require(InboxServed(token: "a", rows: [["id": "x", "state": "closed"]], seats: []))
+        let invalid: [JSONValue] = [
+            ["kind": "other", "token": "b", "conversations": [], "seats": []],
+            ["kind": "unchanged", "token": "b"],
+            ["kind": "full", "token": "b", "conversations": [["id": "x"], ["id": "x"]], "seats": []],
+            ["kind": "changed", "token": "b", "order": ["x", "x"], "changed": []],
+            ["kind": "changed", "token": "b", "order": ["y"], "changed": []],
+            ["kind": "changed", "token": "b", "order": [], "changed": [["id": "x"]]],
+            ["kind": "changed", "token": "b", "order": ["x"], "changed": [["id": "x"], ["id": "x"]]]
+        ]
+        for output in invalid {
+            let plugin = FakeInboxPlugin(["list": output])
+            let client = InboxClient(transport: plugin)
+            await #expect(throws: InboxError.invalidResponse("list")) {
+                try await client.list(all: true, after: base, timeout: .seconds(60))
+            }
+            #expect(await plugin.calls.map(\.input) == [["all": true, "since": "a"], ["all": true, "since": ""]])
+        }
+    }
+
     @Test func callsThePluginMethodsWithTheirInputs() async throws {
         let conversation = try JSONValue.parse(Self.card)
         let plugin = FakeInboxPlugin([
@@ -168,7 +206,7 @@ actor FakeInboxPlugin: InboxTransport {
             "get": conversation, "send": conversation, "answer": conversation, "close": conversation,
         ])
         let client = InboxClient(transport: plugin)
-        _ = try await client.list()
+        _ = try await client.list(all: false, after: nil, timeout: .seconds(15))
         _ = try await client.get("w-7")
         _ = try await client.send("w-7", text: "hi", delivery: .steer)
         _ = try await client.write(seat: "Engine", subject: "Latency", text: "where are we?", delivery: .queue)
@@ -177,7 +215,7 @@ actor FakeInboxPlugin: InboxTransport {
         _ = try await client.close("w-7")
         let calls = await plugin.calls
         #expect(calls == [
-            .init(method: "list", input: [:]),
+            .init(method: "list", input: ["all": false, "since": ""]),
             .init(method: "get", input: ["id": "w-7"]),
             .init(method: "send", input: ["id": "w-7", "text": "hi", "delivery": "steer"]),
             .init(method: "send", input: ["seat": "Engine", "subject": "Latency", "text": "where are we?", "delivery": "queue"]),
