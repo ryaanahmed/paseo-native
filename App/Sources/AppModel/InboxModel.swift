@@ -552,7 +552,10 @@ final class InboxModel {
     // A new demand allows another attempt even after a failure or a legacy reply.
     func renewHistory() {
         guard wantsHistory else { return }
+        if !renewed || historyNote == nil { dateHistory(updating: !showingSavedList) }
         renewed = true
+        // Fold edits into an outstanding history request or the next scheduled mail read.
+        guard historyTask == nil, staged == nil else { return }
         lastPoll = nil
         wake.wake()
     }
@@ -726,6 +729,28 @@ final class InboxModel {
         lastPoll.map { $0.addingTimeInterval(Self.pollInterval(frontmost: frontmost)) }
     }
 
+    /// A disconnected host can still show the last confirmed lists, just like a cold launch.
+    func disconnected() {
+        guard hostId != nil else { return }
+        if !showingSavedList {
+            hostGeneration += 1
+            readGeneration += 1
+            historyGeneration += 1
+            historyTask?.cancel()
+            historyTask = nil
+            staged = nil
+            readingMessage = nil
+            busy = false
+            detailGeneration += 1
+            loadingDetail = false
+            showingSavedList = true
+            confirmed = false
+            renewed = true
+            dateHistory(updating: false)
+        }
+        lastPoll = nil
+    }
+
     /// A history reply is eligible only for a recent request that starts after it returned.
     /// A concurrent history completion stays staged for the following poll.
     func refresh(target: String?, client: InboxClient?, now: Date = Date(), frontmost: Bool = true,
@@ -809,7 +834,11 @@ final class InboxModel {
     #endif
 
     private func requestHistory(client: InboxClient, target: String) {
-        guard historyTask == nil, staged == nil else { return }
+        // Once another mail read overtakes a slow request, the last pair is dated.
+        guard historyTask == nil, staged == nil else {
+            if historyNote == nil { dateHistory(updating: true) }
+            return
+        }
         let base = history
         guard renewed || (!historyFailed && base?.token != nil) else {
             if !historyFailed { dateHistory(updating: false) }
@@ -1061,7 +1090,9 @@ final class InboxModel {
             return
         }
         let missingMessage = listed.unreadMessageId != nil && listed.unreadMessageId != open?.messages.last?.id
-        if listed.updatedAt != open?.updatedAt || listed.state != open?.state || listed.replyRoute != open?.replyRoute
+        // Only recent can correct read markers directly. An older snapshot may predate the detail.
+        if recent?.ids.contains(id) != true || listed.updatedAt != open?.updatedAt
+            || listed.state != open?.state || listed.replyRoute != open?.replyRoute
             || listed.to != open?.to || listed.isForCoFounderOnly != open?.isForCoFounderOnly || missingMessage {
             await loadDetail(id, client: client)
             return

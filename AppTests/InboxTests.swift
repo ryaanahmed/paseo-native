@@ -1312,6 +1312,34 @@ actor InboxScopePlugin: InboxTransport {
         #expect(await plugin.calls.filter { $0.method == "get" }.count == 2)
     }
 
+    @Test func olderSelectionAndOfflineHistorySurviveQuietPolls() async {
+        let inbox = InboxModelTests.makeInbox()
+        let old: JSONValue = ["id": "old", "state": "closed", "updatedAt": "2026-01-01T00:00:00Z"]
+        let plugin = InboxScopePlugin(recent: empty, history: ["kind": "full", "token": "h",
+                                                             "conversations": .array([old]), "seats": []])
+        let client = InboxClient(transport: plugin)
+        inbox.showDone = true
+        await inbox.refresh(target: "a", client: client)
+        await inbox.waitForHistory()
+        await plugin.setRecent(quiet)
+        await plugin.setHistory(nil)
+        await inbox.refresh(target: "a", client: client)
+        await inbox.waitForHistory()
+        #expect(inbox.historyNote != nil)
+        let detail: JSONValue = ["id": "old", "state": "closed", "updatedAt": "2026-01-02T00:00:00Z"]
+        let reader = FakeInboxPlugin(["get": detail, "list": quiet])
+        let reading = InboxClient(transport: reader)
+        await inbox.select("old", client: reading)
+        await inbox.refresh(target: "a", client: reading)
+        await inbox.refresh(target: "a", client: reading)
+        #expect(await reader.calls.map(\.method) == ["get", "list", "list"])
+        #expect(inbox.open?.updatedAt == detail["updatedAt"]?.dateValue)
+        inbox.disconnected()
+        #expect(inbox.showingSavedList)
+        #expect(inbox.archive.conversations.map(\.id) == ["old"])
+        #expect(inbox.historyNote != nil)
+    }
+
     @Test func aLocalMarkerNeverBecomesTheNamedBase() async {
         let full: JSONValue = ["kind": "full", "token": "a", "seats": [], "conversations": .array([waiting])]
         let detail: JSONValue = ["id": "x", "state": "waiting_on_you", "unreadMessageId": "m",

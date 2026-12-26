@@ -260,6 +260,10 @@ extension AppModel {
         guard force || inbox.isDue(now: Date(), frontmost: destination == .inbox || destination == .seats) else { return }
         let target = InboxModel.pollTarget(hosts.map { ($0.id, $0.listsInboxPlugin) }, current: inbox.hostId)
             ?? rememberedInboxHostToTry
+        if target == nil, let host = inboxHost, host.state != .connected {
+            inbox.disconnected()
+            return
+        }
         let client = target.flatMap { host($0) }.flatMap { try? $0.inboxClient() }
         let wasSaved = inbox.showingSavedList
         let previousHost = inbox.hostId

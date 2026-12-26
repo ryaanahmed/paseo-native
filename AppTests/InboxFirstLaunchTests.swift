@@ -124,6 +124,30 @@ import Testing
         #expect(!FileManager.default.fileExists(atPath: cache.file("host", history: true).path))
     }
 
+    @Test func historyRestoresWithoutRecentAndUnnamedChangesKeepSkippedRows() async throws {
+        let directory = URL.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let cache = InboxListCache(directory: directory)
+        let old: JSONValue = ["id": "old", "state": "closed", "seat": "Finished"]
+        let first = try #require(InboxServed(token: nil, rows: [old, ["id": "x", "state": "future"]], seats: []))
+        let second = try #require(InboxServed(token: nil, rows: [old, ["id": "x", "state": "later"]], seats: []))
+        #expect(first.list == second.list)
+        await cache.receive(first, host: "host", readAt: Date())
+        await cache.receive(second, host: "host", readAt: Date())
+        await cache.flush()
+        let disk = InboxListCache(directory: directory)
+        #expect(await disk.read("host", history: true)?.served.rows == second.rows)
+        try Data("invalid".utf8).write(to: cache.file("host"))
+        let inbox = InboxModel(cache: disk)
+        inbox.remember(hostId: "host")
+        await inbox.restoreSavedList()
+        #expect(inbox.showingSavedList)
+        #expect(inbox.list.conversations.isEmpty)
+        #expect(inbox.archive.conversations.map(\.id) == ["old"])
+        #expect(inbox.historyNote != nil)
+        #expect(inbox.projects.finished.first?.name == "Finished")
+    }
+
     @Test func aLaunchOpensOnTheInbox() {
         let model = AppModel()
         #expect(model.destination == .inbox)
