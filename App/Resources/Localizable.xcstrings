@@ -51,6 +51,12 @@
     },
     "Resume implementation": {
       "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Resume implementation"
+          }
+        },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
@@ -61,6 +67,12 @@
     },
     "Continue approved work. Keep existing holds and ask about open design decisions.": {
       "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Continue approved work. Keep existing holds and ask about open design decisions."
+          }
+        },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
@@ -71,6 +83,12 @@
     },
     "Current work": {
       "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Current work"
+          }
+        },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
@@ -81,6 +99,12 @@
     },
     "No preview available. Open the plan to read it.": {
       "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No preview available. Open the plan to read it."
+          }
+        },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
@@ -91,6 +115,12 @@
     },
     "Starting Karigar…": {
       "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Starting Karigar…"
+          }
+        },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
@@ -101,6 +131,12 @@
     },
     "Standing": {
       "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Standing"
+          }
+        },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
@@ -111,6 +147,12 @@
     },
     "Unread": {
       "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Unread"
+          }
+        },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
@@ -121,6 +163,12 @@
     },
     "Unread · %lld": {
       "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Unread · %lld"
+          }
+        },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
@@ -141,6 +189,12 @@
     },
     "Open Karkhana": {
       "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open Karkhana"
+          }
+        },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
@@ -151,6 +205,12 @@
     },
     "Projects, decisions and Karigars": {
       "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Projects, decisions and Karigars"
+          }
+        },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
@@ -161,6 +221,12 @@
     },
     "Needs you · %lld": {
       "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Needs you · %lld"
+          }
+        },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
@@ -171,6 +237,12 @@
     },
     "Search projects": {
       "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Search projects"
+          }
+        },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
@@ -181,6 +253,12 @@
     },
     "Current": {
       "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Current"
+          }
+        },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
@@ -191,6 +269,12 @@
     },
     "Working": {
       "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Working"
+          }
+        },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
@@ -201,6 +285,12 @@
     },
     "Waiting": {
       "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Waiting"
+          }
+        },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
@@ -211,6 +301,12 @@
     },
     "Parked": {
       "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Parked"
+          }
+        },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
@@ -221,6 +317,12 @@
     },
     "Closed": {
       "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Closed"
+          }
+        },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
@@ -231,6 +333,12 @@
     },
     "Paused": {
       "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Paused"
+          }
+        },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
@@ -241,6 +349,12 @@
     },
     "Waiting on dependencies": {
       "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Waiting on dependencies"
+          }
+        },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
@@ -251,6 +365,12 @@
     },
     "On hold": {
       "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "On hold"
+          }
+        },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
@@ -261,6 +381,12 @@
     },
     "Project status may be stale.": {
       "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Project status may be stale."
+          }
+        },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
@@ -271,6 +397,12 @@
     },
     "%lld for you": {
       "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld for you"
+          }
+        },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
@@ -281,6 +413,12 @@
     },
     "No matching projects.": {
       "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No matching projects."
+          }
+        },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
@@ -301,6 +439,12 @@
     },
     "Open": {
       "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open"
+          }
+        },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
@@ -311,6 +455,12 @@
     },
     "Open handoff": {
       "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open handoff"
+          }
+        },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
@@ -321,6 +471,12 @@
     },
     "History": {
       "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "History"
+          }
+        },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
@@ -331,6 +487,12 @@
     },
     "Refresh Karkhana": {
       "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Refresh Karkhana"
+          }
+        },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
@@ -341,6 +503,12 @@
     },
     "Waiting on John": {
       "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Waiting on John"
+          }
+        },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
@@ -351,6 +519,12 @@
     },
     "Unknown": {
       "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Unknown"
+          }
+        },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
@@ -361,6 +535,12 @@
     },
     "Answers to apply · %lld": {
       "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Answers to apply · %lld"
+          }
+        },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
@@ -371,6 +551,12 @@
     },
     "Blocked steps · %lld": {
       "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Blocked steps · %lld"
+          }
+        },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
@@ -381,6 +567,12 @@
     },
     "Steps on hold · %lld": {
       "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Steps on hold · %lld"
+          }
+        },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
@@ -391,6 +583,12 @@
     },
     "New discussion": {
       "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "New discussion"
+          }
+        },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
@@ -401,6 +599,12 @@
     },
     "Start Karigar": {
       "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Start Karigar"
+          }
+        },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
@@ -411,6 +615,12 @@
     },
     "Start a planning discussion. Implementation stays on hold.": {
       "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Start a planning discussion. Implementation stays on hold."
+          }
+        },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
@@ -421,6 +631,12 @@
     },
     "Check session %@ before retrying. Start may have reached it.": {
       "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Check session %@ before retrying. Start may have reached it."
+          }
+        },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
@@ -431,6 +647,12 @@
     },
     "Discuss": {
       "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Discuss"
+          }
+        },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
@@ -441,6 +663,12 @@
     },
     "Plans and issues": {
       "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Plans and issues"
+          }
+        },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
@@ -451,6 +679,12 @@
     },
     "Inventory": {
       "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Inventory"
+          }
+        },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
@@ -461,6 +695,12 @@
     },
     "Plans": {
       "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Plans"
+          }
+        },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
@@ -471,6 +711,12 @@
     },
     "Issues": {
       "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Issues"
+          }
+        },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
@@ -481,6 +727,12 @@
     },
     "Search plans and issues": {
       "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Search plans and issues"
+          }
+        },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
@@ -491,6 +743,12 @@
     },
     "No matches": {
       "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No matches"
+          }
+        },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
@@ -501,6 +759,12 @@
     },
     "Open Karigar": {
       "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open Karigar"
+          }
+        },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
@@ -511,6 +775,12 @@
     },
     "Check assignment in Karkhana": {
       "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Check assignment in Karkhana"
+          }
+        },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
@@ -521,6 +791,12 @@
     },
     "Open file": {
       "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open file"
+          }
+        },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
@@ -531,6 +807,12 @@
     },
     "Active": {
       "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Active"
+          }
+        },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
@@ -541,6 +823,12 @@
     },
     "Refresh": {
       "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Refresh"
+          }
+        },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
@@ -551,6 +839,12 @@
     },
     "Open discussion": {
       "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open discussion"
+          }
+        },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
@@ -561,6 +855,12 @@
     },
     "Reload models": {
       "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reload models"
+          }
+        },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
@@ -571,6 +871,12 @@
     },
     "Choose a model": {
       "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choose a model"
+          }
+        },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
@@ -581,6 +887,12 @@
     },
     "This provider is unavailable. Choose another provider or reload the models.": {
       "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This provider is unavailable. Choose another provider or reload the models."
+          }
+        },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
@@ -591,6 +903,12 @@
     },
     "Choose an available model to continue.": {
       "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choose an available model to continue."
+          }
+        },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
@@ -601,6 +919,12 @@
     },
     "Choose an available reasoning level to continue.": {
       "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choose an available reasoning level to continue."
+          }
+        },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
@@ -611,6 +935,12 @@
     },
     "This model has no reasoning setting. Select it again to continue without one.": {
       "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This model has no reasoning setting. Select it again to continue without one."
+          }
+        },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
@@ -621,6 +951,12 @@
     },
     "The Strength Architect workspace is unavailable on the inbox host.": {
       "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The Strength Architect workspace is unavailable on the inbox host."
+          }
+        },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
@@ -631,6 +967,12 @@
     },
     "Session %@ was created. Check its host, workspace and model settings before continuing.": {
       "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Session %@ was created. Check its host, workspace and model settings before continuing."
+          }
+        },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
@@ -641,6 +983,12 @@
     },
     "The assignment changed. Refresh Karkhana.": {
       "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The assignment changed. Refresh Karkhana."
+          }
+        },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
@@ -651,6 +999,12 @@
     },
     "Check the Inbox before sending another request.": {
       "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Check the Inbox before sending another request."
+          }
+        },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
@@ -661,6 +1015,12 @@
     },
     "Request sent. The current model stays active until handover.": {
       "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Request sent. The current model stays active until handover."
+          }
+        },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
@@ -671,6 +1031,12 @@
     },
     "The current Karigar will receive this request in the Inbox.": {
       "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The current Karigar will receive this request in the Inbox."
+          }
+        },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
@@ -681,6 +1047,12 @@
     },
     "Change model": {
       "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Change model"
+          }
+        },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
@@ -691,6 +1063,12 @@
     },
     "Send request": {
       "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Send request"
+          }
+        },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
