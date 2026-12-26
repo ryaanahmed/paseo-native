@@ -364,42 +364,6 @@ public struct InboxClient: Sendable {
         try await listWithFrame().list
     }
 
-    /// Only the daemon transport has a wire frame. Standalone transports still return the same list.
-    public func listWithFrame() async throws -> (list: InboxList, frame: Data?) {
-        let output: JSONValue
-        let frame: Data?
-        if let daemon = transport as? DaemonInboxTransport {
-            let (response, bytes) = try await daemon.connection.requestWithFrame(
-                "plugin.rpc.invoke.request", daemon.parameters(SAInbox.Method.list, [:]), timeout: .seconds(15))
-            guard let value = response["payload"]?["output"] else { throw InboxError.invalidResponse(SAInbox.Method.list) }
-            output = value
-            frame = bytes
-        } else {
-            output = try await transport.invoke(SAInbox.Method.list, [:])
-            frame = nil
-        }
-        guard let list = InboxList(output) else { throw InboxError.invalidResponse(SAInbox.Method.list) }
-        return (list, frame)
-    }
-
-    /// Only the daemon transport has a wire frame. Standalone transports still return the same list.
-    public func listWithFrame() async throws -> (list: InboxList, frame: Data?) {
-        let output: JSONValue
-        let frame: Data?
-        if let daemon = transport as? DaemonInboxTransport {
-            let (response, bytes) = try await daemon.connection.requestWithFrame(
-                "plugin.rpc.invoke.request", daemon.parameters(SAInbox.Method.list, [:]), timeout: .seconds(15))
-            guard let value = response["payload"]?["output"] else { throw InboxError.invalidResponse(SAInbox.Method.list) }
-            output = value
-            frame = bytes
-        } else {
-            output = try await transport.invoke(SAInbox.Method.list, [:])
-            frame = nil
-        }
-        guard let list = InboxList(output) else { throw InboxError.invalidResponse(SAInbox.Method.list) }
-        return (list, frame)
-    }
-
     public func get(_ id: String) async throws -> InboxConversation {
         try await conversation(SAInbox.Method.get, ["id": .string(id)])
     }

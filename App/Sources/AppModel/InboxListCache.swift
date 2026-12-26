@@ -1,12 +1,21 @@
 import Foundation
 import PaseoKit
 
-/// Keep the daemon frame intact. Its request ID changes on every poll, so compare
-/// the decoded list when deciding whether a new frame belongs on disk.
+/// Only a confirmed history has a read time. A recent file keeps the original session envelope.
 actor InboxListCache {
+    struct Saved: Sendable {
+        let served: InboxServed
+        let readAt: Date?
+    }
+
+    private struct Key: Hashable {
+        let host: String
+        let history: Bool
+    }
+
     private let directory: URL
-    private var written: (host: String, list: InboxList)?
-    private var pending: (host: String, list: InboxList, data: Data)?
+    private var written: [Key: InboxServed] = [:]
+    private var pending: [Key: Saved] = [:]
     private var lastWrite: ContinuousClock.Instant?
     private var timer: Task<Void, Never>?
 
@@ -16,33 +25,39 @@ actor InboxListCache {
 
     deinit { timer?.cancel() }
 
-    nonisolated func file(_ host: String) -> URL {
+    nonisolated func file(_ host: String, history: Bool = false) -> URL {
         // Server IDs are opaque. Never interpret one as a path.
         let name = Data(host.utf8).base64EncodedString().replacingOccurrences(of: "/", with: "_")
-        return directory.appendingPathComponent(name + ".json")
+        return directory.appendingPathComponent(name + (history ? ".history.json" : ".json"))
     }
 
-    func read(_ host: String) -> InboxList? {
-        guard let bytes = try? Data(contentsOf: file(host)),
+    func read(_ host: String, history: Bool = false) -> Saved? {
+        let key = Key(host: host, history: history)
+        if let saved = pending[key] { return saved }
+        guard let bytes = try? Data(contentsOf: file(host, history: history)),
               let frame = try? JSONDecoder().decode(JSONValue.self, from: bytes),
               frame["type"]?.stringValue == "session",
               let output = frame["message"]?["payload"]?["output"],
-              let list = InboxList(output) else { return nil }
-        written = (host, list)
-        return list
+              output["host"] == .string(host) || (!history && output["host"] == nil && output["token"] == nil),
+              let rows = output["conversations"]?.arrayValue,
+              let served = InboxServed(token: output["token"]?.stringValue, rows: rows,
+                                       seats: output["seats"]?.arrayValue ?? []) else { return nil }
+        let date = output["readAt"]?.dateValue
+        guard history == (date != nil) else { return nil }
+        written[key] = served
+        return Saved(served: served, readAt: date)
     }
 
-    func receive(_ data: Data, list: InboxList, host: String) {
-        if written?.host == host && written?.list == list {
-            pending = nil
-            timer?.cancel()
-            timer = nil
+    func receive(_ served: InboxServed, host: String, readAt: Date? = nil) {
+        let key = Key(host: host, history: readAt != nil)
+        if written[key]?.matches(served) == true {
+            pending[key] = nil
             return
         }
-        pending = (host, list, data)
+        pending[key] = Saved(served: served, readAt: readAt)
         guard timer == nil else { return }
 
-        // Coalesce changes through the next allowed write, even if polling stops.
+        // A single deadline drains every host and scope, even if polling stops.
         if let lastWrite, lastWrite + .seconds(30) > .now {
             timer = Task { [weak self] in
                 do { try await Task.sleep(until: lastWrite + .seconds(30), clock: .continuous) }
@@ -58,34 +73,44 @@ actor InboxListCache {
     func flush() {
         timer?.cancel()
         timer = nil
-        guard let pending else { return }
-        do {
-            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-            let url = file(pending.host)
-            #if os(iOS)
-            var folder = directory
-            var values = URLResourceValues()
-            values.isExcludedFromBackup = true
-            try folder.setResourceValues(values)
-            try pending.data.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
-            #else
-            try pending.data.write(to: url, options: .atomic)
-            #endif
-            written = (pending.host, pending.list)
-            lastWrite = .now
-            self.pending = nil
-        } catch {
-            // The live list stays usable. A later read or background flush retries.
+        for (key, saved) in pending {
+            do {
+                try write(saved, for: key)
+                written[key] = saved.served
+                lastWrite = .now
+                pending[key] = nil
+            } catch {
+                // Leave this file pending for the next flush without blocking the other scope.
+            }
         }
     }
 
+    private func write(_ saved: Saved, for key: Key) throws {
+        var output: [String: JSONValue] = ["host": .string(key.host), "conversations": .array(saved.served.rows),
+                                           "seats": .array(saved.served.seats)]
+        output["token"] = saved.served.token.map(JSONValue.string)
+        output["readAt"] = saved.readAt.map { .string($0.ISO8601Format()) }
+        let frame: JSONValue = ["type": "session", "message": ["payload": ["output": .object(output)]]]
+        let data = try JSONEncoder().encode(frame)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let url = file(key.host, history: key.history)
+        #if os(iOS)
+        var folder = directory
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        try folder.setResourceValues(values)
+        try data.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+        #else
+        try data.write(to: url, options: .atomic)
+        #endif
+    }
+
     func remove(_ host: String) {
-        if pending?.host == host {
-            timer?.cancel()
-            timer = nil
-            pending = nil
+        for history in [false, true] {
+            let key = Key(host: host, history: history)
+            pending[key] = nil
+            written[key] = nil
+            try? FileManager.default.removeItem(at: file(host, history: history))
         }
-        if written?.host == host { written = nil }
-        try? FileManager.default.removeItem(at: file(host))
     }
 }

@@ -14,8 +14,7 @@ import Testing
             ["id": "old", "state": "closed"],
             ["id": "reply", "seat": "Tooling", "state": "waiting_on_you", "needsAnswer": false,
              "unreadMessageId": marker],
-            ["id": "decision", "state": "waiting_on_you", "to": "both", "unreadMessageId": "m-1"],
-            ["id": "reply", "state": "waiting_on_you", "unreadMessageId": "duplicate"]
+            ["id": "decision", "state": "waiting_on_you", "to": "both", "unreadMessageId": "m-1"]
         ]]
     }
 

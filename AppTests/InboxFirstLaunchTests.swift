@@ -82,31 +82,46 @@ import Testing
         #expect(!FileManager.default.fileExists(atPath: url.path))
     }
 
-    @Test func coalescesChangedFramesAndDeletesPendingWrites() async throws {
+    @Test func independentWritesPreserveNamesRawRowsAndTheOlderReader() async throws {
         let directory = URL.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }
         let cache = InboxListCache(directory: directory)
         let url = cache.file("host")
-        func put(_ id: String, padding: String = "") async throws {
-            let data = frame(id) + Data(padding.utf8)
-            let message = try JSONDecoder().decode(JSONValue.self, from: data)
-            let output = try #require(message["message"]?["payload"]?["output"])
-            let list = try #require(InboxList(output))
-            await cache.receive(data, list: list, host: "host")
-        }
-        try await put("one")
-        try await put("one", padding: " ")
+        let rows: [JSONValue] = [["id": "x", "state": "closed"], ["id": "future", "state": "unknown"]]
+        let a = try #require(InboxServed(token: "a", rows: rows, seats: []))
+        let b = try #require(InboxServed(token: "b", rows: rows, seats: []))
+        let date = Date(timeIntervalSince1970: 1234567890)
+        await cache.receive(a, host: "host")
+        await cache.receive(b, host: "host")
+        await cache.receive(a, host: "host", readAt: date)
+        let disk = InboxListCache(directory: directory)
+        #expect(await disk.read("host")?.served.token == "a")
         await cache.flush()
-        #expect(try Data(contentsOf: url) == frame("one"))
-        try await put("two")
-        try await put("three")
-        #expect(try Data(contentsOf: url) == frame("one"))
+        #expect(await disk.read("host")?.served.token == "b")
+        #expect(await disk.read("host")?.served.rows == rows)
+        #expect(await disk.read("host", history: true)?.readAt == date)
+
+        // The previous app checks the envelope and reads only the list fields.
+        let bytes = try Data(contentsOf: url)
+        let frame = try JSONDecoder().decode(JSONValue.self, from: bytes)
+        #expect(frame["type"] == "session")
+        let output = try #require(frame["message"]?["payload"]?["output"])
+        #expect(InboxList(output) == b.list)
+        try bytes.write(to: cache.file("other"))
+        #expect(await disk.read("other") == nil)
+
+        // Returning to the written recent value must leave pending history intact.
+        await cache.receive(b, host: "host", readAt: date)
+        await cache.receive(a, host: "host")
+        await cache.receive(b, host: "host")
         await cache.flush()
-        #expect(try Data(contentsOf: url) == frame("three"))
-        try await put("four")
+        #expect(await disk.read("host", history: true)?.served.token == "b")
+        await cache.receive(a, host: "host")
+        await cache.receive(a, host: "host", readAt: date)
         await cache.remove("host")
         await cache.flush()
         #expect(!FileManager.default.fileExists(atPath: url.path))
+        #expect(!FileManager.default.fileExists(atPath: cache.file("host", history: true).path))
     }
 
     @Test func aLaunchOpensOnTheInbox() {

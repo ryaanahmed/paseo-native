@@ -489,6 +489,7 @@ final class InboxModel {
     @ObservationIgnored let wake = LoopWake()
 
     private(set) var showingSavedList = false
+    @ObservationIgnored private var recent: InboxServed?
     @ObservationIgnored private var readGeneration = 0
     @ObservationIgnored private let cache: InboxListCache
     @ObservationIgnored private var cacheWork: Task<Void, Never>?
@@ -505,9 +506,10 @@ final class InboxModel {
     func restoreSavedList() async {
         guard let id = rememberedHostId, hostId == nil, let saved = await cache.read(id),
               rememberedHostId == id, hostId == nil else { return }
-        let fresh = Self.distinctThreads(saved)
+        let fresh = saved.served.list
         let entries = await Task.detached { InboxProjects.make(fresh, kept: []) }.value
         guard rememberedHostId == id, hostId == nil else { return }
+        recent = saved.served
         list = fresh
         projects = entries
         hostId = id
@@ -599,11 +601,12 @@ final class InboxModel {
         let generation = readGeneration
         do {
             let before = list
-            let (response, frame) = try await client.listWithFrame()
+            let served = try await client.list(all: false, after: hostId == target ? recent : nil, timeout: .seconds(15))
+            let response = served.list
             // An older read must not restore a badge cleared by a send.
             guard generation == readGeneration, list == before else { return }
             let changed = response != before
-            let fresh = changed ? Self.distinctThreads(response) : before
+            let fresh = response
             if changed {
                 // Publish the menu and list together so a removed choice never filters a new list.
                 let remaining = kept.isEmpty ? kept : Self.stillKept(kept, in: fresh)
@@ -622,7 +625,10 @@ final class InboxModel {
             rememberedHostId = target
             awaitingFirstList = false
             lastError = nil
-            if let frame { await cache.receive(frame, list: response, host: target) }
+            if recent !== served {
+                recent = served
+                await cache.receive(served, host: target)
+            }
             guard generation == readGeneration else { return }
             await reloadOpenIfChanged(client: client)
         } catch {
@@ -631,18 +637,6 @@ final class InboxModel {
             if target == rememberedHostId { awaitingFirstList = false }
             lastError = "\(error)"
         }
-    }
-
-    /// Inbox, the sidebar and Workshop count the same newest row per thread.
-    private static func distinctThreads(_ response: InboxList) -> InboxList {
-        var seen = Set<String>()
-        for thread in response.conversations {
-            if !seen.insert(thread.id).inserted { break }
-        }
-        guard seen.count != response.conversations.count else { return response }
-        seen.removeAll(keepingCapacity: true)
-        let unique = response.conversations.filter { seen.insert($0.id).inserted }
-        return InboxList(conversations: unique, seats: response.seats)
     }
 
     /// The conversations in `fresh` that wait on him and did not in `previous`, or that changed since: a new message
@@ -686,6 +680,7 @@ final class InboxModel {
     }
 
     private func clear() {
+        recent = nil
         hostId = nil
         showingSavedList = false
         kept = [:]
