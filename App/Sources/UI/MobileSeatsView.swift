@@ -6,6 +6,7 @@ struct MobileSeatsView: View {
     @Environment(AppModel.self) private var model
 
     @State private var writing = false
+    @State private var showingSessions = false
 
     var body: some View {
         let detail = model.seats.workshop.detail
@@ -40,6 +41,9 @@ struct MobileSeatsView: View {
                     }
                 }
                 ToolbarItemGroup(placement: .topBarTrailing) {
+                    if detail == nil {
+                        Button("Project sessions", systemImage: "person.2") { showingSessions = true }
+                    }
                     WorkshopDiscussionButton()
                     Button("Write", systemImage: "square.and.pencil") {
                         model.prepareWorkshopMessage(project: detail?.card.id)
@@ -48,6 +52,9 @@ struct MobileSeatsView: View {
                     .disabled(model.inbox.busy)
                 }
             }
+        }
+        .sheet(isPresented: $showingSessions) {
+            NavigationStack { MobileProjectSessions() }
         }
         .sheet(isPresented: $writing) { MobileInboxWriteView() }
         .task { await model.followSeatsPage() }
@@ -116,6 +123,50 @@ private struct MobileSeatState: View {
             SeatSessionLabel(line: line)
         }
         .disabled(line.session == nil)
+    }
+}
+
+/// Include children whose parent has left the directory, even when no project card can list them.
+@MainActor @Observable final class ProjectSessions {
+    struct Row: Identifiable, Equatable, Sendable {
+        let id: AgentRef
+        let title: String
+    }
+
+    private(set) var rows: [Row] = []
+
+    func load(_ model: AppModel) async {
+        guard let host = model.inboxHost, let filter = model.seatSidebarFilter() else { return }
+        let agents = host.agents
+        let workspaces = host.workspaces
+        let runs = model.seats.workerRuns
+        let result = await Task.detached {
+            var sessions: [Row] = []
+            for agent in agents.values where agent.archivedAt == nil && !agent.isScheduledRun {
+                guard filter.hides(agent, on: filter.serverId, workspaces: workspaces) else { continue }
+                let ref = AgentRef(serverId: filter.serverId, agentId: agent.id)
+                sessions.append(Row(id: ref, title: WorkerNaming.title(of: agent, runs: runs)))
+            }
+            return sessions.sorted { ($0.title, $0.id.agentId) < ($1.title, $1.id.agentId) }
+        }.value
+        if !Task.isCancelled { rows = result }
+    }
+}
+
+private struct MobileProjectSessions: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
+    @State private var sessions = ProjectSessions()
+
+    var body: some View {
+        List(sessions.rows) { row in
+            Button(row.title) {
+                dismiss()
+                model.openSeatSession(row.id)
+            }
+        }
+        .navigationTitle("Project sessions")
+        .task { await sessions.load(model) }
     }
 }
 

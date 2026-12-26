@@ -409,14 +409,12 @@ final class InboxModel {
             var ids = Set<String>()
             for seat in list.seats {
                 if let id = seat.agentId { ids.insert(id) }
-                #if os(macOS)
                 if let id = seat.coordinatorAgentId { ids.insert(id) }
-                #endif
             }
             seatAgentIds = ids
         }
     }
-    /// The inbox host's seat IDs for the sidebar. Only Mac also treats coordinators as seats in the sidebar.
+    /// The inbox host's seats and their coordinators share the same sidebar rule.
     private(set) var seatAgentIds: Set<String> = []
     private(set) var recipients: [InboxSeat] = []
     private(set) var recipientNames: [String] = [""]

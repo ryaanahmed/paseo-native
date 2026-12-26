@@ -107,7 +107,7 @@ import UIKit
         let build = try #require(page.cards.last)
         #expect(build.primarySession.session?.agentId == "build")
         #expect(build.coordinatorSession?.session?.agentId == "dispatch")
-        #expect(model.inbox.seatAgentIds == ["build"])
+        #expect(model.inbox.seatAgentIds == ["build", "dispatch"])
         #expect(build.conversations.map(\.id) == ["older", "mobile-card", "with-seat"])
         #expect(build.runningWorkers == 2)
         let plan = try #require(build.plans.first)
@@ -119,6 +119,32 @@ import UIKit
         #expect(plan.progress?.total.text.contains(String(localized: "\(4) built", bundle: AppBuild.resources)) == true)
         try await withWindow(NavigationStack { MobileSeatsView() }.environment(model)) { view in
             try await waitForLayout(view) { model.seatsPage == page && self.containsScrollView(view) }
+        }
+    }
+
+    @Test func hiddenSessionsAreAvailableInKarkhana() async throws {
+        let (model, plugin) = try await fixture()
+        let host = try #require(model.hosts.first)
+        await model.inbox.refresh(target: host.id, client: InboxClient(transport: plugin))
+        host.workspaces["main"] = Workspace(["id":"main", "projectId":"sa", "projectDisplayName":"SA",
+                                             "projectRootPath":"/sa", "workspaceDirectory":"/sa/main"])
+        for id in ["build", "dispatch", "mine", "worker", "orphan"] {
+            var fields: [String: JSONValue] = ["id": .string(id), "workspaceId":"main", "status":"idle"]
+            if id == "worker" || id == "orphan" {
+                fields["labels"] = ["paseo.parent-agent-id": .string(id == "worker" ? "dispatch" : "gone")]
+            }
+            host.agents[id] = Agent(.object(fields))
+        }
+        let filter = try #require(model.seatSidebarFilter())
+        let hidden = Set(host.agents.values.filter { filter.hides($0, on: host.id, workspaces: host.workspaces) }.map(\.id))
+        #expect(hidden == ["build", "dispatch", "worker", "orphan"])
+        #expect(model.groups.flatMap(\.rows).map(\.agent.id) == ["mine"])
+        let sessions = ProjectSessions()
+        await sessions.load(model)
+        #expect(Set(sessions.rows.map(\.id.agentId)) == hidden)
+        for row in sessions.rows {
+            model.openSeatSession(row.id)
+            #expect(model.destination == .agent(row.id))
         }
     }
 

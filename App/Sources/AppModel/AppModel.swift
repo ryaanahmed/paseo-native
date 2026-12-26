@@ -977,16 +977,12 @@ final class AppModel {
         return agent.archivedAt == nil && !agent.isScheduledRun && !host.isNested(agent)
     }
 
-    /// The Mac sidebar leaves out the seats and coordinators named by the inbox, and workers in their projects.
+    /// The sidebar leaves out the seats and coordinators named by the inbox, and workers in their projects.
     func seatSidebarFilter() -> SeatSidebarFilter? {
-        #if os(macOS)
         guard let host = inboxHost else { return nil }
         let seatIds = inbox.seatAgentIds
         guard !seatIds.isEmpty else { return nil }
         return SeatSidebarFilter.make(serverId: host.id, seatIds: seatIds, agents: host.agents, workspaces: host.workspaces)
-        #else
-        return nil
-        #endif
     }
 
     /// One session's workers, from the same child summaries and counts the sidebar index uses.
