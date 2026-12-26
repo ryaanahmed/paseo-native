@@ -6,6 +6,79 @@ import PaseoKit
 // unsent drafts. The grouping and the card rules are plain functions so they are tested without a daemon; the calls
 // go through `InboxClient`, which tests drive with a fake plugin.
 
+enum InboxProject: Hashable, Sendable {
+    case assignment(String)
+    case formerSeat(String)
+
+    init(_ thread: InboxConversation) {
+        if let id = thread.assignmentId, !id.isEmpty {
+            self = .assignment(id)
+        } else if let route = thread.replyRoute, route.kind == .active {
+            self = .assignment(route.assignmentId)
+        } else {
+            self = .formerSeat(thread.seat)
+        }
+    }
+}
+
+struct InboxProjects: Equatable, Sendable {
+    struct Entry: Identifiable, Equatable, Sendable {
+        let id: InboxProject
+        let name: String
+        let waiting: Int
+        let latest: Date
+        let agentId: String?
+
+        var title: String { waiting == 0 ? name : "\(name) (\(waiting))" }
+    }
+
+    var active: [Entry] = []
+    var paused: [Entry] = []
+    var finished: [Entry] = []
+
+    func entry(_ id: InboxProject?) -> Entry? {
+        guard let id else { return nil }
+        return active.first { $0.id == id } ?? paused.first { $0.id == id } ?? finished.first { $0.id == id }
+    }
+
+    static func make(_ list: InboxList, kept: Set<String>) -> Self {
+        // Count exactly the rows the Waiting on you section would show, excluding prompts.
+        let waiting = InboxGroups.make(conversations: list.conversations, prompts: [], kept: kept).waitingOnYou
+        var counts: [InboxProject: Int] = [:]
+        for thread in waiting { counts[InboxProject(thread), default: 0] += 1 }
+
+        // The plugin's order breaks ties between names at the same activity time.
+        var newest: [InboxProject: InboxConversation] = [:]
+        for thread in list.conversations {
+            let id = InboxProject(thread)
+            if let old = newest[id], (old.updatedAt ?? .distantPast) >= (thread.updatedAt ?? .distantPast) { continue }
+            newest[id] = thread
+        }
+
+        var result = Self()
+        var seen = Set<InboxProject>()
+        for seat in list.seats where seat.state == "active" || seat.state == "paused" {
+            guard let assignment = seat.assignmentId else { continue }
+            let id = InboxProject.assignment(assignment)
+            guard seen.insert(id).inserted else { continue }
+            let thread = newest.removeValue(forKey: id)
+            let entry = Entry(id: id, name: seat.name, waiting: counts[id] ?? 0,
+                              latest: thread?.updatedAt ?? .distantPast, agentId: seat.agentId)
+            if seat.state == "active" { result.active.append(entry) }
+            else if thread != nil { result.paused.append(entry) }
+        }
+        for (id, thread) in newest {
+            result.finished.append(Entry(id: id, name: thread.seat, waiting: counts[id] ?? 0,
+                                         latest: thread.updatedAt ?? .distantPast, agentId: thread.seatAgentId))
+        }
+
+        result.active.sort { (-$0.waiting, $0.name) < (-$1.waiting, $1.name) }
+        result.paused.sort { $0.name < $1.name }
+        result.finished.sort { $0.latest == $1.latest ? $0.name < $1.name : $0.latest > $1.latest }
+        return result
+    }
+}
+
 /// A session waiting on him for a permission or an answer, which the client already holds.
 struct InboxPrompt: Identifiable, Equatable, Sendable {
     var id: String { ref.serverId + "|" + ref.agentId }
@@ -373,6 +446,18 @@ final class InboxModel {
     let drafts: InboxDrafts
     /// The files opened from messages, in the panel beside the inbox on the Mac.
     let files = InboxFiles()
+    var project: InboxProject?
+    private(set) var projects = InboxProjects()
+
+    private func updateProjects() async {
+        let snapshot = list
+        let keys = Set(kept.keys)
+        let entries = await Task.detached { InboxProjects.make(snapshot, kept: keys) }.value
+        guard list == snapshot, Set(kept.keys) == keys else { return }
+        projects = entries
+        if entries.entry(project) == nil { project = nil }
+    }
+
     /// The index lists Archive instead of the inbox.
     var showDone = false
     /// Which of Archive's conversations the Archive list shows.
@@ -475,6 +560,7 @@ final class InboxModel {
             awaitingFirstList = false
             lastError = nil
             if !kept.isEmpty { kept = Self.stillKept(kept, in: fresh) }
+            if fresh != before { await updateProjects() }
             await reloadOpenIfChanged(client: client)
         } catch {
             if hostId != target { clear() }
@@ -540,6 +626,8 @@ final class InboxModel {
         kept = [:]
         replyFocusPending = nil
         list = InboxList()
+        project = nil
+        projects = InboxProjects()
         hide()
     }
 
@@ -727,6 +815,7 @@ final class InboxModel {
               cardOption(option, in: open) != nil else { return false }
         if let listed = list.conversations.first(where: { $0.id == open.id }),
            listed.state == .closed || (listed.updatedAt ?? .distantPast) > (open.updatedAt ?? .distantPast) {
+            if fresh != before { await updateProjects() }
             await reloadOpenIfChanged(client: client)
             return false
         }
@@ -745,6 +834,7 @@ final class InboxModel {
         guard let id = open?.id, selection == .conversation(id) else { return false }
         guard await perform({ try await client.close(id) }) != nil else { return false }
         kept[id] = nil
+        await updateProjects()
         return true
     }
 
@@ -780,6 +870,7 @@ final class InboxModel {
             }
             if wasWriting { replyFocusPending = conversation.id }
         }
+        await updateProjects()
         return true
     }
 

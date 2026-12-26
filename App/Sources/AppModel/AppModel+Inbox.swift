@@ -83,8 +83,20 @@ extension AppModel {
     /// The list's groups: the plugin's conversations, plus the prompts from every host's sessions, the seat status
     /// of the open conversation. Walks every host's sessions.
     private func makeInboxSections() -> InboxGroups {
-        let prompts = InboxGroups.prompts(in: hosts.map { ($0.id, $0.label, Array($0.agents.values)) }, workerRuns: seats.workerRuns)
-        var groups = InboxGroups.make(conversations: inbox.list.conversations, prompts: prompts, kept: Set(inbox.kept.keys))
+        var prompts = InboxGroups.prompts(in: hosts.map { ($0.id, $0.label, Array($0.agents.values)) }, workerRuns: seats.workerRuns)
+        var threads = inbox.list.conversations
+        // Search owns the whole index, even when Archive is narrowed to unanswered mail.
+        if inbox.filter.allSatisfy(\.isWhitespace), let project = inbox.projects.entry(inbox.project) {
+            threads = threads.filter { InboxProject($0) == project.id }
+            prompts = prompts.filter { prompt in
+                guard let seat = project.agentId, let server = inbox.hostId else { return false }
+                let ref = prompt.ref
+                if ref.serverId == server && ref.agentId == seat { return true }
+                guard let agent = host(ref.serverId)?.agents[ref.agentId] else { return false }
+                return agent.parentAgentId == seat && (agent.parentServerId ?? ref.serverId) == server
+            }
+        }
+        var groups = InboxGroups.make(conversations: threads, prompts: prompts, kept: Set(inbox.kept.keys))
         if let open = inbox.open {
             let agents = inboxHost?.agents ?? [:]
             groups.seatStatuses[open.id] = InboxGroups.seatStatus(of: open, seats: inbox.list.seats, agents: agents)

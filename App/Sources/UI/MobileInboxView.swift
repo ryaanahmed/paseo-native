@@ -28,6 +28,7 @@ struct MobileInboxView: View {
         @Bindable var inbox = model.inbox
         let index = model.inboxGroups.index
         return List {
+            InboxProjectPicker(inbox: inbox)
             TextField("Search Inbox and Archive", text: $inbox.filter)
                 .focused($filterFocused)
                 .submitLabel(.search)
@@ -59,7 +60,8 @@ struct MobileInboxView: View {
                 }
             }
             if index.isEmpty {
-                Text(inboxEmptyText(filtered: !inbox.filter.isEmpty, done: inbox.showDone, archiveFilter: inbox.archiveFilter))
+                Text(inboxEmptyText(filtered: !inbox.filter.isEmpty, done: inbox.showDone, archiveFilter: inbox.archiveFilter,
+                                    project: inbox.projects.entry(inbox.project)?.name))
                     .foregroundStyle(.secondary)
             }
             if let error = inbox.lastError { Text(error).foregroundStyle(Theme.destructive) }

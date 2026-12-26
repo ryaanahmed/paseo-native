@@ -202,41 +202,21 @@ private struct InboxIndexView: View {
     @FocusState private var filterFocused: Bool
 
     var body: some View {
-        @Bindable var inbox = model.inbox
         let index = model.inboxGroups.index
         let done = model.inbox.showDone
         let drafts = model.inbox.drafts.conversationsWithDrafts
         VStack(spacing: 0) {
-            HStack(spacing: 12) {
-                listButton(showsDone: false, selected: !done)
-                listButton(showsDone: true, selected: done)
-                if done {
-                    Picker("Archive", selection: $inbox.archiveFilter) {
-                        Text("All").tag(InboxArchiveFilter.all)
-                        Text("No response").tag(InboxArchiveFilter.noResponse)
-                    }
-                    .pickerStyle(.segmented).labelsHidden().fixedSize()
-                    .disabled(!inbox.filter.isEmpty)
-                    .help("No response: mail you wrote last that no seat has answered")
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 12) {
+                    lists(done: done).frame(width: done ? 470 : 342)
+                    actions
                 }
-                TextField("Filter (/)", text: $inbox.filter)
-                    .textFieldStyle(.roundedBorder).font(.ui(size: 13))
-                    .frame(maxWidth: 260)
-                    .focused($filterFocused)
-                    // Return keeps the filter and gives the keys to the rows; Esc clears it.
-                    .onSubmit { leaveFilter(clearing: false) }
-                    .onExitCommand {
-                        if filterFocused { leaveFilter(clearing: true) }
-                    }
-                Spacer()
-                InboxFilePanelButton()
-                Button { model.inbox.newMessage() } label: {
-                    Label("Write", systemImage: "square.and.pencil").font(.ui(size: 13))
+                VStack(alignment: .leading, spacing: 8) {
+                    lists(done: done)
+                    actions
                 }
-                .buttonStyle(.plain)
-                .help("Write to a seat")
             }
-            .frame(height: 44)
+            .padding(.vertical, 10)
             .modifier(InboxColumn())
             PaneDivider(.horizontal)
 
@@ -282,6 +262,52 @@ private struct InboxIndexView: View {
         }
     }
 
+    private func lists(done: Bool) -> some View {
+        @Bindable var inbox = model.inbox
+        return HStack(spacing: 12) {
+            listButton(showsDone: false, selected: !done)
+            listButton(showsDone: true, selected: done)
+            InboxProjectPicker(inbox: inbox)
+                .labelsHidden()
+                .frame(minWidth: 90, maxWidth: 160)
+                .modifier(InboxColumnProbe(target: .project))
+            if done {
+                Picker("Archive", selection: $inbox.archiveFilter) {
+                    Text("All").tag(InboxArchiveFilter.all)
+                    Text("No response").tag(InboxArchiveFilter.noResponse)
+                }
+                .pickerStyle(.menu).labelsHidden().frame(width: 116)
+                .disabled(!inbox.filter.isEmpty)
+                .help("No response: mail you wrote last that no seat has answered")
+            }
+        }
+    }
+
+    private var actions: some View {
+        @Bindable var inbox = model.inbox
+        return HStack(spacing: 12) {
+            TextField("Filter (/)", text: $inbox.filter)
+                .textFieldStyle(.roundedBorder).font(.ui(size: 13))
+                .frame(minWidth: 110, maxWidth: 260)
+                .modifier(InboxColumnProbe(target: .search))
+                .focused($filterFocused)
+                // Return keeps the filter and gives the keys to the rows; Esc clears it.
+                .onSubmit { leaveFilter(clearing: false) }
+                .onExitCommand {
+                    if filterFocused { leaveFilter(clearing: true) }
+                }
+            Spacer()
+            InboxFilePanelButton()
+            Button { model.inbox.newMessage() } label: {
+                Label("Write", systemImage: "square.and.pencil").font(.ui(size: 13))
+            }
+            .buttonStyle(.plain)
+            .help("Write to a seat")
+            .fixedSize()
+            .modifier(InboxColumnProbe(target: .write))
+        }
+    }
+
     @ViewBuilder private func listButton(showsDone: Bool, selected: Bool) -> some View {
         let button = Button {
             model.showInboxList(archive: showsDone)
@@ -304,7 +330,8 @@ private struct InboxIndexView: View {
     }
 
     private func emptyText(done: Bool) -> String {
-        inboxEmptyText(filtered: !model.inbox.filter.isEmpty, done: done, archiveFilter: model.inbox.archiveFilter)
+        inboxEmptyText(filtered: !model.inbox.filter.isEmpty, done: done, archiveFilter: model.inbox.archiveFilter,
+                       project: model.inbox.projects.entry(model.inbox.project)?.name)
     }
 
     /// Leaves the filter for nav mode, with the highlight on the first row it kept.
@@ -1135,6 +1162,7 @@ private struct InboxColumn: ViewModifier {
 /// Records inbox frames during offscreen layout tests.
 struct InboxColumnProbe: ViewModifier {
     enum Target: Hashable {
+        case project, search, write
         case indexRow(String), message(String), messageText(String), replyBox
         case ownerSectionTitle, seatsSectionTitle, coFounderSectionTitle, coFounderReaderNote
     }

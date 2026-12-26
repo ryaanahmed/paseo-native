@@ -85,9 +85,34 @@ struct InboxMarks: View {
     }
 }
 
+struct InboxProjectPicker: View {
+    @Bindable var inbox: InboxModel
+
+    var body: some View {
+        Picker("Project", selection: $inbox.project) {
+            Text("All").tag(nil as InboxProject?)
+            if !inbox.projects.active.isEmpty { Section("Active") { choices(inbox.projects.active) } }
+            if !inbox.projects.paused.isEmpty { Section("Paused") { choices(inbox.projects.paused) } }
+            if !inbox.projects.finished.isEmpty { Section("Finished") { choices(inbox.projects.finished) } }
+        }
+        .pickerStyle(.menu)
+        .lineLimit(1)
+    }
+
+    private func choices(_ entries: [InboxProjects.Entry]) -> some View {
+        ForEach(entries) { entry in
+            Text(verbatim: entry.title).tag(Optional(entry.id))
+        }
+    }
+}
+
 /// What an empty index says: the filter kept nothing, Archive (or its No response list) is empty, or nothing waits.
-func inboxEmptyText(filtered: Bool, done: Bool, archiveFilter: InboxArchiveFilter) -> String {
+func inboxEmptyText(filtered: Bool, done: Bool, archiveFilter: InboxArchiveFilter, project: String? = nil) -> String {
     if filtered { return String(localized: "Nothing matches the filter", bundle: AppBuild.resources) }
+    if let project {
+        let text = inboxEmptyText(filtered: false, done: done, archiveFilter: archiveFilter)
+        return "\(project) · \(text)"
+    }
     if !done { return String(localized: "Nothing waiting", bundle: AppBuild.resources) }
     switch archiveFilter {
     case .all: return String(localized: "No conversations in Archive", bundle: AppBuild.resources)
