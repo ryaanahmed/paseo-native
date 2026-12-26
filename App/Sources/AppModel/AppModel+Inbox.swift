@@ -226,7 +226,9 @@ extension AppModel {
         let from: String? = if case .conversation(let id) = selection { id } else { nil }
         let next = from.flatMap { InboxIndex.neighbour(of: $0, in: inboxGroups.index.conversationIds) }.map { "c:" + $0 }
         Task {
-            guard generation == inbox.hostGeneration, inbox.selection == selection, await send(inbox, client) else { return }
+            let sends = inbox.sends
+            guard generation == inbox.hostGeneration, inbox.selection == selection, await send(inbox, client),
+                  generation == inbox.hostGeneration, inbox.sends != sends else { return }
             keyboard.pane = .main
             switch inbox.selection {
             case nil: keyboard.inboxRow = next
@@ -242,8 +244,11 @@ extension AppModel {
         guard case .conversation(let id) = inbox.selection, let client = inboxClient() else { return }
         let next = InboxIndex.neighbour(of: id, in: inboxGroups.index.conversationIds).map { "c:" + $0 }
         let generation = inbox.hostGeneration
+        let origin = inbox.selectionGeneration
         Task {
-            guard generation == inbox.hostGeneration, await inbox.close(client: client) else { return }
+            guard generation == inbox.hostGeneration, origin == inbox.selectionGeneration,
+                  await inbox.close(client: client), generation == inbox.hostGeneration,
+                  origin == inbox.selectionGeneration else { return }
             inbox.showIndex()
             keyboard.pane = .main
             keyboard.inboxRow = next

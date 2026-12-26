@@ -213,7 +213,7 @@ struct MobileInboxConversationView: View {
                 // A send moves the conversation to Archive and returns to the list.
                 Button("Send") {
                     Task {
-                        if await Self.sendReply(model, id: id) { replying = false }
+                        if await Self.sendReply(model, id: id), model.inbox.selection == nil { replying = false }
                     }
                 }
                 .buttonStyle(.borderedProminent)
@@ -463,7 +463,9 @@ struct MobileInboxWriteView: View {
     private func send() {
         guard !model.inbox.busy, let client = model.inboxClient() else { return }
         Task {
-            guard await model.inbox.write(.archiving, client: client) else { return }
+            let sends = model.inbox.sends
+            guard await model.inbox.write(.archiving, client: client),
+                  model.inbox.sends != sends, model.inbox.selection == nil else { return }
             if model.destination != .seats { model.inbox.showDone = false }
             dismiss()
         }

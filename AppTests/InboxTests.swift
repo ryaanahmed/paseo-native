@@ -1175,7 +1175,8 @@ actor FakeInboxPlugin: InboxTransport {
 
 /// Suspend a specific RPC while the other host or poll finishes.
 private actor InboxGate: InboxTransport {
-    private var continuation: CheckedContinuation<JSONValue, Never>?
+    private var continuation: CheckedContinuation<JSONValue, Error>?
+    private(set) var attempts = 0
     private var started: CheckedContinuation<Void, Never>?
     private let method: String
     private let other: JSONValue
@@ -1186,8 +1187,11 @@ private actor InboxGate: InboxTransport {
     }
 
     func invoke(_ method: String, _ input: [String: JSONValue]) async throws -> JSONValue {
-        guard method == self.method else { return other }
-        return await withCheckedContinuation {
+        let request = method == "list" && input["all"]?.boolValue == true ? "history" : method
+        guard request == self.method else { return other }
+        attempts += 1
+        guard attempts == 1 else { throw InboxError.plugin("duplicate call") }
+        return try await withCheckedThrowingContinuation {
             continuation = $0
             started?.resume()
             started = nil
@@ -1200,6 +1204,11 @@ private actor InboxGate: InboxTransport {
 
     func finish(_ output: JSONValue) {
         continuation?.resume(returning: output)
+        continuation = nil
+    }
+
+    func fail() {
+        continuation?.resume(throwing: InboxError.plugin("delivery refused"))
         continuation = nil
     }
 }
@@ -1448,5 +1457,288 @@ actor InboxScopePlugin: InboxTransport {
         #expect(await sending.value == false)
         #expect(inbox.selection == nil)
         #expect(inbox.list.conversations.isEmpty)
+    }
+}
+
+@MainActor @Suite struct InboxWriteRaceTests {
+    private let incoming: JSONValue = [
+        "id": "a", "state": "waiting_on_you", "updatedAt": "2026-12-26T10:00:00Z", "unreadMessageId": "m1",
+        "messages": [["id": "m1", "from": "Engine", "text": "Ready?"]]
+    ]
+    private let sent: JSONValue = [
+        "id": "a", "state": "waiting_on_seat", "updatedAt": "2026-12-26T10:01:00Z",
+        "messages": [["id": "m1", "from": "Engine", "text": "Ready?"],
+                     ["id": "m2", "from": "ryaan", "text": "Yes"]]
+    ]
+    private let later: JSONValue = [
+        "id": "a", "state": "waiting_on_you", "updatedAt": "2026-12-26T10:02:00Z", "unreadMessageId": "m3",
+        "messages": [["id": "m3", "from": "Engine", "text": "Done"]]
+    ]
+    private let other: JSONValue = ["id": "b", "state": "waiting_on_you",
+                                   "messages": [["id": "b1", "from": "App", "text": "Other"]]]
+
+    // List replies carry no messages. Only a detail read can show a later seat reply.
+    private func poll(_ inbox: InboxModel, _ detail: JSONValue) async {
+        var summary = detail.objectValue ?? [:]
+        summary["messages"] = nil
+        let list: JSONValue = ["conversations": [.object(summary)], "seats": [["name": "Engine", "agentId": "engine"]]]
+        let client = InboxClient(transport: FakeInboxPlugin(["list": list]))
+        await inbox.refresh(target: "host", client: client)
+    }
+
+    private func reading(_ detail: JSONValue) async -> InboxModel {
+        let inbox = InboxModelTests.makeInbox()
+        await poll(inbox, detail)
+        await inbox.select("a", client: InboxClient(transport: FakeInboxPlugin(["get": detail])))
+        inbox.drafts.setReply("Yes", for: "a")
+        return inbox
+    }
+
+    @Test func pollingTheSentMessageBeforeAcknowledgementClearsItsDraftOnce() async {
+        let inbox = await reading(incoming)
+        let gate = InboxGate("send")
+        let sending = Task { await inbox.reply(.keeping, client: InboxClient(transport: gate)) }
+        await gate.wait()
+        await poll(inbox, sent)
+        #expect(inbox.list.conversations.first?.state == .waitingOnSeat)
+        inbox.report("earlier failure")
+        await gate.finish(sent)
+        #expect(await sending.value)
+        #expect(await gate.attempts == 1)
+        #expect(inbox.drafts.reply("a").isEmpty)
+        #expect(inbox.open?.messages.last?.id == "m2")
+        #expect(inbox.sends == 1)
+        #expect(inbox.lastError == nil)
+        #expect(inbox.replyFailure == nil)
+    }
+
+    @Test func aPollCanPublishTheAnsweredCardFirst() async {
+        let card: JSONValue = ["id": "a", "state": "waiting_on_you", "kind": "card",
+                               "messages": [["id": "q", "from": "Engine", "options": ["Yes", "No"]]]]
+        let closed: JSONValue = ["id": "a", "state": "closed", "kind": "card", "progress": "Answered"]
+        let inbox = await reading(card)
+        let gate = InboxGate("answer")
+        let answering = Task { await inbox.answer(1, client: InboxClient(transport: gate)) }
+        await gate.wait()
+        await poll(inbox, closed)
+        await gate.finish(closed)
+        #expect(await answering.value)
+        #expect(inbox.drafts.reply("a").isEmpty)
+        #expect(inbox.list.conversations.first?.state == .closed)
+        #expect(inbox.selection == nil)
+        #expect(inbox.sends == 1)
+    }
+
+    @Test func aPollCanPublishTheCloseFirstWithoutSendingTheDraft() async {
+        let inbox = await reading(incoming)
+        let closed: JSONValue = ["id": "a", "state": "closed", "updatedAt": "2026-12-26T10:01:00Z"]
+        let gate = InboxGate("close")
+        let closing = Task { await inbox.close(client: InboxClient(transport: gate)) }
+        await gate.wait()
+        await poll(inbox, closed)
+        await gate.finish(closed)
+        #expect(await closing.value)
+        #expect(inbox.open?.state == .closed)
+        #expect(inbox.drafts.reply("a") == "Yes")
+        #expect(inbox.sends == 0)
+    }
+
+    @Test func theArchiveCallerLeavesTheNewReaderAndHighlightAlone() async {
+        let model = AppModel(testHosts: [])
+        await poll(model.inbox, incoming)
+        await model.inbox.select("a", client: InboxClient(transport: FakeInboxPlugin(["get": incoming])))
+        let gate = InboxGate("close")
+        model.inboxClientForTests = InboxClient(transport: gate)
+        model.archiveInboxConversation()
+        await gate.wait()
+        await model.inbox.select("b", client: InboxClient(transport: FakeInboxPlugin(["get": other])))
+        model.keyboard.inboxRow = "c:b"
+        await gate.finish(["id": "a", "state": "closed", "updatedAt": "2026-12-26T10:01:00Z"])
+        #expect(await InboxConversationTests.until { !model.inbox.busy })
+        #expect(model.inbox.list.conversations.first?.state == .closed)
+        #expect(model.inbox.selection == .conversation("b"))
+        #expect(model.inbox.open?.id == "b")
+        #expect(model.keyboard.inboxRow == "c:b")
+    }
+
+    @Test func readingTheIncomingMessageDuringAReplyDoesNotRejectTheSend() async {
+        let inbox = await reading(incoming)
+        let gate = InboxGate("send")
+        let sending = Task { await inbox.reply(.keeping, client: InboxClient(transport: gate)) }
+        await gate.wait()
+        let plugin = FakeInboxPlugin(["mark_read": ["unreadMessageId": .null]])
+        await inbox.markRead("a", messageId: "m1", client: InboxClient(transport: plugin))
+        #expect(inbox.open?.unreadMessageId == nil)
+        await gate.finish(sent)
+        #expect(await sending.value)
+        #expect(inbox.open?.messages.last?.id == "m2")
+        #expect(inbox.drafts.reply("a").isEmpty)
+    }
+
+    @Test(arguments: [InboxSendKind.archiving, .keeping])
+    func switchingThreadsLeavesTheNewReaderAndDraftAlone(kind: InboxSendKind) async {
+        let inbox = await reading(incoming)
+        let gate = InboxGate("send")
+        let sending = Task { await inbox.reply(kind, client: InboxClient(transport: gate)) }
+        await gate.wait()
+        await inbox.select("b", client: InboxClient(transport: FakeInboxPlugin(["get": other])))
+        inbox.drafts.setReply("Still editing", for: "b")
+        let text = inbox.openText
+        let scroll = inbox.sends
+        await gate.finish(sent)
+        #expect(await sending.value)
+        #expect(inbox.selection == .conversation("b"))
+        #expect(inbox.open?.messages.last?.id == "b1")
+        #expect(inbox.openText == text)
+        #expect(inbox.sends == scroll)
+        #expect(inbox.drafts.reply("b") == "Still editing")
+        #expect(inbox.drafts.reply("a").isEmpty)
+        #expect(inbox.list.conversations.first?.state == .waitingOnSeat)
+        #expect((inbox.kept["a"] != nil) == (kind == .keeping))
+    }
+
+    @Test func leavingTheFormDoesNotReopenItOrTheNewConversation() async {
+        let inbox = InboxModelTests.makeInbox()
+        await poll(inbox, other)
+        inbox.newMessage()
+        inbox.drafts.setNewMessage(InboxNewMessageDraft(seat: "Engine", subject: "Question", text: "Yes"))
+        let gate = InboxGate("send")
+        let writing = Task { await inbox.write(.keeping, client: InboxClient(transport: gate)) }
+        await gate.wait()
+        inbox.showIndex()
+        await gate.finish(sent)
+        #expect(await writing.value)
+        #expect(inbox.drafts.newMessage.isEmpty)
+        #expect(inbox.selection == nil)
+        #expect(inbox.open == nil)
+        #expect(inbox.replyFocusPending == nil)
+        #expect(inbox.kept["a"] != nil)
+    }
+
+    @Test func aLaterSeatMessageWinsOverTheDelayedSendResult() async {
+        let inbox = await reading(incoming)
+        let gate = InboxGate("send", other: later)
+        let sending = Task { await inbox.reply(.keeping, client: InboxClient(transport: gate)) }
+        await gate.wait()
+        await poll(inbox, later)
+        await gate.finish(sent)
+        #expect(await sending.value)
+        #expect(inbox.list.conversations.first?.unreadMessageId == "m3")
+        #expect(inbox.open?.messages.last?.id == "m3")
+        #expect(inbox.kept["a"] == nil)
+        #expect(inbox.drafts.reply("a").isEmpty)
+    }
+
+    @Test func aLaterSeatMessageCanArriveDuringOutgoingMarkdownParsing() async {
+        let parsing = InboxGate("parse")
+        let inbox = InboxModel(drafts: InboxDrafts(defaults: InboxModelTests.freshDefaults()), parse: { messages in
+            if messages.contains(where: { $0.id == "m2" }) { _ = try? await parsing.invoke("parse", [:]) }
+            return inboxMessageText(messages)
+        })
+        await poll(inbox, incoming)
+        await inbox.select("a", client: InboxClient(transport: FakeInboxPlugin(["get": incoming])))
+        inbox.drafts.setReply("Yes", for: "a")
+        let gate = InboxGate("send", other: later)
+        let sending = Task { await inbox.reply(.keeping, client: InboxClient(transport: gate)) }
+        await gate.wait()
+        await gate.finish(sent)
+        await parsing.wait()
+        #expect(inbox.drafts.reply("a").isEmpty)
+        await poll(inbox, later)
+        await parsing.finish([:])
+        #expect(await sending.value)
+        #expect(inbox.open?.messages.last?.id == "m3")
+        #expect(inbox.list.conversations.first?.unreadMessageId == "m3")
+    }
+
+    @Test func aLaterReaderWinsEvenWhenTheListHasNotCaughtUp() async {
+        let inbox = await reading(incoming)
+        let gate = InboxGate("send")
+        let sending = Task { await inbox.reply(.keeping, client: InboxClient(transport: gate)) }
+        await gate.wait()
+        await inbox.select("a", client: InboxClient(transport: FakeInboxPlugin(["get": later])))
+        await gate.finish(sent)
+        #expect(await sending.value)
+        #expect(inbox.list.conversations.first?.unreadMessageId == "m3")
+        #expect(inbox.open?.messages.last?.id == "m3")
+        #expect(inbox.drafts.reply("a").isEmpty)
+    }
+
+    @Test(arguments: [true, false])
+    func aFailureBelongsOnlyToTheSendingThread(stayed: Bool) async {
+        let inbox = await reading(incoming)
+        let gate = InboxGate("send")
+        let sending = Task { await inbox.reply(.archiving, client: InboxClient(transport: gate)) }
+        await gate.wait()
+        await poll(inbox, later)
+        if !stayed { await inbox.select("b", client: InboxClient(transport: FakeInboxPlugin(["get": other]))) }
+        await gate.fail()
+        #expect(await sending.value == false)
+        #expect(inbox.drafts.reply("a") == "Yes")
+        #expect((inbox.lastError?.contains("delivery refused") == true) == stayed)
+        #expect((inbox.replyFailure?.contains("delivery refused") == true) == stayed)
+    }
+
+    @Test func cancellationCannotUndoAnAcknowledgedReply() async {
+        let inbox = await reading(incoming)
+        let gate = InboxGate("send")
+        let sending = Task { await inbox.reply(.keeping, client: InboxClient(transport: gate)) }
+        await gate.wait()
+        sending.cancel()
+        await gate.finish(sent)
+        #expect(await sending.value)
+        #expect(inbox.drafts.reply("a").isEmpty)
+        #expect(inbox.open?.messages.last?.id == "m2")
+    }
+
+    @Test func changingAnotherRowKeepsPendingHistoryAndDetail() async {
+        let inbox = InboxModelTests.makeInbox()
+        inbox.showDone = true
+        let history = InboxGate("history", other: ["conversations": .array([incoming])])
+        await inbox.refresh(target: "host", client: InboxClient(transport: history))
+        await history.wait()
+        let detail = InboxGate("get")
+        let opening = Task { await inbox.select("a", client: InboxClient(transport: detail)) }
+        await detail.wait()
+
+        // The poll adds b while a and older history are in flight.
+        let plugin = FakeInboxPlugin(["list": ["conversations": .array([incoming, other])]])
+        let client = InboxClient(transport: plugin)
+        await inbox.refresh(target: "host", client: client)
+        await detail.finish(incoming)
+        await opening.value
+        #expect(inbox.open?.messages.last?.id == "m1")
+        await history.finish(["conversations": [["id": "old", "state": "closed"]]])
+        await inbox.waitForHistory()
+        await inbox.refresh(target: "host", client: client)
+        #expect(inbox.archive.conversations.map(\.id) == ["a", "b", "old"])
+        #expect(await plugin.calls.map(\.method) == ["list", "list"])
+    }
+
+    @Test func changingAnotherRowKeepsThePendingReceipt() async {
+        let inbox = await reading(incoming)
+        let gate = InboxGate("mark_read")
+        let receipt = Task { await inbox.markRead("a", messageId: "m1", client: InboxClient(transport: gate)) }
+        await gate.wait()
+        var summary = incoming.objectValue ?? [:]
+        summary["messages"] = nil
+        let plugin = FakeInboxPlugin(["list": ["conversations": .array([other, .object(summary)])]])
+        await inbox.refresh(target: "host", client: InboxClient(transport: plugin))
+        await gate.finish(["unreadMessageId": .null])
+        await receipt.value
+        #expect(inbox.open?.unreadMessageId == nil)
+        #expect(inbox.list.conversations.last?.unreadMessageId == nil)
+    }
+
+    @Test func disconnectLeavesTheSendOutcomeUnknown() async {
+        let inbox = await reading(incoming)
+        let gate = InboxGate("send")
+        let sending = Task { await inbox.reply(.archiving, client: InboxClient(transport: gate)) }
+        await gate.wait()
+        inbox.disconnected()
+        await gate.finish(sent)
+        #expect(await sending.value == false)
+        #expect(inbox.drafts.reply("a") == "Yes")
+        #expect(inbox.list.conversations.first?.state == .waitingOnYou)
     }
 }

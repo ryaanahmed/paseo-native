@@ -462,6 +462,7 @@ final class InboxModel {
     var selection: InboxSelection? {
         didSet {
             if oldValue != selection {
+                selectionGeneration += 1
                 detailGeneration += 1
                 compared = nil
                 retryDetail = false
@@ -574,8 +575,7 @@ final class InboxModel {
     // A successful background poll must not hide an unsent reply.
     private(set) var replyFailure: String?
     private(set) var busy = false
-    /// Counts the sends the plugin took (replies, answers, new messages), so the open conversation scrolls to his
-    /// message once per send, whichever key or button sent it.
+    /// Only a send completed in its original reader or form asks for scrolling and keyboard focus.
     private(set) var sends = 0
     /// The kind of the last send counted in `sends`: after an archiving send the keyboard returns to nav mode, after
     /// a keeping send it stays in the reply box.
@@ -601,6 +601,7 @@ final class InboxModel {
     @ObservationIgnored private(set) var hostGeneration = 0
     @ObservationIgnored private var displayGeneration = 0
     @ObservationIgnored private var edited = false
+    @ObservationIgnored private(set) var selectionGeneration = 0
     @ObservationIgnored private var detailGeneration = 0
     @ObservationIgnored private var loadingDetail = false
     @ObservationIgnored private var retryDetail = false
@@ -1150,12 +1151,12 @@ final class InboxModel {
         guard let open, selection == .conversation(open.id) else { return false }
         let id = open.id
         let text = drafts.reply(id)
-        guard await send(kind, fromInbox: isInInbox(open), {
+        return await send(kind, fromInbox: isInInbox(open), client: client) {
             let route = try await destination(open, client: client, reactivate: reactivate)
             return try await client.send(id, text: text, delivery: Self.defaultDelivery, expectedRoute: route)
-        }) else { return false }
-        drafts.setReply(Self.draftAfterSending(text, from: drafts.reply(id)), for: id)
-        return true
+        } clearDraft: {
+            drafts.setReply(Self.draftAfterSending(text, from: drafts.reply(id)), for: id)
+        }
     }
 
     /// What is left of a reply draft once `sent` went out: what he typed after it while the send was out, else
@@ -1169,11 +1170,11 @@ final class InboxModel {
         guard canWrite else { return false }
         let draft = drafts.newMessage
         let subject = draft.subject.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard await send(kind, fromInbox: true, {
+        return await send(kind, fromInbox: true, client: client) {
             try await client.write(seat: draft.seat, subject: subject, text: draft.text, delivery: Self.defaultDelivery)
-        }) else { return false }
-        drafts.setNewMessage(InboxNewMessageDraft())
-        return true
+        } clearDraft: {
+            if drafts.newMessage == draft { drafts.setNewMessage(InboxNewMessageDraft()) }
+        }
     }
 
     /// Answers the open card with an option, and the reply box as an optional note.
@@ -1189,94 +1190,136 @@ final class InboxModel {
         }
         let draft = drafts.reply(open.id)
         let note = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard await send(.archiving, fromInbox: isInInbox(open), {
+        return await send(.archiving, fromInbox: isInInbox(open), client: client) {
             let route = try await destination(open, client: client, reactivate: reactivate)
             return try await client.answer(open.id, option: option, note: note.isEmpty ? nil : note, delivery: Self.defaultDelivery, expectedRoute: route)
-        }) else { return false }
-        drafts.setReply(Self.draftAfterSending(draft, from: drafts.reply(open.id)), for: open.id)
-        return true
+        } clearDraft: {
+            drafts.setReply(Self.draftAfterSending(draft, from: drafts.reply(open.id)), for: open.id)
+        }
     }
 
     /// Done: closes the open conversation. It is no longer kept in the inbox.
     func close(client: InboxClient) async -> Bool {
         guard let id = open?.id, selection == .conversation(id) else { return false }
-        let host = hostGeneration
-        guard await perform({ try await client.close(id) }) != nil else { return false }
-        kept[id] = nil
-        await updateProjects()
-        return hostGeneration == host
+        let result = await perform(client: client, showResult: true, call: { try await client.close(id) }) { _ in
+            kept[id] = nil
+        }
+        return result != nil
     }
 
-    /// Every send (a reply, a new message, a card answer) goes through here: the call, always with the default
-    /// delivery, then what the send's kind does to its conversation. `fromInbox` says whether the conversation
-    /// showed in the inbox before the send; a new message counts as in the inbox. Returns true when the plugin took
-    /// the message, so the caller clears the draft and nothing is sent twice.
-    private func send(_ kind: InboxSendKind, fromInbox: Bool, _ call: () async throws -> InboxConversation) async -> Bool {
-        let wasWriting = selection == .write
+    private func send(_ kind: InboxSendKind, fromInbox: Bool, client: InboxClient,
+                      call: () async throws -> InboxConversation, clearDraft: () -> Void) async -> Bool {
         guard !busy else { return false }
         let host = hostGeneration
-        let original = selection
+        var origin = selectionGeneration
+        let wasWriting = selection == .write
         replyFailure = nil
-        guard let conversation = await perform(call) else {
-            if hostGeneration == host, !wasWriting, selection == original { replyFailure = lastError }
+        let result = await perform(client: client, showResult: kind == .keeping, call: call) { latest in
+            // Settle the original draft and its filing even if another reader is in front.
+            clearDraft()
+            if kind == .keeping && fromInbox && latest.state == .waitingOnSeat {
+                kept[latest.id] = latest.updatedAt ?? .distantFuture
+            } else {
+                kept[latest.id] = nil
+            }
+
+            // A new thread needs a selection before a more recent summary can load its messages.
+            if wasWriting && kind == .keeping && origin == selectionGeneration {
+                selection = .conversation(latest.id)
+                replyFocusPending = latest.id
+                origin = selectionGeneration
+            }
+        }
+        guard result != nil else {
+            if hostGeneration == host, origin == selectionGeneration, !wasWriting { replyFailure = lastError }
             return false
         }
+
+        // Both readers use sends as a scroll event. Fire it only after the message is ready.
+        guard hostGeneration == host, origin == selectionGeneration else { return true }
         lastSendKind = kind
         sends += 1
-        switch kind {
-        case .archiving:
-            // The reader leaves it for the index. The plugin has already moved it out of the inbox: mail he wrote
-            // waits on its seat, which Archive shows and its No response list keeps until he archives it, and an
-            // answered card is closed. A seat's reply brings it back to the inbox.
-            kept[conversation.id] = nil
-            showIndex()
-        case .keeping:
-            // The reader stays on it. Mail the plugin filed as waiting on its seat stays in the inbox when it was
-            // there; one opened from Archive stays in Archive.
-            if fromInbox && conversation.state == .waitingOnSeat {
-                // Without a time from the plugin no seat message can be told to come after the send, so only
-                // archiving, a Return send or a close ends the keep.
-                kept[conversation.id] = conversation.updatedAt ?? .distantFuture
-            }
-            if wasWriting { replyFocusPending = conversation.id }
-        }
-        await updateProjects()
-        return hostGeneration == host
+        if kind == .archiving { showIndex() }
+        return true
     }
 
-    /// Runs one call that returns the changed conversation, shows it, puts it at the top of the list and returns
-    /// it. A failed call returns nil and leaves the selection and the reader as they were.
-    private func perform(_ call: () async throws -> InboxConversation) async -> InboxConversation? {
+    /// A poll can see the committed message before the plugin finishes delivering it.
+    /// Settle the write on its host before any display work can suspend.
+    private func perform(client: InboxClient, showResult: Bool, call: () async throws -> InboxConversation,
+                         accepted: (InboxConversation) -> Void) async -> InboxConversation? {
         guard !busy else { return nil }
         let host = hostGeneration
-        let original = selection
-        let before = open
-        let summary = before.flatMap { byID[$0.id] }
-        let generation = detailGeneration
-        func current() -> Bool {
-            hostGeneration == host && selection == original && detailGeneration == generation && !Task.isCancelled
-                && before.flatMap({ byID[$0.id] }) == summary
-        }
+        let origin = selectionGeneration
         busy = true
         defer { if host == hostGeneration { busy = false } }
+
+        let response: InboxConversation
         do {
-            let conversation = try await call()
-            guard current(), open == before else { return nil }
-            guard await show(conversation, whileCurrent: { current() && self.open == before }), current() else { return nil }
-            invalidateReads()
-            selection = .conversation(conversation.id)
-            detailGeneration += 1
-            retryDetail = false
-            loadingDetail = false
-            compared = conversation
-            upsert(conversation)
-            lastError = nil
-            return conversation
+            response = try await call()
         } catch {
-            guard current() else { return nil }
-            lastError = "\(error)"
+            if host == hostGeneration, origin == selectionGeneration { lastError = "\(error)" }
             return nil
         }
+        guard host == hostGeneration else { return nil }
+        invalidateReads()
+        lastError = nil
+
+        // Prefer a later detail or summary. A later listed row already has the right position.
+        let id = response.id
+        var latest = response
+        if let open, open.id == id, Self.isLater(open, than: latest) { latest = open }
+        if let listed = byID[id], Self.isLater(listed, than: latest) {
+            latest = listed
+        } else {
+            upsert(latest)
+        }
+        let stillHere = origin == selectionGeneration
+        accepted(latest)
+
+        // Supersede an older get only for the thread we are about to show.
+        let refreshReader = showResult && stillHere && selection == .conversation(id)
+        if refreshReader {
+            detailGeneration += 1
+            loadingDetail = false
+            retryDetail = false
+        }
+        let detail = detailGeneration
+        await updateProjects()
+        guard refreshReader, hostGeneration == host, detailGeneration == detail else { return response }
+
+        // A summary has no messages. Read its detail once if it overtook the write.
+        let reader = open?.id == id ? open : nil
+        if let listed = byID[id], Self.isLater(listed, than: response) {
+            if let reader, (reader.updatedAt ?? .distantPast) >= (listed.updatedAt ?? .distantPast) {
+                compared = listed
+            } else {
+                await loadDetail(id, client: client)
+            }
+            return response
+        }
+        if let reader, Self.isLater(reader, than: response) {
+            compared = byID[id]
+            return response
+        }
+
+        let shown = await show(response) {
+            guard self.hostGeneration == host, self.detailGeneration == detail else { return false }
+            if let listed = self.byID[id], Self.isLater(listed, than: response) { return false }
+            return true
+        }
+        guard host == hostGeneration, detail == detailGeneration else { return response }
+        if shown {
+            compared = response
+        } else {
+            // Mail can arrive while the outgoing Markdown is being parsed.
+            await loadDetail(id, client: client)
+        }
+        return response
+    }
+
+    private static func isLater(_ candidate: InboxConversation, than other: InboxConversation) -> Bool {
+        guard let time = candidate.updatedAt, let previous = other.updatedAt else { return false }
+        return time > previous
     }
 
     private func upsert(_ conversation: InboxConversation) {
