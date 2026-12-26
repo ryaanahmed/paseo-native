@@ -160,6 +160,7 @@ public struct InboxConversation: Sendable, Identifiable, Equatable {
     public let messages: [InboxMessage]
 
     private static let progressLabels: [String: String] = [
+        "Withdrawn": String(localized: "Withdrawn", bundle: .module),
         "Answered": String(localized: "Answered", bundle: .module),
         "Landed · planned": String(localized: "Landed · planned", bundle: .module),
         "Landed · no change needed": String(localized: "Landed · no change needed", bundle: .module),
@@ -168,7 +169,8 @@ public struct InboxConversation: Sendable, Identifiable, Equatable {
 
     private static let coFounderRecipient = "hanley"
 
-    public var isForCoFounderOnly: Bool { to == Self.coFounderRecipient }
+    /// A plain reply can reopen a withdrawn thread without asking John again.
+    public let isForCoFounderOnly: Bool
     public var isWaitingOnOwner: Bool { state == .waitingOnYou && !isForCoFounderOnly }
 
     public init?(_ v: JSONValue) {
@@ -178,6 +180,7 @@ public struct InboxConversation: Sendable, Identifiable, Equatable {
         self.state = state
         let recipient = v["to"]?.stringValue ?? SAInbox.ownerSender
         to = recipient
+        isForCoFounderOnly = recipient == Self.coFounderRecipient && v["progress"]?.stringValue != "Withdrawn"
         // Older plugins only report the inbox state and recipient.
         needsAnswer = v["needsAnswer"]?.boolValue ?? (state == .waitingOnYou && recipient != Self.coFounderRecipient)
         unreadMessageId = v["unreadMessageId"]?.stringValue

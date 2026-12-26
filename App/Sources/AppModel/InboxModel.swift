@@ -792,7 +792,8 @@ final class InboxModel {
         let listed = list.conversations.first { $0.id == id }
         let missingMessage = listed?.unreadMessageId != nil && listed?.unreadMessageId != open?.messages.last?.id
         guard open?.id != id || listed?.updatedAt != open?.updatedAt || listed?.state != open?.state
-                || listed?.replyRoute != open?.replyRoute || listed?.to != open?.to || missingMessage else {
+                || listed?.replyRoute != open?.replyRoute || listed?.to != open?.to
+                || listed?.isForCoFounderOnly != open?.isForCoFounderOnly || missingMessage else {
             if open?.progressLabel != listed?.progressLabel { open?.progressLabel = listed?.progressLabel }
             if open?.unreadMessageId != listed?.unreadMessageId { open?.unreadMessageId = listed?.unreadMessageId }
             return

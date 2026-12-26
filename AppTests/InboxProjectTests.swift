@@ -60,6 +60,32 @@ import Testing
         #expect(inbox.project == nil)
     }
 
+    @Test func withdrawnQuestionStaysOutOfJohnsListsAfterAReply() async throws {
+        let response: JSONValue = [
+            "seats": [["name": "Engine"]],
+            "conversations": [
+                ["id":"closed", "kind":"card", "seat":"Engine", "to":"hanley", "state":"closed",
+                 "needsAnswer":false, "progress":"Withdrawn"],
+                ["id":"reply", "kind":"card", "seat":"Engine", "to":"hanley", "state":"waiting_on_you",
+                 "needsAnswer":false, "progress":"Withdrawn"]
+            ]
+        ]
+        let model = await InboxNavigationTests.model(FakeInboxPlugin(["list": response]))
+        let threads = model.inbox.list.conversations
+        let label = try #require(threads.first?.progressLabel)
+        #expect(["Withdrawn", "已撤回"].contains(label))
+        #expect(model.inbox.waitingCount == 0)
+        #expect(model.makeInboxGroups().index.withCoFounder.isEmpty)
+        #expect(model.makeInboxGroups().index.conversationIds == ["reply"])
+        let workshop = model.seats.workshop
+        workshop.update(page: model.makeSeatsPage(), state: nil, conversations: threads)
+        workshop.select("Engine")
+        #expect(workshop.detail?.withJohn.isEmpty == true)
+        #expect(workshop.detail?.history.map(\.id) == ["closed"])
+        #expect(workshop.detail?.followUps.map(\.id) == ["reply"])
+        #expect(workshop.projects.first?.waiting == false)
+    }
+
     @Test func permissionsFollowTheSeat() async throws {
         let (model, host) = try await fixture()
         let prompts: JSONValue = [["id":"p", "kind":"tool", "title":"Allow"]]
