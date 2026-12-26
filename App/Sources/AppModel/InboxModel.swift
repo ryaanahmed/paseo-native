@@ -507,6 +507,38 @@ final class InboxModel {
         publish(result)
     }
 
+    #if os(macOS)
+    /// Search and Archive put all matches in waiting. Keep the complete order for navigation.
+    private static let pageSize = 240
+    private(set) var pageStart = 0
+    private var windowed = false
+
+    func presentIndex(_ index: InboxIndex, highlighted: String?) {
+        windowed = wantsHistory
+        revealRow(highlighted, in: index)
+    }
+
+    func visibleRows(_ index: InboxIndex) -> ArraySlice<InboxIndexRow> {
+        let rows = index.waiting
+        guard windowed else { return rows[...] }
+        return rows.dropFirst(pageStart).prefix(Self.pageSize)
+    }
+
+    func pageTarget(_ index: InboxIndex, older: Bool) -> String? {
+        let offset = pageStart + (older ? Self.pageSize : -Self.pageSize)
+        guard windowed, index.waiting.indices.contains(offset) else { return nil }
+        return index.waiting[offset].id
+    }
+
+    @discardableResult func revealRow(_ id: String?, in index: InboxIndex) -> Bool {
+        let offset = windowed ? (index.waiting.firstIndex { $0.id == id } ?? 0) : 0
+        let start = offset / Self.pageSize * Self.pageSize
+        guard start != pageStart else { return false }
+        pageStart = start
+        return true
+    }
+    #endif
+
     var showDone = false {
         didSet { if showDone != oldValue { renewHistory() } }
     }

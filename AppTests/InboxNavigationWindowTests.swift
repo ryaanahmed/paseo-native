@@ -138,6 +138,73 @@ import Testing
         return (model, monitor, window, view)
     }
 
+    @Test func archiveAndSearchMountOnePageAndQuietPollsLeaveItAlone() async throws {
+        let rows: [JSONValue] = (0..<1026).map { number in
+            ["id": .string("thread-\(number)"), "subject": .string("Needle \(number)"), "state": "closed"]
+        }
+        let plugin = InboxScopePlugin(
+            recent: ["kind": "full", "token": "a", "conversations": .array(Array(rows.prefix(100))), "seats": []],
+            history: ["kind": "full", "token": "h", "conversations": .array(rows), "seats": []])
+        InboxColumnProbe.recording = true
+        let (model, monitor, window, view) = await Self.inbox(plugin)
+        defer {
+            window.contentView = nil
+            InboxColumnProbe.recording = false
+            InboxColumnProbe.frames.removeAll()
+        }
+        let client = try #require(model.inboxClient())
+        model.showInboxList(archive: true)
+        await plugin.setRecent(["kind": "unchanged", "token": "a"])
+        await model.inbox.refresh(target: "winbox", client: client)
+        await model.inbox.waitForHistory()
+        await plugin.setHistory(["kind": "unchanged", "token": "h"])
+        await model.inbox.refresh(target: "winbox", client: client)
+        await model.inbox.waitForHistory()
+        try #require(await InboxKeyboardTests.until { model.inboxGroups.index.waiting.count == 1026 })
+        #expect(model.inbox.visibleRows(model.inboxGroups.index).count == 240)
+        #expect(model.inbox.pageTarget(model.inboxGroups.index, older: true) == "c:thread-240")
+
+        model.keyboard.inboxRow = "c:thread-239"
+        await InboxKeyboardTests.settle()
+        await Self.press(monitor, window, "j", keyCode: 38)
+        try #require(await InboxKeyboardTests.until {
+            view.layoutSubtreeIfNeeded()
+            return model.inbox.pageStart == 240 && InboxColumnProbe.frames[.indexRow("c:thread-240")] != nil
+        })
+        await Self.press(monitor, window, "k", keyCode: 40)
+        #expect(model.inbox.pageStart == 0)
+        #expect(model.keyboard.inboxRow == "c:thread-239")
+
+        // Search still walks the entire Archive when the inbox is selected.
+        model.showInboxList(archive: false)
+        model.inbox.filter = "Needle"
+        try #require(await InboxKeyboardTests.until {
+            model.inboxGroups.index.waiting.last?.searchLocation == .archive
+                && model.inboxGroups.index.waiting.count == 1026
+        })
+        model.keyboard.inboxRow = "c:thread-1025"
+        try #require(await InboxKeyboardTests.until { model.inbox.pageStart == 960 })
+        #expect(model.inbox.visibleRows(model.inboxGroups.index).count == 66)
+        #expect(model.inbox.pageTarget(model.inboxGroups.index, older: true) == nil)
+        #expect(model.inbox.pageTarget(model.inboxGroups.index, older: false) == "c:thread-720")
+
+        nonisolated(unsafe) var changed = false
+        withObservationTracking {
+            _ = model.inbox.list
+            _ = model.inbox.archive
+            _ = model.inbox.projects
+            _ = model.inboxGroups
+            _ = model.inbox.pageStart
+        } onChange: { changed = true }
+        await model.inbox.refresh(target: "winbox", client: client)
+        await model.inbox.waitForHistory()
+        await InboxKeyboardTests.settle()
+        #expect(!changed)
+        model.inbox.filter = "Needle 1025"
+        #expect(await InboxKeyboardTests.until { model.inboxGroups.index.ids == ["c:thread-1025"] })
+        #expect(model.inbox.pageStart == 0)
+    }
+
     @Test func theInboxAndArchiveButtonsMarkAndShowTheirLists() async throws {
         InboxListButtonProbe.recording = true
         let (model, monitor, window, _) = await Self.inbox(InboxNavigationTests.plugin())

@@ -129,10 +129,14 @@ extension AppModel {
             search?.cancel()
             let host = self.inbox.hostGeneration
             let filter = self.inbox.filter
+            let done = self.inbox.showDone
             search = Task {
                 let work = Task.detached(priority: .userInitiated) { derive() }
                 let groups = await withTaskCancellationHandler { await work.value } onCancel: { work.cancel() }
-                guard !Task.isCancelled, self.inbox.filter == filter, self.inbox.hostGeneration == host else { return }
+                guard !Task.isCancelled, self.inbox.filter == filter, self.inbox.showDone == done, self.inbox.hostGeneration == host else { return }
+                #if os(macOS)
+                self.inbox.presentIndex(groups.index, highlighted: self.keyboard.inboxRow)
+                #endif
                 self.inboxGroups = groups
             }
         }

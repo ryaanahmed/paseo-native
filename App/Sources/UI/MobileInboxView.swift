@@ -47,7 +47,8 @@ struct MobileInboxView: View {
                 .labelsHidden()
                 .disabled(!inbox.filter.isEmpty)
             }
-            if inbox.showDone || !inbox.filter.isEmpty {
+            if inbox.wantsHistory {
+                if let note = inbox.historyNote { Text(note).font(.footnote).foregroundStyle(.secondary) }
                 rows(index.waiting)
             } else if !index.waiting.isEmpty {
                 Section("Waiting on you") {

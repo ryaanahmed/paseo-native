@@ -195,6 +195,18 @@ private struct InboxFileTabChip: View {
 
 // MARK: Index
 
+/// A date change only redraws this line, never the rows below it.
+private struct InboxHistoryNote: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        if let note = model.inbox.historyNote {
+            Text(note).font(.ui(size: 12)).foregroundStyle(Theme.muted)
+                .padding(.bottom, 6).modifier(InboxColumn())
+        }
+    }
+}
+
 /// The inbox shows what waits on the owner, then the dimmed co-founder section. Archive shows the closed
 /// conversations and those waiting on a seat, all of them or only mail without a response.
 private struct InboxIndexView: View {
@@ -218,14 +230,21 @@ private struct InboxIndexView: View {
             }
             .padding(.vertical, 10)
             .modifier(InboxColumn())
+            if model.inbox.wantsHistory { InboxHistoryNote() }
             PaneDivider(.horizontal)
 
             ScrollViewReader { proxy in
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 0) {
-                        ForEach(index.waiting) { row in
+                        if let newer = model.inbox.pageTarget(index, older: false) {
+                            Button("Show newer") { goToPage(newer) }.modifier(InboxColumn())
+                        }
+                        ForEach(model.inbox.visibleRows(index)) { row in
                             InboxIndexRowView(row: row, dimmed: false,
                                               draft: row.conversationId.map { drafts.contains($0) } ?? false)
+                        }
+                        if let older = model.inbox.pageTarget(index, older: true) {
+                            Button("Show older") { goToPage(older) }.modifier(InboxColumn())
                         }
                         if !index.withCoFounder.isEmpty {
                             if !index.waiting.isEmpty {
@@ -248,7 +267,15 @@ private struct InboxIndexView: View {
                     }
                     .padding(.vertical, 6)
                 }
-                .background { NavListFollower(list: .inbox, proxy: proxy) }
+                .task(id: model.keyboard.highlighted(.inbox, page: model.navMainPage)) {
+                    guard let id = model.keyboard.highlighted(.inbox, page: model.navMainPage) else { return }
+                    if model.inbox.revealRow(id, in: model.inboxGroups.index) {
+                        // Give the new page one pass to mount before addressing its row.
+                        do { try await Task.sleep(for: .milliseconds(16)) } catch { return }
+                    }
+                    guard !Task.isCancelled else { return }
+                    proxy.scrollTo(KeyboardNavigation.scrollID(.inbox, id))
+                }
             }
             if let error = model.inbox.lastError {
                 Text(error).font(.ui(size: 11)).foregroundStyle(Theme.destructive).lineLimit(2)
@@ -260,6 +287,11 @@ private struct InboxIndexView: View {
         .onReceive(NotificationCenter.default.publisher(for: .dismissInboxFilter)) { notification in
             if notification.object as? AppModel === model { filterFocused = false }
         }
+    }
+
+    private func goToPage(_ id: String) {
+        model.keyboard.pane = .main
+        model.keyboard.inboxRow = id
     }
 
     private func lists(done: Bool) -> some View {
