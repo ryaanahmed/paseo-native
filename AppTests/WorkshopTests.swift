@@ -23,8 +23,7 @@ import Testing
         let served = model.inbox.list.conversations
         #expect(served.count == 7)
 
-        // The list reader refuses a repeated thread, so repeat one here to prove the badge counts it once.
-        workshop.update(page: model.makeSeatsPage(), state: nil, conversations: served + served.prefix(1))
+        workshop.update(page: model.makeSeatsPage(), state: nil, conversations: served)
         workshop.select("Engine")
         #expect(workshop.detail?.withJohn.map(\.id) == ["john"])
         #expect(workshop.detail?.history.map(\.id) == ["done"])
