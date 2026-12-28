@@ -10,7 +10,6 @@ import Testing
             "conversations": [
                 ["id": "both", "seat": "Engine", "state": "waiting_on_you", "to": "both",
                  "subject": "Choose", "snippet": "Release today?"],
-                ["id": "both", "seat": "Engine", "state": "waiting_on_you"],
                 ["id": "mine", "seat": "Engine", "state": "waiting_on_you"],
                 ["id": "other", "seat": "Unlisted", "state": "waiting_on_you"],
                 ["id": "john", "seat": "Engine", "state": "waiting_on_you", "to": "hanley"],
@@ -21,7 +20,11 @@ import Testing
         ]
         let model = await InboxNavigationTests.model(FakeInboxPlugin(["list": response]))
         let workshop = model.seats.workshop
-        workshop.update(page: model.makeSeatsPage(), state: nil, conversations: model.inbox.list.conversations)
+        let served = model.inbox.list.conversations
+        #expect(served.count == 7)
+
+        // The list reader refuses a repeated thread, so repeat one here to prove the badge counts it once.
+        workshop.update(page: model.makeSeatsPage(), state: nil, conversations: served + served.prefix(1))
         workshop.select("Engine")
         #expect(workshop.detail?.withJohn.map(\.id) == ["john"])
         #expect(workshop.detail?.history.map(\.id) == ["done"])
