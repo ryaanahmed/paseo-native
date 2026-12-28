@@ -35,7 +35,7 @@ import Testing
     }
 
     @Test func menuAndLists() async throws {
-        let (model, host) = try await fixture()
+        let (model, _) = try await fixture()
         let inbox = model.inbox
         let entries = inbox.projects
         #expect(inbox.project == nil)
@@ -56,6 +56,13 @@ import Testing
         #expect(model.makeInboxGroups().index.conversationIds == ["other", "sent2"])
         await inbox.select("other", client: nil)
         #expect(inbox.project == .assignment("z"))
+    }
+
+    // Showing the list also starts a poll, which can overtake a read made here. This model shows no list.
+    @Test func aProjectMissingFromTheNextReadIsCleared() async throws {
+        let (model, host) = try await fixture()
+        let inbox = model.inbox
+        inbox.project = .assignment("z")
         await inbox.refresh(target: host.id, client: InboxClient(transport: InboxFirstLaunchTests.listPlugin()))
         #expect(inbox.project == nil)
     }
