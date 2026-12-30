@@ -68,6 +68,9 @@ private struct NewDiscussionSheet: View {
                     } else {
                         Text("The current Karigar will receive this request in the Inbox.")
                     }
+                } else {
+                    TextField("Subject", text: $discussion.subject)
+                        .disabled(discussion.creating)
                 }
                 if discussion.loading {
                     ProgressView()
@@ -117,7 +120,7 @@ private struct NewDiscussionSheet: View {
             }
         }
         #if os(macOS)
-        .frame(width: 490, height: discussion.target == nil && discussion.source == nil ? 350 : 460)
+        .frame(width: 490, height: discussion.target == nil && discussion.source == nil ? 410 : 460)
         #endif
         .interactiveDismissDisabled(discussion.creating)
         .task(id: reload) { await discussion.load(app) }

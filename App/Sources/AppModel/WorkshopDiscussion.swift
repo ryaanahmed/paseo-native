@@ -65,7 +65,8 @@ struct WorkshopModelChoice: Equatable {
         return ComposerMenuOptions.defaultMode(entry)
     }
 
-    func matches(_ agent: Agent, in workspace: Workspace, mode: String?) -> Bool {
+    func matches(_ agent: Agent, in workspace: Workspace, mode: String?, name: String) -> Bool {
+        guard workspace.title == name, agent.title == name else { return false }
         if let mode, agent.currentModeId != mode { return false }
         guard !agent.id.isEmpty, agent.parentAgentId == nil, !agent.isBackground, agent.archivedAt == nil,
               agent.workspaceId == workspace.id, agent.cwd == workspace.directory,
@@ -76,6 +77,12 @@ struct WorkshopModelChoice: Equatable {
 }
 
 enum WorkshopDiscussion {
+    static func name(_ input: String) -> String? {
+        let name = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard (1...200).contains(name.utf16.count), !WorkerNaming.isWorkerTitle(name) else { return nil }
+        return name
+    }
+
     struct Root: Equatable {
         let projectId: String
         let directory: String

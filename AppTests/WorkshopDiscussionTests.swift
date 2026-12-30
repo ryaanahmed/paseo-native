@@ -92,7 +92,7 @@ struct WorkshopDiscussionTests {
         #expect(choice.missing(in: entries) == nil)
     }
 
-    private let root = Workspace(["id": "root", "projectId": "sa", "workspaceKind": "local_checkout",
+    private let root = Workspace(["id": "root", "title": "Plan", "projectId": "sa", "workspaceKind": "local_checkout",
                                   "projectRootPath": "/dev/strengtharchitect"])!
 
     @Test func onlyTheUnambiguousForegroundProjectRootCanOwnAPlan() {
@@ -129,24 +129,38 @@ struct WorkshopDiscussionTests {
         #expect(WorkshopDiscussion.workspace(in: chats, seatProjects: ["sa"]) == nil)
     }
 
+    @MainActor @Test func discussionSubjectUsesTheDaemonTitleLimit() {
+        let discussion = WorkshopDiscussionModel()
+        for invalid in ["", "  \n", " sa-worker:test", "bl-worker:test", String(repeating: "😀", count: 101)] {
+            discussion.subject = invalid
+            #expect(discussion.name == nil)
+        }
+        discussion.subject = "  Accessory pool design\n"
+        #expect(discussion.name == "Accessory pool design")
+        let limit = String(repeating: "😀", count: 100)
+        #expect(WorkshopDiscussion.name(limit) == limit)
+    }
+
     @Test func aCreatedSessionMustBeTopLevelAndHonorTheRequestedSettings() {
         let choice = WorkshopModelChoice.initial
         let fields: [String: JSONValue] = [
-            "id": "new", "provider": "claude", "model": "claude-fable-5-2", "thinkingOptionId": "high",
+            "id": "new", "title": "Plan", "provider": "claude", "model": "claude-fable-5-2", "thinkingOptionId": "high",
             "workspaceId": "root", "cwd": "/dev/strengtharchitect", "currentModeId": "bypassPermissions"
         ]
         let mode = choice.launchMode(in: [["provider": "claude", "modes": [["id":"auto"], ["id":"bypassPermissions"]]]])
         #expect(mode == "bypassPermissions")
         #expect(choice.launchMode(in: entries) == nil)
-        #expect(choice.matches(Agent(.object(fields))!, in: root, mode: mode))
+        #expect(choice.matches(Agent(.object(fields))!, in: root, mode: mode, name: "Plan"))
+        let renamed = Workspace(["id": "root", "title": "Other", "projectRootPath": "/dev/strengtharchitect"])!
+        #expect(!choice.matches(Agent(.object(fields))!, in: renamed, mode: mode, name: "Plan"))
         let changes: [String: JSONValue] = [
-            "currentModeId": "auto", "labels": ["paseo.parent-agent-id": "parent"], "background": true, "workspaceId": "lane",
+            "title": "Other", "currentModeId": "auto", "labels": ["paseo.parent-agent-id": "parent"], "background": true, "workspaceId": "lane",
             "cwd": "/other", "model": "other", "provider": "custom", "effectiveThinkingOptionId": "low"
         ]
         for (key, value) in changes {
             var changed = fields
             changed[key] = value
-            #expect(!choice.matches(Agent(.object(changed))!, in: root, mode: mode))
+            #expect(!choice.matches(Agent(.object(changed))!, in: root, mode: mode, name: "Plan"))
         }
     }
 }

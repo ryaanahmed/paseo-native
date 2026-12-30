@@ -122,9 +122,12 @@ final class WorkshopDiscussionModel {
         error = nil
     }
 
+    var subject = ""
+    var name: String? { WorkshopDiscussion.name(start?.name ?? source?.title ?? subject) }
+
     var canOpen: Bool {
         guard !loading, !creating, !deliveryUncertain, !submitted, host != nil, missing == nil else { return false }
-        guard let target, start == nil else { return true }
+        guard let target, start == nil else { return name != nil }
         guard target.assignmentState == "active" || (target.assignmentId == nil && target.seat == "Ustad") else { return false }
         return target.provider != choice.provider || target.model != choice.model || target.thinking != choice.thinking
     }
@@ -193,6 +196,7 @@ final class WorkshopDiscussionModel {
                 return try await requestChange(app, target, host)
             }
             defer { if let start { app.seats.workshop.release(start) } }
+            guard let name else { return false }
             // Never retry a launch from this sheet after an ambiguous response.
             var request = openingRequest
             if forInbox, let start {
@@ -205,18 +209,18 @@ final class WorkshopDiscussionModel {
             if request != nil { deliveryUncertain = true }
             // Give the discussion its own chat without sending anything until the daemon confirms the settings.
             var config: [String: JSONValue] = ["provider": .string(choice.provider), "model": .string(choice.model),
-                                               "cwd": .string(workspace.directory)]
+                                               "cwd": .string(workspace.directory), "title": .string(name)]
             let mode = choice.launchMode(in: host.providers)
             if let mode { config["modeId"] = .string(mode) }
             if let thinking = choice.thinking { config["thinkingOptionId"] = .string(thinking) }
-            let (workspaceId, agentId) = try await host.createWorkspace(source: workspace.source, title: start?.name, agentConfig: config)
+            let (workspaceId, agentId) = try await host.createWorkspace(source: workspace.source, title: name, agentConfig: config)
             guard !Task.isCancelled else { return false }
             guard let id = agentId else {
                 throw HostStore.ActionError.rejected(String(localized: "工作区已创建，但会话没有启动", bundle: AppBuild.resources))
             }
             guard host === app.inboxHost, let workspaceId, let created = host.workspaces[workspaceId],
                   WorkshopDiscussion.Root(created) == workspace,
-                  let agent = host.agent(id), choice.matches(agent, in: created, mode: mode) else {
+                  let agent = host.agent(id), choice.matches(agent, in: created, mode: mode, name: name) else {
                 error = String(localized: "Session \(id) was created. Check its host, workspace and model settings before continuing.", bundle: AppBuild.resources)
                 return false
             }
