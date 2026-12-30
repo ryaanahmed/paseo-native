@@ -741,10 +741,22 @@ final class AppModel {
         inbox.hostId == host.id && inbox.previousSeatAgentIds.contains(agent.id)
     }
 
-    private func belongsToKarkhana(_ agent: Agent, on host: HostStore) -> Bool {
+    private func parkedProjectChat(of seat: InboxSeat, on host: HostStore) -> String? {
+        guard seat.state == "paused", (seat.agentId ?? "").isEmpty else { return nil }
+        // The registry lists earlier chats oldest first.
+        return seat.previousAgentIds?.last { id in
+            guard !inbox.seatAgentIds.contains(id), let agent = host.agents[id] else { return false }
+            return eligible(agent, on: host) && !WorkerNaming.isMaintenanceTitle(agent.title)
+        }
+    }
+
+    private func belongsToKarkhana(_ agent: Agent, on host: HostStore, parkedProjectChats: Set<AgentRef>? = nil) -> Bool {
         if isCurrentSeatChat(agent, on: host) { return true }
         if isPreviousSeatChat(agent, on: host) {
-            return keptParkedProjectChats?.contains(AgentRef(serverId: host.id, agentId: agent.id)) == true
+            if let chats = parkedProjectChats ?? keptParkedProjectChats {
+                return chats.contains(AgentRef(serverId: host.id, agentId: agent.id))
+            }
+            return inbox.list.seats.contains { parkedProjectChat(of: $0, on: host) == agent.id }
         }
         return hasKarkhanaRoot(agent, on: host)
     }
@@ -770,12 +782,9 @@ final class AppModel {
             let isInboxHost = host.id == inbox.hostId
             var parkedLabels: [String: Set<String>] = [:]
             if isInboxHost {
-                // The registry orders earlier chats oldest first. Pick before applying the sidebar search.
-                for seat in inbox.list.seats where seat.state == "paused" && (seat.agentId ?? "").isEmpty {
-                    guard let id = seat.previousAgentIds?.last(where: { id in
-                        guard !inbox.seatAgentIds.contains(id), let agent = host.agents[id] else { return false }
-                        return eligible(agent, on: host) && !WorkerNaming.isMaintenanceTitle(agent.title)
-                    }) else { continue }
+                // Pick before applying the sidebar search.
+                for seat in inbox.list.seats {
+                    guard let id = parkedProjectChat(of: seat, on: host) else { continue }
                     parkedLabels[id, default: []].insert(seat.name + " · " + paused)
                     result.parkedProjectChats.insert(AgentRef(serverId: host.id, agentId: id))
                 }
@@ -1586,10 +1595,14 @@ final class AppModel {
     func isKarkhanaTab(_ tab: WorkspaceTab, in ws: WorkspaceRef) -> Bool {
         guard case .agent(let id) = tab, let host = host(ws.serverId), let agent = host.agent(id),
               agent.workspaceId == ws.workspaceId else { return false }
+        return isKarkhanaTab(agent, on: host)
+    }
+
+    private func isKarkhanaTab(_ agent: Agent, on host: HostStore, parkedProjectChats: Set<AgentRef>? = nil) -> Bool {
         if sidebarTab == .sessions && isPreviousSeatChat(agent, on: host) && !isCurrentSeatChat(agent, on: host) {
             return false
         }
-        return eligible(agent, on: host) && belongsToKarkhana(agent, on: host)
+        return eligible(agent, on: host) && belongsToKarkhana(agent, on: host, parkedProjectChats: parkedProjectChats)
     }
 
     /// Closing project and discussion tabs leaves the chats live, including their attention state.
@@ -1611,12 +1624,23 @@ final class AppModel {
         guard let host = host(ws.serverId) else { return [] }
         let terminals = host.terminals[ws.workspaceId]
         let focus = focusedChat(ws)
-        let isolated = focus.map { isKarkhanaTab(.agent($0), in: ws) } ?? false
+        // Remembered tabs and discovered chats share one lookup when the sidebar is hidden.
+        let parkedProjectChats: Set<AgentRef>?
+        if sidebarTab == .karkhana, inbox.hostId == host.id, !inbox.previousSeatAgentIds.isEmpty {
+            parkedProjectChats = keptParkedProjectChats ?? Set(inbox.list.seats.lazy.compactMap { seat in
+                self.parkedProjectChat(of: seat, on: host).map { AgentRef(serverId: host.id, agentId: $0) }
+            })
+        } else {
+            parkedProjectChats = nil
+        }
+        let isolated = focus.flatMap { host.agent($0) }.map {
+            isKarkhanaTab($0, on: host, parkedProjectChats: parkedProjectChats)
+        } ?? false
         func showChat(_ id: String) -> Bool {
             guard let agent = host.agents[id], agent.workspaceId == ws.workspaceId else { return false }
             if id == focus { return true }
             return !isolated && agent.archivedAt == nil && !agent.isScheduledRun && !WorkerNaming.isWorkerTitle(agent.title)
-                && !isKarkhanaTab(.agent(id), in: ws)
+                && !isKarkhanaTab(agent, on: host, parkedProjectChats: parkedProjectChats)
         }
         var result = (tabState[key(ws)]?.order ?? []).filter { tab in
             if closingTabs.contains(tab) { return false }
@@ -1971,7 +1995,7 @@ final class AppModel {
     var resolvedSidebarOpen: AgentRef? {
         guard let ref = pendingSidebarOpen, let host = host(ref.serverId), let agent = host.agent(ref.agentId) else { return nil }
         if let id = agent.workspaceId, host.workspaces[id] == nil,
-           !belongsToKarkhana(agent, on: host), !isPreviousSeatChat(agent, on: host) { return nil }
+           !isPreviousSeatChat(agent, on: host), !belongsToKarkhana(agent, on: host) { return nil }
         return ref
     }
 
@@ -1980,10 +2004,7 @@ final class AppModel {
         pendingSidebarOpen = nil
         guard eligible(agent, on: host) else { return }
         navigating {
-            var karkhana = belongsToKarkhana(agent, on: host)
-            if !karkhana && keptParkedProjectChats == nil && isPreviousSeatChat(agent, on: host) {
-                karkhana = partition().parkedProjectChats.contains(ref)
-            }
+            let karkhana = belongsToKarkhana(agent, on: host)
             sidebarTab = karkhana ? .karkhana : .sessions
             search = ""
             if sidebarTab == .sessions {

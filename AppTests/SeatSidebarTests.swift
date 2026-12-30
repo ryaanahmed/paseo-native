@@ -152,6 +152,31 @@ import Testing
         #expect(model.sidebar.groups.last?.agents.map(\.id) == ["project-chat"])
     }
 
+    @Test func aParkedProjectChatStaysIsolatedAndClosesLocallyWithoutTheSidebar() async {
+        let (model, host) = await Self.model()
+        let workspace = WorkspaceRef(serverId: host.id, workspaceId: "shared")
+        host.workspaces[workspace.workspaceId] = Self.workspace(workspace.workspaceId, project: "other", name: "other")
+        host.agents["earlier"] = Self.session("earlier", workspace: workspace.workspaceId, title: "Support route")
+        host.agents["renamed"] = Self.session("renamed", workspace: workspace.workspaceId, title: "Printer repair")
+        await refreshSeats([
+            ["name": "Support route", "state": "paused", "previousAgentIds": ["earlier", "renamed"]]
+        ], in: model, on: host)
+
+        let parked = WorkspaceTab.agent("renamed")
+        let earlier = WorkspaceTab.agent("earlier")
+        let original = host.agents
+        #expect(model.sidebarContent == nil)
+        model.openSeatSession(AgentRef(serverId: host.id, agentId: "renamed"))
+        #expect(model.isKarkhanaTab(parked, in: workspace))
+        #expect(model.tabs(workspace) == [parked])
+
+        model.closeKarkhanaTabs([parked], in: workspace)
+        #expect(model.destination == .seats)
+        #expect(model.closingTabs.isEmpty)
+        #expect(host.agents == original)
+        #expect(model.tabs(workspace) == [earlier])
+    }
+
     @Test func anActiveProjectsCurrentChatWinsAndItsReplacedChatStaysInSessions() async {
         let (model, host) = await Self.model()
         host.agents["replaced"] = Self.session("replaced", workspace: "lane", title: "Previous holder")
