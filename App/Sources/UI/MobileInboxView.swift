@@ -25,11 +25,7 @@ struct MobileInboxView: View {
 
     static func openConversation(_ model: AppModel, id: String) async {
         guard !model.inbox.busy else { return }
-        let client = model.inboxClient()
-        await model.inbox.select(id, client: client)
-        if client == nil {
-            model.inbox.report(String(localized: "Inbox is offline", bundle: AppBuild.resources))
-        }
+        await model.inbox.select(id, client: model.inboxClient())
     }
 }
 
@@ -157,9 +153,9 @@ struct MobileInboxConversationView: View {
                 .navigationTitle(conversation.subject)
                 .toolbar {
                     ToolbarItem(placement: .topBarTrailing) {
-                        if conversation.state != .closed {
+                        if !model.inbox.openIsClosed {
                             Button("Archive", systemImage: "archivebox") { model.archiveInboxConversation() }
-                                .disabled(model.inbox.busy)
+                                .disabled(!model.inbox.canActOnConversation)
                         }
                     }
                 }
@@ -183,15 +179,15 @@ struct MobileInboxConversationView: View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 6) {
                 Text(conversation.seat)
-                if let progress = conversation.progressLabel {
+                if let progress = model.inbox.openProgress {
                     Text(verbatim: "·")
                     Text(verbatim: progress).layoutPriority(1)
-                } else if conversation.state == .closed {
+                } else if model.inbox.openIsClosed {
                     Text(verbatim: "·")
                     Text("closed")
                 }
             }
-            if conversation.isForCoFounderOnly {
+            if conversation.isForCoFounderOnly && !model.inbox.openIsClosed {
                 Text("Asked of John. You can answer it too.")
             }
         }
@@ -203,7 +199,7 @@ struct MobileInboxConversationView: View {
     }
 
     static func sendReply(_ model: AppModel, id: String) async -> Bool {
-        guard !model.inbox.busy, model.inbox.selection == .conversation(id), model.inbox.open?.id == id,
+        guard model.inbox.canActOnConversation, model.inbox.open?.id == id,
               !model.inbox.drafts.reply(id).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
               let client = model.inboxClient() else { return false }
         return await model.inbox.reply(.archiving, client: client, reactivate: model.reactivateInbox)
@@ -221,13 +217,18 @@ private struct MobileInboxComposer: View {
         let _ = InboxBuildProbe.count(\.composer, in: model.inbox)
         #endif
         let unavailable = conversation.replyRoute?.kind == .unavailable
-        let canAnswer = !unavailable && conversation.state != .closed && model.inbox.openQuestion != nil
+        let canAnswer = !unavailable && model.inbox.openQuestion != nil
         return VStack(alignment: .leading, spacing: 6) {
             Divider()
             InboxReplyNotice(route: conversation.replyRoute)
                 .font(.footnote)
                 .fixedSize(horizontal: false, vertical: true)
-            if let error = model.inbox.replyFailure ?? model.inbox.lastError {
+            if let error = model.inbox.detailFailure {
+                HStack {
+                    Text(error).font(.footnote).foregroundStyle(Theme.destructive)
+                    Button("Try Again") { Task { await MobileInboxView.openConversation(model, id: id) } }
+                }
+            } else if let error = model.inbox.replyFailure ?? model.inbox.lastError {
                 Text(error).font(.footnote).foregroundStyle(Theme.destructive)
             }
             HStack(alignment: .bottom) {
@@ -237,12 +238,13 @@ private struct MobileInboxComposer: View {
                     .focused($replying)
                 // A send moves the conversation to Archive and returns to the list.
                 Button("Send") {
+                    guard model.inbox.canActOnConversation else { return }
                     Task {
                         if await MobileInboxConversationView.sendReply(model, id: id), model.inbox.selection == nil { replying = false }
                     }
                 }
                 .buttonStyle(.borderedProminent)
-                .disabled(unavailable || model.inbox.busy || !model.inbox.drafts.conversationsWithDrafts.contains(id))
+                .disabled(unavailable || !model.inbox.canActOnConversation || !model.inbox.drafts.conversationsWithDrafts.contains(id))
             }
             .disabled(model.inbox.busy)
         }
@@ -358,7 +360,7 @@ struct MobileInboxMessageView: View {
 
     var body: some View {
         let inbox = model.inbox
-        let open = inbox.open?.state != .closed && message.id == inbox.openQuestion?.id
+        let open = message.id == inbox.openQuestion?.id
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 6) {
                 Text(message.isFromOwner ? String(localized: "You", bundle: AppBuild.resources) : message.from)
@@ -394,6 +396,7 @@ struct MobileInboxMessageView: View {
             ForEach(message.options, id: \.n) { option in
                 if open {
                     Button {
+                        guard inbox.canActOnConversation else { return }
                         Task { await Self.answer(model, message: message, option: option.n) }
                     } label: {
                         optionLabel(option)
@@ -401,7 +404,7 @@ struct MobileInboxMessageView: View {
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.bordered)
-                    .disabled(inbox.busy || inbox.open?.replyRoute?.kind == .unavailable)
+                    .disabled(!inbox.canActOnConversation || inbox.open?.replyRoute?.kind == .unavailable)
                 } else {
                     optionLabel(option)
                 }
@@ -424,7 +427,7 @@ struct MobileInboxMessageView: View {
     }
 
     static func answer(_ model: AppModel, message: InboxMessage, option: Int) async {
-        guard !model.inbox.busy, model.inbox.open?.state != .closed, model.inbox.openQuestion == message,
+        guard model.inbox.canActOnConversation, model.inbox.openQuestion == message,
               let client = model.inboxClient() else { return }
         _ = await model.inbox.answer(option, client: client, reactivate: model.reactivateInbox)
     }

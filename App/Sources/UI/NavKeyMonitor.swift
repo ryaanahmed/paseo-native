@@ -57,6 +57,12 @@ import SwiftUI
         guard let action = NavKeys.action(press, mode: mode, pane: model.keyboard.pane, main: model.navMainPage) else {
             return event
         }
+        // Leave disabled reader shortcuts to the window, including repeats of a held key.
+        switch action {
+        case .answer, .archive:
+            guard model.inbox.canActOnConversation, !event.isARepeat else { return event }
+        default: break
+        }
         if action == .leaveText { return leaveText(event, in: window, model: model) }
         if case .cyclePane(let direction) = action {
             cyclePane(direction, in: window, model: model)

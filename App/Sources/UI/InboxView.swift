@@ -544,16 +544,16 @@ private struct InboxConversationView: View {
                 HStack(spacing: 6) {
                     Text(conversation.seat)
                     if let status = model.inboxGroups.seatStatuses[conversation.id] { Text(verbatim: "·"); Text(seatStatusText(status)) }
-                    if let progress = conversation.progressLabel {
+                    if let progress = model.inbox.openProgress {
                         Text(verbatim: "·")
                         Text(verbatim: progress).layoutPriority(1)
-                    } else if conversation.state == .closed {
+                    } else if model.inbox.openIsClosed {
                         Text(verbatim: "·")
                         Text("closed")
                     }
                 }
                 .font(.ui(size: 12)).foregroundStyle(Theme.muted)
-                if conversation.isForCoFounderOnly {
+                if conversation.isForCoFounderOnly && !model.inbox.openIsClosed {
                     Text("Asked of John. You can answer it too.")
                         .font(.ui(size: 12)).foregroundStyle(Theme.muted)
                         .modifier(InboxColumnProbe(target: .coFounderReaderNote))
@@ -619,7 +619,7 @@ private struct InboxConversationView: View {
     }
 
     private var deliveryEnabled: Bool {
-        conversation.replyRoute?.kind != .unavailable && !model.inbox.busy
+        conversation.replyRoute?.kind != .unavailable && model.inbox.canActOnConversation
     }
 
     private var canSend: Bool {
@@ -628,7 +628,7 @@ private struct InboxConversationView: View {
 
     private func tabOrder(question: InboxMessage?) -> [InboxFocus] {
         InboxTabOrder.conversation(options: question?.options.map(\.n) ?? [], canAnswer: deliveryEnabled, canSend: canSend,
-                                   canClose: conversation.state != .closed && !model.inbox.busy)
+                                   canClose: !model.inbox.openIsClosed && model.inbox.canActOnConversation)
     }
 
     /// Space on a focused control presses it.
@@ -636,7 +636,9 @@ private struct InboxConversationView: View {
         switch target {
         case .option(let n): if deliveryEnabled { answer(n) } else { return false }
         case .send: if canSend { reply(.archiving) } else { return false }
-        case .done: close()
+        case .done:
+            guard model.inbox.canActOnConversation, !model.inbox.openIsClosed else { return false }
+            close()
         case .to, .subject, .text: return false
         }
         return true
@@ -1321,7 +1323,7 @@ private struct InboxReplyComposer: View {
     @Environment(AppModel.self) private var model
 
     private var deliveryEnabled: Bool {
-        conversation.replyRoute?.kind != .unavailable && !model.inbox.busy
+        conversation.replyRoute?.kind != .unavailable && model.inbox.canActOnConversation
     }
 
     /// The reply box, kept as this conversation's draft in the store.
@@ -1347,7 +1349,12 @@ private struct InboxReplyComposer: View {
         #endif
         let canSend = deliveryEnabled && model.inbox.drafts.conversationsWithDrafts.contains(conversation.id)
         VStack(alignment: .leading, spacing: 8) {
-            if let failure = model.inbox.replyFailure {
+            if let failure = model.inbox.detailFailure {
+                HStack {
+                    Text(verbatim: failure).font(.ui(size: 12)).foregroundStyle(Theme.destructive)
+                    Button("Try Again") { model.openInboxConversation(conversation.id, order: model.keyboard.readerOrder) }
+                }
+            } else if let failure = model.inbox.replyFailure {
                 Text(verbatim: failure).font(.ui(size: 12)).foregroundStyle(Theme.destructive)
             }
             InboxReplyNotice(route: conversation.replyRoute)
@@ -1370,15 +1377,16 @@ private struct InboxReplyComposer: View {
                     }
                 }
             }
-            InboxTextBox(text: text, placeholder: replyPlaceholder(question: question), focus: focus, send: reply)
+            InboxTextBox(text: text, placeholder: replyPlaceholder(question: question), focus: focus,
+                         editingDraftOnly: { model.inbox.needsDetail }, send: reply)
                 .modifier(InboxColumnProbe(target: .replyBox))
             HStack(spacing: 10) {
                 InboxSendButton(enabled: canSend, busy: model.inbox.busy, focus: focus, route: conversation.replyRoute) { reply(.archiving) }
                 Spacer()
-                if conversation.state != .closed {
+                if !model.inbox.openIsClosed {
                     Button("Archive") { model.archiveInboxConversation() }
                         .help("Archive the conversation and return to the list (e)")
-                        .disabled(model.inbox.busy)
+                        .disabled(!model.inbox.canActOnConversation)
                         .focusable()
                         .focused(focus, equals: .done)
                 }
@@ -1420,6 +1428,7 @@ private struct InboxTextBox: View {
     let placeholder: String
     var focus: FocusState<InboxFocus?>.Binding
     var minHeight: CGFloat = 64
+    var editingDraftOnly: () -> Bool = { false }
     let send: (InboxSendKind) -> Void
 
     var body: some View {
@@ -1434,6 +1443,8 @@ private struct InboxTextBox: View {
                 .padding(.vertical, 8)
                 .focused(focus, equals: .text)
                 .onKeyPress(keys: [.return], phases: [.down, .repeat]) { key in
+                    // A Return typed into a held draft belongs to the editor. A repeat cannot send it later.
+                    guard !editingDraftOnly(), key.phase != .repeat else { return .ignored }
                     // Leave Shift-Return and marked text to the editor, as the session composer does.
                     guard !key.modifiers.contains(.shift), !inputMethodComposing() else { return .ignored }
                     send(key.modifiers.contains(.command) ? .keeping : .archiving)

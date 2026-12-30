@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import Testing
 @testable import PaseoKit
@@ -1492,6 +1493,110 @@ actor InboxScopePlugin: InboxTransport {
         await inbox.select("a", client: InboxClient(transport: FakeInboxPlugin(["get": detail])))
         inbox.drafts.setReply("Yes", for: "a")
         return inbox
+    }
+
+    private let question: JSONValue = [
+        "id": "a", "kind": "card", "state": "waiting_on_you", "updatedAt": "2026-12-26T10:00:00Z",
+        "replyRoute": InboxRouteTests.active, "unreadMessageId": "q",
+        "messages": [["id": "q", "from": "Engine", "text": "Ready?", "options": ["Yes", "No"]]]
+    ]
+
+    @Test func unchangedListCannotAuthorizeActionsOnAHeldQuestion() async {
+        let model = AppModel(testHosts: [])
+        let inbox = model.inbox
+        await poll(inbox, question)
+        model.destination = .inbox
+        model.keyboard.pane = .main
+        await inbox.select("a", client: InboxClient(transport: FakeInboxPlugin(["get": question])))
+        inbox.showIndex()
+        let gate = InboxGate("get")
+        let opening = Task { await inbox.select("a", client: InboxClient(transport: gate)) }
+        await gate.wait()
+        await poll(inbox, question)
+        #expect(inbox.openQuestion?.id == "q")
+        #expect(!inbox.canActOnConversation)
+        inbox.drafts.setReply("Still typing", for: "a")
+        defer { inbox.drafts.setReply("", for: "a") }
+
+        // The window must still receive the keys. No action may wait for the get to finish.
+        let plugin = FakeInboxPlugin([:])
+        let client = InboxClient(transport: plugin)
+        model.inboxClientForTests = client
+        let window = offscreenWindow(contentRect: NSRect(x: 0, y: 0, width: 100, height: 100), styleMask: [.borderless])
+        let monitor = NavKeyMonitor()
+        monitor.register(window, model: model)
+        for (key, code) in [("1", UInt16(18)), ("e", UInt16(14))] {
+            let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+                                         windowNumber: window.windowNumber, context: nil, characters: key,
+                                         charactersIgnoringModifiers: key, isARepeat: false, keyCode: code)!
+            #expect(monitor.handle(event) === event)
+        }
+        #expect(!(await inbox.answer(1, client: client)))
+        #expect(!(await inbox.reply(.archiving, client: client)))
+        #expect(!(await inbox.close(client: client)))
+        await inbox.markRead("a", messageId: "q", client: client)
+        #expect(await plugin.calls.isEmpty)
+
+        await gate.finish(question)
+        await opening.value
+        #expect(inbox.canActOnConversation)
+        #expect(inbox.drafts.reply("a") == "Still typing")
+        #expect(await plugin.calls.isEmpty)
+        #expect(await gate.attempts == 1)
+    }
+
+    @Test func closedSummarySuppressesTheOlderQuestionEvenIfDetailFails() async {
+        let inbox = await reading(question)
+        inbox.showIndex()
+        await poll(inbox, ["id": "a", "kind": "card", "state": "closed", "updatedAt": "2026-12-26T10:01:00Z"])
+        let gate = InboxGate("get")
+        let opening = Task { await inbox.select("a", client: InboxClient(transport: gate)) }
+        await gate.wait()
+        #expect(inbox.openIsClosed)
+        #expect(inbox.openQuestion == nil)
+        #expect(inbox.open?.messages.last?.text == "Ready?")
+        await gate.fail()
+        await opening.value
+        #expect(inbox.openIsClosed)
+        #expect(inbox.openQuestion == nil)
+        #expect(inbox.detailFailure?.contains("delivery refused") == true)
+        #expect(!inbox.canActOnConversation)
+
+        // A get older than the closed summary cannot restore the answer buttons.
+        await inbox.select("a", client: InboxClient(transport: FakeInboxPlugin(["get": question])))
+        #expect(inbox.openIsClosed)
+        #expect(inbox.openQuestion == nil)
+        #expect(!inbox.canActOnConversation)
+    }
+
+    @Test func tryAgainKeepsTheDraftAndUnlocksOnlyAfterSuccessfulDetail() async {
+        let model = AppModel(testHosts: [])
+        let inbox = model.inbox
+        await poll(inbox, incoming)
+        let plugin = FakeInboxPlugin(["get": incoming])
+        let client = InboxClient(transport: plugin)
+        await inbox.select("a", client: client)
+        inbox.showIndex()
+        await plugin.setFailing(true)
+        await inbox.select("a", client: client)
+        #expect(inbox.open?.messages.last?.id == "m1")
+        #expect(inbox.detailFailure != nil)
+        #expect(!inbox.canActOnConversation)
+        inbox.drafts.setReply("Try later", for: "a")
+        defer { inbox.drafts.setReply("", for: "a") }
+
+        // Use the Mac's Try Again action, with a newer message waiting on the server.
+        let gate = InboxGate("get")
+        model.inboxClientForTests = InboxClient(transport: gate)
+        model.openInboxConversation("a", order: ["a"])
+        await gate.wait()
+        #expect(!inbox.canActOnConversation)
+        #expect(inbox.open?.messages.last?.id == "m1")
+        await gate.finish(later)
+        #expect(await InboxConversationTests.until { inbox.canActOnConversation })
+        #expect(inbox.open?.messages.last?.id == "m3")
+        #expect(inbox.detailFailure == nil)
+        #expect(inbox.drafts.reply("a") == "Try later")
     }
 
     @Test func reopeningPublishesTheLocalReaderThenOneFreshCopy() async {

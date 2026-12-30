@@ -14,7 +14,7 @@ struct InboxReadReceipt: View {
     #endif
 
     var body: some View {
-        let reading = visible && keyWindow && phase == .active && model.appActive
+        let reading = visible && keyWindow && phase == .active && model.appActive && !model.inbox.needsDetail
         Color.clear
             #if os(macOS)
             .background { FileViewerWindowFocus { keyWindow = $0 } }

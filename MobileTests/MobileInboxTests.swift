@@ -72,6 +72,29 @@ import UIKit
         }
     }
 
+    @Test func offlineCardKeepsTheDraftAndRejectsActionsUntilTryAgain() async throws {
+        let (model, plugin) = try await fixture()
+        let id = "mobile-card"
+        await MobileInboxView.openConversation(model, id: id)
+        model.inbox.showIndex()
+        await model.inbox.select(id, client: nil)
+        let question = try #require(model.inbox.openQuestion)
+        #expect(model.inbox.detailFailure != nil)
+        #expect(!model.inbox.canActOnConversation)
+        model.inbox.drafts.setReply("Leave this here", for: id)
+        defer { model.inbox.drafts.setReply("", for: id) }
+
+        // Even with a client available again, a held card cannot send.
+        await MobileInboxMessageView.answer(model, message: question, option: 1)
+        #expect(!(await MobileInboxConversationView.sendReply(model, id: id)))
+        await MobileInboxView.openConversation(model, id: id)
+        #expect(model.inbox.canActOnConversation)
+        #expect(model.inbox.detailFailure == nil)
+        #expect(model.inbox.drafts.reply(id) == "Leave this here")
+        #expect(await plugin.lastInput("answer") == nil)
+        #expect(await plugin.lastInput("send") == nil)
+    }
+
     @Test func draftEditsUpdateOnlyThePhoneComposer() async throws {
         let (model, _) = try await fixture()
         let id = "mobile-card"

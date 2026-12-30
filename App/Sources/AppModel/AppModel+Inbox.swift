@@ -178,7 +178,6 @@ extension AppModel {
         Task {
             guard generation == inbox.hostGeneration else { return }
             await inbox.select(id, client: client)
-            if generation == inbox.hostGeneration, client == nil { inbox.report(String(localized: "Inbox is offline", bundle: AppBuild.resources)) }
         }
     }
 
@@ -210,7 +209,7 @@ extension AppModel {
 
     /// A number key or an answer button: answers the open card's option at once, with the reply box as its note.
     func answerInboxCard(_ option: Int) {
-        guard let question = inbox.openQuestion else { return }
+        guard inbox.canActOnConversation, let question = inbox.openQuestion else { return }
         sendFromInbox { inbox, client in
             guard inbox.openQuestion == question else { return false }
             return await inbox.answer(option, client: client, reactivate: self.reactivateInbox)
@@ -243,7 +242,8 @@ extension AppModel {
     /// e, or Done: closes the open conversation with the plugin's `close`. Once the plugin has closed it the index
     /// shows, with the next conversation in its order highlighted, else the one before it. A failed close leaves the reader open with the error.
     func archiveInboxConversation() {
-        guard case .conversation(let id) = inbox.selection, let client = inboxClient() else { return }
+        guard inbox.canActOnConversation, !inbox.openIsClosed, case .conversation(let id) = inbox.selection,
+              let client = inboxClient() else { return }
         let next = InboxIndex.neighbour(of: id, in: inboxGroups.index.conversationIds).map { "c:" + $0 }
         let generation = inbox.hostGeneration
         let origin = inbox.selectionGeneration

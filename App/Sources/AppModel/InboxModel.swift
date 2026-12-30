@@ -469,17 +469,33 @@ final class InboxModel {
                 selectionGeneration += 1
                 detailGeneration += 1
                 compared = nil
-                retryDetail = false
+                needsDetail = false
+                detailFailure = nil
                 loadingDetail = false
             }
         }
     }
+    // The local reader stays mounted while this selection waits for a usable detail reply.
+    private(set) var needsDetail = false
+    private(set) var detailFailure: String?
+    var canActOnConversation: Bool {
+        guard !needsDetail, !busy, let open else { return false }
+        return selection == .conversation(open.id)
+    }
+
+    // Keep the messages intact when the list already knows the question has closed.
+    private var listedClosed = false
+    private var hasClosedSummary: Bool { listedClosed && needsDetail }
+    var openIsClosed: Bool { hasClosedSummary || open?.state == .closed }
+    var openProgress: String? { hasClosedSummary ? nil : open?.progressLabel }
+
     /// The open conversation with its messages.
     private(set) var open: InboxConversation?
     /// The open conversation's message text with its inline Markdown parsed, by message id. Set with `open`.
     private(set) var openText: [String: AttributedString] = [:]
     /// The open conversation's card question still waiting for his answer. Set with `open`.
-    private(set) var openQuestion: InboxMessage?
+    private var readerQuestion: InboxMessage?
+    var openQuestion: InboxMessage? { hasClosedSummary ? nil : readerQuestion }
     /// The option each of his answers in the open conversation chose, by message id. Set with `open`.
     private(set) var openAnswers: [String: InboxOption] = [:]
     /// Unsent text, kept across switching, leaving the inbox and relaunching.
@@ -530,6 +546,7 @@ final class InboxModel {
     private func publish(_ result: InboxArchive) {
         archive = result.list
         byID = result.byID
+        if let open { listedClosed = byID[open.id]?.state == .closed }
         projects = result.projects
         if projects.entry(project) == nil { project = nil }
     }
@@ -643,7 +660,6 @@ final class InboxModel {
     @ObservationIgnored private(set) var selectionGeneration = 0
     @ObservationIgnored private var detailGeneration = 0
     @ObservationIgnored private var loadingDetail = false
-    @ObservationIgnored private var retryDetail = false
     @ObservationIgnored private var compared: InboxConversation?
     @ObservationIgnored private var history: InboxServed?
     @ObservationIgnored private var readAt: Date?
@@ -783,6 +799,7 @@ final class InboxModel {
             busy = false
             detailGeneration += 1
             loadingDetail = false
+            if case .conversation = selection { holdOfflineReader() }
             showingSavedList = true
             confirmed = false
             renewed = true
@@ -993,7 +1010,8 @@ final class InboxModel {
     private func display(_ reader: Reader?) {
         open = reader?.conversation
         openText = reader?.text ?? [:]
-        openQuestion = reader?.question
+        listedClosed = open.flatMap { byID[$0.id] }?.state == .closed
+        readerQuestion = reader?.question
         openAnswers = reader?.answers ?? [:]
     }
 
@@ -1042,16 +1060,23 @@ final class InboxModel {
         newMessageRequests += 1
     }
 
+    private func holdOfflineReader() {
+        needsDetail = true
+        detailFailure = String(localized: "Inbox is offline", bundle: AppBuild.resources)
+        lastError = detailFailure
+    }
+
     /// Loads a conversation's messages and shows it.
     func select(_ id: String, client: InboxClient?) async {
         if selection != .conversation(id) { replyFailure = nil }
         selection = .conversation(id)
         replyFocusPending = nil
+        needsDetail = true
         if open?.id != id { showLocalCopy(id) }
         guard let client else {
             detailGeneration += 1
             loadingDetail = false
-            retryDetail = true
+            holdOfflineReader()
             return
         }
         await loadDetail(id, client: client)
@@ -1063,7 +1088,7 @@ final class InboxModel {
         detailGeneration += 1
         let generation = detailGeneration
         loadingDetail = true
-        retryDetail = true
+        needsDetail = true
         defer { if generation == detailGeneration { loadingDetail = false } }
         func current() -> Bool {
             hostGeneration == host && generation == detailGeneration && selection == .conversation(id)
@@ -1071,26 +1096,29 @@ final class InboxModel {
         }
         do {
             let conversation = try await client.get(id)
-            guard current(), conversation.id == id else { return }
-            if let open, open.id == id, (conversation.updatedAt ?? .distantPast) < (open.updatedAt ?? .distantPast) {
-                // A stale get cannot roll back newer mail or keep the same comparison alive.
-                compared = summary
-                retryDetail = false
-                return
+            guard current() else { return }
+            // A mismatched or older reply cannot authorize actions on the held messages.
+            let held = open?.id == id ? open : nil
+            guard conversation.id == id,
+                  (conversation.updatedAt ?? .distantPast) >= (held?.updatedAt ?? .distantPast),
+                  summary.map({ !Self.isLater($0, than: conversation) }) ?? true else {
+                throw InboxError.invalidResponse("get")
             }
             guard await show(conversation, whileCurrent: current), current() else { return }
             compared = summary
-            retryDetail = false
+            needsDetail = false
+            detailFailure = nil
             lastError = nil
         } catch {
             guard current() else { return }
-            lastError = "\(error)"
+            detailFailure = "\(error)"
+            lastError = detailFailure
         }
     }
 
     /// A receipt changes only the unread marker. Keep the decision and list position intact.
     func markRead(_ id: String, messageId: String, client: InboxClient) async {
-        guard let hostId, selection == .conversation(id), open?.id == id,
+        guard !needsDetail, let hostId, selection == .conversation(id), open?.id == id,
               open?.unreadMessageId == messageId, !messageId.isEmpty,
               let last = open?.messages.last, last.id == messageId, !last.isFromOwner else { return }
 
@@ -1135,7 +1163,7 @@ final class InboxModel {
     /// A read on another device changes only the marker. Fetch messages only for changed mail.
     private func reloadOpenIfChanged(client: InboxClient) async {
         guard case .conversation(let id) = selection, !loadingDetail, !busy else { return }
-        if retryDetail || open?.id != id {
+        if needsDetail || open?.id != id {
             await loadDetail(id, client: client)
             return
         }
@@ -1209,7 +1237,7 @@ final class InboxModel {
     /// Sends the open conversation's reply box. Returns true when the plugin took the message. The draft loses the
     /// text sent; anything typed after it while the send was out stays for the next message.
     func reply(_ kind: InboxSendKind, client: InboxClient, reactivate: Reactivate? = nil) async -> Bool {
-        guard let open, selection == .conversation(open.id) else { return false }
+        guard canActOnConversation, let open else { return false }
         let id = open.id
         let text = drafts.reply(id)
         return await send(kind, fromInbox: isInInbox(open), client: client) {
@@ -1242,8 +1270,7 @@ final class InboxModel {
     func answer(_ option: Int, client: InboxClient, reactivate: Reactivate? = nil) async -> Bool {
         // A poll can close the card while its replacement messages are still
         // loading. The plugin serializes answers that race after this check.
-        guard !busy, let open, selection == .conversation(open.id),
-              cardOption(option, in: open) != nil else { return false }
+        guard canActOnConversation, let open, cardOption(option, in: open) != nil else { return false }
         if let listed = list.conversations.first(where: { $0.id == open.id }),
            listed.state == .closed || (listed.updatedAt ?? .distantPast) > (open.updatedAt ?? .distantPast) {
             await reloadOpenIfChanged(client: client)
@@ -1261,7 +1288,7 @@ final class InboxModel {
 
     /// Done: closes the open conversation. It is no longer kept in the inbox.
     func close(client: InboxClient) async -> Bool {
-        guard let id = open?.id, selection == .conversation(id) else { return false }
+        guard canActOnConversation, !openIsClosed, let id = open?.id else { return false }
         let result = await perform(client: client, showResult: true, call: { try await client.close(id) }) { _ in
             kept[id] = nil
         }
@@ -1343,7 +1370,7 @@ final class InboxModel {
         if refreshReader {
             detailGeneration += 1
             loadingDetail = false
-            retryDetail = false
+            needsDetail = false
         }
         let detail = detailGeneration
         await updateProjects()
