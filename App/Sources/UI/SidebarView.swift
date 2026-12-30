@@ -392,7 +392,6 @@ struct SidebarView: View {
                 Image(systemName: "person.3").font(.ui(size: 12)).frame(width: 18)
                 Text("Projects").font(.ui(size: 13))
                 Spacer()
-                Image(systemName: "chevron.right").foregroundStyle(Theme.muted)
             }
             .foregroundStyle(Theme.foreground)
             .padding(.horizontal, 10).frame(height: inboxNavigationRowHeight)
