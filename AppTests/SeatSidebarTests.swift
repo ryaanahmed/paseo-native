@@ -110,41 +110,96 @@ import Testing
         #expect(model.navSidebarRows.map(\.ref.agentId) == ["started-by-seat", "discuss", "mine", "engine"])
     }
 
-    @Test func pausedProjectUsesTheLatestUnassignedChatWithItsName() async {
+    private func refreshSeats(_ seats: [JSONValue], in model: AppModel, on host: HostStore) async {
+        let plugin = FakeInboxPlugin(["list": ["conversations": [], "seats": .array(seats)]])
+        await model.inbox.refresh(target: host.id, client: InboxClient(transport: plugin))
+    }
+
+    @Test func aParkedProjectUsesItsLastChatEvenAfterItIsRenamed() async {
+        let (model, host) = await Self.model()
+        host.agents["earlier"] = Self.session("earlier", workspace: "lane", title: "Support route", minute: 35)
+        host.agents["renamed"] = Self.session("renamed", workspace: "outside-workshop", title: "Printer repair", minute: 10)
+        await refreshSeats([
+            ["name": "Support route", "state": "paused", "previousAgentIds": ["earlier", "renamed"]]
+        ], in: model, on: host)
+
+        let renamed = AgentRef(serverId: host.id, agentId: "renamed")
+        #expect(model.sidebar.groups.last?.rows.map(\.ref) == [renamed])
+        #expect(model.sidebar.groups.first?.agents.contains { $0.id == "earlier" } == false)
+        let paused = String(localized: "Paused", bundle: AppBuild.resources)
+        #expect(model.sidebarLists.seatLabels[renamed] == "Support route · " + paused)
+        model.search = "Printer repair"
+        #expect(model.sidebar.groups.last?.rows.map(\.ref) == [renamed])
+
+        model.sidebarTab = .sessions
+        model.search = "Printer repair"
+        #expect(model.orderedSessions.contains(renamed))
+        #expect(model.sidebarSessionIndex()[host.id + "|lane"]?.contains { $0.id == "earlier" } == true)
+        model.openSidebarLink(renamed)
+        #expect(model.sidebarTab == .karkhana)
+        #expect(model.destination == .agent(renamed))
+    }
+
+    @Test func aDiscussionCanHaveTheSameTitleAsAParkedProject() async {
+        let (model, host) = await Self.model()
+        host.agents["same-title"] = Self.session("same-title", workspace: "root", title: "Support route", minute: 35)
+        host.agents["project-chat"] = Self.session("project-chat", workspace: "lane", title: "Notes from Tuesday")
+        await refreshSeats([
+            ["name": "Support route", "state": "paused", "previousAgentIds": ["project-chat"]]
+        ], in: model, on: host)
+
+        #expect(model.sidebar.groups.first?.agents.contains { $0.id == "same-title" } == true)
+        #expect(model.sidebar.groups.last?.agents.map(\.id) == ["project-chat"])
+    }
+
+    @Test func anActiveProjectsCurrentChatWinsAndItsReplacedChatStaysInSessions() async {
+        let (model, host) = await Self.model()
+        host.agents["replaced"] = Self.session("replaced", workspace: "lane", title: "Previous holder")
+        await refreshSeats([
+            ["name": "Engine", "state": "active", "agentId": "engine", "previousAgentIds": ["replaced"]],
+            ["name": "Parked", "state": "paused", "previousAgentIds": ["engine"]]
+        ], in: model, on: host)
+
+        let engine = AgentRef(serverId: host.id, agentId: "engine")
+        #expect(model.sidebar.groups.last?.rows.map(\.ref) == [engine])
+        #expect(model.sidebarLists.seatLabels[engine] == "Engine")
+        #expect(model.sidebar.groups.first?.agents.contains { $0.id == "replaced" } == false)
+
+        model.sidebarTab = .sessions
+        model.search = "Previous holder"
+        #expect(model.orderedSessions == [AgentRef(serverId: host.id, agentId: "replaced")])
+    }
+
+    @Test func aParkedProjectSkipsArchivedChatsAndChatsOnOtherMachines() async {
         let other = HostStore(offer: .direct(serverId: "other-host", endpoint: "localhost:1", useTls: false, password: nil),
                               label: "Other host", clientId: "test", appVersion: "test")
         let (model, host) = await Self.model(otherHosts: [other])
-        host.workspaces["lane"] = Workspace(["id": "lane", "projectId": "sa",
-                                            "projectRootPath": "/w/strengtharchitect", "title": "Older work"])!
-        host.agents["older"] = Self.session("older", workspace: "lane", title: "Support route", minute: 12)
-        host.agents["paused"] = Self.session("paused", workspace: "outside-workshop", title: "SUPPORT ROUTE", minute: 14)
-        host.agents["active"] = Self.session("active", workspace: "root", title: "Support Route", minute: 16)
-        other.agents["same-name"] = Self.session("same-name", workspace: "other", title: "Support Route", minute: 18)
-        let plugin = FakeInboxPlugin(["list": ["conversations": [], "seats": [
-            ["assignmentId": "paused-seat", "state": "paused", "name": "Support route"],
-            ["assignmentId": "active-seat", "state": "active", "name": "Support route", "agentId": "active"]
-        ]]])
-        await model.inbox.refresh(target: host.id, client: InboxClient(transport: plugin))
-        let groups = model.sidebar.groups
-        #expect(groups[0].rows.map(\.ref.agentId).contains("older"))
-        #expect(Set(groups[1].rows.map(\.ref.agentId)) == ["paused", "active"])
-        let paused = AgentRef(serverId: host.id, agentId: "paused")
-        let active = AgentRef(serverId: host.id, agentId: "active")
-        let pausedLabel = String(localized: "Paused", bundle: AppBuild.resources)
-        #expect(model.sidebarLists.seatLabels[paused] == "Support route · " + pausedLabel)
-        #expect(model.sidebarLists.seatLabels[active] == "Support route")
+        host.agents["available"] = Self.session("available", workspace: "lane")
+        host.agents["archived"] = InboxModelTests.session("archived", [
+            "workspaceId": "lane", "archivedAt": "2026-12-04T09:00:00Z"
+        ])
+        other.agents["other-chat"] = InboxModelTests.session("other-chat", ["cwd": "/w/strengtharchitect"])
+        await refreshSeats([
+            ["name": "Engine", "state": "paused", "previousAgentIds": ["available", "archived", "other-chat"]]
+        ], in: model, on: host)
 
-        // Searching for the older chat's workspace doesn't promote it to Projects.
-        model.search = "Older work"
-        #expect(model.sidebar.groups[0].rows.map(\.ref.agentId).contains("older"))
-        #expect(model.sidebar.groups[1].rows.isEmpty)
+        #expect(model.sidebar.groups.last?.rows.map(\.ref) == [AgentRef(serverId: host.id, agentId: "available")])
+        #expect(model.sidebar.groups.first?.rows.contains { $0.ref == AgentRef(serverId: other.id, agentId: "other-chat") } == true)
+        #expect(model.sidebarSessionIndex()[host.id + "|lane"]?.map(\.id) == ["available"])
+    }
 
-        model.sidebarTab = .sessions
-        #expect(model.orderedSessions.contains(AgentRef(serverId: other.id, agentId: "same-name")))
-        #expect(!model.orderedSessions.contains(paused))
-        model.openSidebarLink(paused)
-        #expect(model.sidebarTab == .karkhana)
-        #expect(model.destination == .agent(paused))
+    @Test func aSeatListWithoutPreviousChatIdsStillLoadsWithoutMatchingTitles() async {
+        let (model, host) = await Self.model()
+        host.agents["same-title"] = Self.session("same-title", workspace: "root", title: "Parked project")
+        await refreshSeats([
+            ["name": "Engine", "agentId": "engine"],
+            ["name": "Parked project", "state": "paused"]
+        ], in: model, on: host)
+
+        #expect(model.inbox.list.seats.map(\.name) == ["Engine", "Parked project"])
+        #expect(model.inbox.list.seats.last?.previousAgentIds == nil)
+        #expect(model.sidebar.groups.first?.agents.contains { $0.id == "same-title" } == true)
+        #expect(model.sidebar.groups.last?.agents.map(\.id) == ["engine"])
     }
 
     @Test func maintenanceChatsAreAbsentFromBothWorkshopGroups() async {

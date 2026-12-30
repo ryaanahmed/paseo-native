@@ -308,12 +308,12 @@ final class AppModel {
     struct SidebarPresentation: Equatable {
         let lists: SidebarLists
         let collapsedWorkshopGroups: [String: CollapsedWorkshopGroup]
-        fileprivate let pausedProjectChats: Set<AgentRef>
+        fileprivate let parkedProjectChats: Set<AgentRef>
     }
 
     private var keptSidebar: SidebarPresentation?
-    // Workspace tabs read only the paused matches, even while the sidebar publishes other changes.
-    private var keptPausedProjectChats: Set<AgentRef>?
+    // Workspace tabs read only the parked project chat IDs, even while the sidebar publishes other changes.
+    private var keptParkedProjectChats: Set<AgentRef>?
     var sidebarContent: SidebarContent? { keptSidebar?.lists.content }
     var sidebarPresentation: SidebarPresentation { keptSidebar ?? makeSidebarPresentation() }
     var sidebarLists: SidebarLists { sidebarPresentation.lists }
@@ -712,7 +712,7 @@ final class AppModel {
         var discussions: [SessionGroup.Row] = []
         var projects: [SessionGroup.Row] = []
         var labels: [AgentRef: String] = [:]
-        var pausedProjectChats: Set<AgentRef> = []
+        var parkedProjectChats: Set<AgentRef> = []
         var badge = ""
     }
 
@@ -726,59 +726,31 @@ final class AppModel {
             && agent.workspaceId.flatMap { host.workspaces[$0]?.isBackground } != true
     }
 
-    private func hasKarkhanaRootOrSeat(_ agent: Agent, on host: HostStore) -> Bool {
-        if inbox.hostId == host.id && !agent.id.isEmpty && inbox.seatAgentIds.contains(agent.id) { return true }
+    private func hasKarkhanaRoot(_ agent: Agent, on host: HostStore) -> Bool {
         if let id = agent.workspaceId, let workspace = host.workspaces[id], Self.workshopPath(workspace.projectRootPath) {
             return true
         }
         return Self.workshopPath(agent.cwd)
     }
 
+    private func isCurrentSeatChat(_ agent: Agent, on host: HostStore) -> Bool {
+        inbox.hostId == host.id && !agent.id.isEmpty && inbox.seatAgentIds.contains(agent.id)
+    }
+
+    private func isPreviousSeatChat(_ agent: Agent, on host: HostStore) -> Bool {
+        inbox.hostId == host.id && inbox.previousSeatAgentIds.contains(agent.id)
+    }
+
     private func belongsToKarkhana(_ agent: Agent, on host: HostStore) -> Bool {
-        if hasKarkhanaRootOrSeat(agent, on: host) { return true }
-        guard inbox.hostId == host.id else { return false }
-        let ref = AgentRef(serverId: host.id, agentId: agent.id)
-        if let keptPausedProjectChats { return keptPausedProjectChats.contains(ref) }
-        guard let title = agent.title else { return false }
-        let titleKey = title.folding(options: .caseInsensitive, locale: nil)
-        guard inbox.list.seats.contains(where: {
-            $0.state == "paused" && ($0.agentId ?? "").isEmpty
-                && $0.name.folding(options: .caseInsensitive, locale: nil) == titleKey
-        }) else { return false }
-        return pausedProjectLabels(on: host)[agent.id] != nil
+        if isCurrentSeatChat(agent, on: host) { return true }
+        if isPreviousSeatChat(agent, on: host) {
+            return keptParkedProjectChats?.contains(AgentRef(serverId: host.id, agentId: agent.id)) == true
+        }
+        return hasKarkhanaRoot(agent, on: host)
     }
 
     private static func sidebarActivityDate(_ agent: Agent) -> Date {
         agent.updatedAt ?? agent.lastUserMessageAt ?? agent.createdAt ?? .distantPast
-    }
-
-    private func pausedProjectLabels(on host: HostStore) -> [String: Set<String>] {
-        let paused = String(localized: "Paused", bundle: AppBuild.resources)
-        var labelsByTitle: [String: Set<String>] = [:]
-        for seat in inbox.list.seats where seat.state == "paused" && (seat.agentId ?? "").isEmpty {
-            let title = seat.name.folding(options: .caseInsensitive, locale: nil)
-            labelsByTitle[title, default: []].insert(seat.name + " · " + paused)
-        }
-        guard !labelsByTitle.isEmpty else { return [:] }
-
-        // Registered chats keep their exact assignment. Pick one remaining chat per name before search is applied.
-        let registered = inbox.seatAgentIds
-        var latest: [String: Agent] = [:]
-        for agent in host.agents.values {
-            guard let title = agent.title, !registered.contains(agent.id), !WorkerNaming.isMaintenanceTitle(title),
-                  eligible(agent, on: host) else { continue }
-            let key = title.folding(options: .caseInsensitive, locale: nil)
-            guard labelsByTitle[key] != nil else { continue }
-            if let current = latest[key] {
-                let activity = Self.sidebarActivityDate(agent)
-                let previous = Self.sidebarActivityDate(current)
-                if activity < previous || (activity == previous && agent.id > current.id) { continue }
-            }
-            latest[key] = agent
-        }
-        var labels: [String: Set<String>] = [:]
-        for (title, agent) in latest { labels[agent.id] = labelsByTitle[title] }
-        return labels
     }
 
     /// Classify before any Sessions filter. The displayed directory also covers saved and offline mail.
@@ -796,8 +768,18 @@ final class AppModel {
         let query = karkhanaSearch.trimmingCharacters(in: .whitespacesAndNewlines)
         for host in hosts {
             let isInboxHost = host.id == inbox.hostId
-            let pausedLabels = isInboxHost ? pausedProjectLabels(on: host) : [:]
-            for id in pausedLabels.keys { result.pausedProjectChats.insert(AgentRef(serverId: host.id, agentId: id)) }
+            var parkedLabels: [String: Set<String>] = [:]
+            if isInboxHost {
+                // The registry orders earlier chats oldest first. Pick before applying the sidebar search.
+                for seat in inbox.list.seats where seat.state == "paused" && (seat.agentId ?? "").isEmpty {
+                    guard let id = seat.previousAgentIds?.last(where: { id in
+                        guard !inbox.seatAgentIds.contains(id), let agent = host.agents[id] else { return false }
+                        return eligible(agent, on: host) && !WorkerNaming.isMaintenanceTitle(agent.title)
+                    }) else { continue }
+                    parkedLabels[id, default: []].insert(seat.name + " · " + paused)
+                    result.parkedProjectChats.insert(AgentRef(serverId: host.id, agentId: id))
+                }
+            }
             for project in host.projects.values where Self.workshopPath(project.rootPath) {
                 result.rootProjects[host.id, default: []].insert(project.id)
             }
@@ -805,20 +787,24 @@ final class AppModel {
                 result.rootProjects[host.id, default: []].insert(workspace.projectId)
             }
             for agent in host.agents.values where eligible(agent, on: host) {
-                guard pausedLabels[agent.id] != nil || hasKarkhanaRootOrSeat(agent, on: host) else {
+                let current = isCurrentSeatChat(agent, on: host)
+                let previous = !current && isPreviousSeatChat(agent, on: host)
+                let discussion = !current && !previous && hasKarkhanaRoot(agent, on: host)
+                let parked = isInboxHost ? parkedLabels[agent.id] : nil
+                if !current && !discussion {
                     result.sessions[host.id, default: []].append(agent)
                     switch agent.bucket {
                     case .needsInput, .failed: result.badge = "!"
                     case .attention where result.badge.isEmpty: result.badge = "•"
                     default: break
                     }
-                    continue
                 }
 
-                guard sidebarTab == .karkhana, !WorkerNaming.isMaintenanceTitle(agent.title) else { continue }
+                guard sidebarTab == .karkhana, current || discussion || parked != nil,
+                      !WorkerNaming.isMaintenanceTitle(agent.title) else { continue }
                 let workspace = agent.workspaceId.flatMap { host.workspaces[$0] }
                 let ref = AgentRef(serverId: host.id, agentId: agent.id)
-                let label = isInboxHost ? (names[agent.id] ?? pausedLabels[agent.id])?.sorted {
+                let label = isInboxHost ? (names[agent.id] ?? parked)?.sorted {
                     $0.localizedStandardCompare($1) == .orderedAscending
                 }.joined(separator: ", ") : nil
                 guard query.isEmpty || agent.displayTitle.localizedCaseInsensitiveContains(query)
@@ -933,7 +919,7 @@ final class AppModel {
                                 sessionsBadge: split.badge, noMatches: empty && !search.isEmpty,
                                 navigation: rows, shortcuts: shortcuts)
         return SidebarPresentation(lists: lists, collapsedWorkshopGroups: collapsedWorkshopGroups(in: content.groups),
-                                   pausedProjectChats: split.pausedProjectChats)
+                                   parkedProjectChats: split.parkedProjectChats)
     }
 
     private func collapsedWorkshopGroups(in groups: [SessionGroup]) -> [String: CollapsedWorkshopGroup] {
@@ -995,14 +981,14 @@ final class AppModel {
         await sidebarLoop.hold { [weak self] in
             guard let self else { return }
             await followDerivation(self.makeSidebarPresentation, refresh: self.navigationRefresh, cost: self.derivationCost) { presentation in
-                self.keptPausedProjectChats = presentation.pausedProjectChats
+                self.keptParkedProjectChats = presentation.parkedProjectChats
                 self.keptSidebar = presentation
                 self.keptSidebarProjects = presentation.lists.content.projects
                 guard self.sidebarTab == .sessions else { return }
                 // Writes only the unobserved remembered order, so it starts no derivation.
                 self.rememberManualOrder(presentation.lists.content.groups)
             }
-            self.keptPausedProjectChats = nil
+            self.keptParkedProjectChats = nil
             self.keptSidebar = nil
             self.keptSidebarProjects = nil
         }
@@ -1600,6 +1586,9 @@ final class AppModel {
     func isKarkhanaTab(_ tab: WorkspaceTab, in ws: WorkspaceRef) -> Bool {
         guard case .agent(let id) = tab, let host = host(ws.serverId), let agent = host.agent(id),
               agent.workspaceId == ws.workspaceId else { return false }
+        if sidebarTab == .sessions && isPreviousSeatChat(agent, on: host) && !isCurrentSeatChat(agent, on: host) {
+            return false
+        }
         return eligible(agent, on: host) && belongsToKarkhana(agent, on: host)
     }
 
@@ -1981,7 +1970,8 @@ final class AppModel {
 
     var resolvedSidebarOpen: AgentRef? {
         guard let ref = pendingSidebarOpen, let host = host(ref.serverId), let agent = host.agent(ref.agentId) else { return nil }
-        if let id = agent.workspaceId, host.workspaces[id] == nil, !belongsToKarkhana(agent, on: host) { return nil }
+        if let id = agent.workspaceId, host.workspaces[id] == nil,
+           !belongsToKarkhana(agent, on: host), !isPreviousSeatChat(agent, on: host) { return nil }
         return ref
     }
 
@@ -1990,7 +1980,11 @@ final class AppModel {
         pendingSidebarOpen = nil
         guard eligible(agent, on: host) else { return }
         navigating {
-            sidebarTab = belongsToKarkhana(agent, on: host) ? .karkhana : .sessions
+            var karkhana = belongsToKarkhana(agent, on: host)
+            if !karkhana && keptParkedProjectChats == nil && isPreviousSeatChat(agent, on: host) {
+                karkhana = partition().parkedProjectChats.contains(ref)
+            }
+            sidebarTab = karkhana ? .karkhana : .sessions
             search = ""
             if sidebarTab == .sessions {
                 if hostFilter != nil && hostFilter != host.id { hostFilter = nil }

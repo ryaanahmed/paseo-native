@@ -204,6 +204,7 @@ public struct InboxSeat: Sendable, Equatable, Identifiable {
     public let name: String
     public let agentId: String?
     public let coordinatorAgentId: String?
+    public let previousAgentIds: [String]?
 
     public let state: String?
 
@@ -214,12 +215,13 @@ public struct InboxSeat: Sendable, Equatable, Identifiable {
     }
 
     init(name: String, agentId: String?, coordinatorAgentId: String? = nil, assignmentId: String? = nil,
-         state: String? = nil) {
+         state: String? = nil, previousAgentIds: [String]? = nil) {
         self.state = state
         self.assignmentId = assignmentId
         self.name = name
         self.agentId = agentId
         self.coordinatorAgentId = coordinatorAgentId
+        self.previousAgentIds = previousAgentIds
     }
 }
 
@@ -241,7 +243,8 @@ public struct InboxList: Sendable, Equatable {
             let coordinatorId = s["coordinatorAgentId"]?.stringValue
             return InboxSeat(name: name, agentId: s["agentId"]?.stringValue,
                              coordinatorAgentId: coordinatorId == "" ? nil : coordinatorId,
-                             assignmentId: s["assignmentId"]?.stringValue, state: s["state"]?.stringValue)
+                             assignmentId: s["assignmentId"]?.stringValue, state: s["state"]?.stringValue,
+                             previousAgentIds: s["previousAgentIds"]?.arrayValue?.compactMap(\.stringValue))
         }
     }
 }

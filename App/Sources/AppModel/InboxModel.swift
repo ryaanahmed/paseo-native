@@ -435,15 +435,19 @@ final class InboxModel {
             recipients = list.seats.filter(\.canReceiveNewMail)
             recipientNames = [""] + recipients.map(\.name)
             var ids = Set<String>()
+            var previousIds = Set<String>()
             for seat in list.seats {
                 if let id = seat.agentId { ids.insert(id) }
                 if let id = seat.coordinatorAgentId { ids.insert(id) }
+                if let previous = seat.previousAgentIds { previousIds.formUnion(previous) }
             }
             seatAgentIds = ids
+            previousSeatAgentIds = previousIds
         }
     }
     /// The inbox host's seats and their coordinators share the same sidebar rule.
     private(set) var seatAgentIds: Set<String> = []
+    private(set) var previousSeatAgentIds: Set<String> = []
     private(set) var recipients: [InboxSeat] = []
     private(set) var recipientNames: [String] = [""]
 

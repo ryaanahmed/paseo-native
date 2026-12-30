@@ -81,6 +81,27 @@ import Testing
         #expect(!FileManager.default.fileExists(atPath: url.path))
     }
 
+    @Test func aSavedSeatKeepsItsPreviousChatIdsInRegistryOrder() async throws {
+        let directory = URL.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let cache = InboxListCache(directory: directory)
+        let seats: [JSONValue] = [
+            ["name": "Engine", "state": "paused", "previousAgentIds": ["z-first", "a-last"]],
+            ["name": "App", "agentId": "app"]
+        ]
+        let served = try #require(InboxServed(token: "saved", rows: [], seats: seats))
+        await cache.receive(served, host: "offline")
+        await cache.flush()
+
+        let inbox = InboxModel(cache: InboxListCache(directory: directory))
+        inbox.remember(hostId: "offline")
+        await inbox.restoreSavedList()
+        #expect(inbox.showingSavedList)
+        #expect(inbox.list.seats.first?.previousAgentIds == ["z-first", "a-last"])
+        #expect(inbox.list.seats.last?.previousAgentIds == nil)
+        #expect(inbox.previousSeatAgentIds == ["z-first", "a-last"])
+    }
+
     @Test func independentWritesPreserveNamesRawRowsAndTheOlderReader() async throws {
         let directory = URL.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }
