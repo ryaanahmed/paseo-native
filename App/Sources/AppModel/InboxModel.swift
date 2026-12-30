@@ -492,6 +492,41 @@ final class InboxModel {
     private(set) var archive = InboxList()
     @ObservationIgnored private var byID: [String: InboxConversation] = [:]
 
+    // The plugin normally lists summaries. Retain the last eight readers on this host, newest last.
+    private struct Reader {
+        var conversation: InboxConversation
+        let text: [String: AttributedString]
+        let question: InboxMessage?
+        let answers: [String: InboxOption]
+
+        init(_ conversation: InboxConversation, text: [String: AttributedString] = [:]) {
+            self.conversation = conversation
+            self.text = text
+            question = openCardQuestion(conversation)
+            answers = answeredOptions(conversation)
+        }
+    }
+
+    @ObservationIgnored private var readers: [Reader] = []
+
+    private func rememberReader(_ reader: Reader) {
+        readers.removeAll { $0.conversation.id == reader.conversation.id }
+        readers.append(reader)
+        if readers.count > 8 { readers.removeFirst() }
+    }
+
+    // An archiving send leaves before the result is drawn. Keep its messages even after
+    // a poll replaces the full row with a summary, unless a later reply is already here.
+    private func rememberWrite(_ response: InboxConversation) {
+        if let cached = readers.first(where: { $0.conversation.id == response.id }),
+           Self.isLater(cached.conversation, than: response) { return }
+        if response.messages.isEmpty {
+            readers.removeAll { $0.conversation.id == response.id }
+        } else {
+            rememberReader(Reader(response))
+        }
+    }
+
     private func publish(_ result: InboxArchive) {
         archive = result.list
         byID = result.byID
@@ -935,6 +970,7 @@ final class InboxModel {
         historyNote = nil
         archive = InboxList()
         byID = [:]
+        readers.removeAll()
         selection = nil
         detailGeneration += 1
         readingMessage = nil
@@ -950,14 +986,26 @@ final class InboxModel {
         list = InboxList()
         project = nil
         projects = InboxProjects()
-        hide()
+        display(nil)
     }
 
-    private func hide() {
-        open = nil
-        openText = [:]
-        openQuestion = nil
-        openAnswers = [:]
+    // Publish all parts before yielding. Message IDs are local to a conversation.
+    private func display(_ reader: Reader?) {
+        open = reader?.conversation
+        openText = reader?.text ?? [:]
+        openQuestion = reader?.question
+        openAnswers = reader?.answers ?? [:]
+    }
+
+    private func showLocalCopy(_ id: String) {
+        var reader = readers.first { $0.conversation.id == id }
+        // A full row can arrive with a write or a list. A summary alone cannot populate a reader.
+        if let row = byID[id], !row.messages.isEmpty,
+           reader.map({ Self.isLater(row, than: $0.conversation) }) ?? true {
+            reader = Reader(row)
+        }
+        if let reader { rememberReader(reader) }
+        display(reader)
     }
 
     /// A failure the inbox shows under its list, such as a file link with nowhere to open.
@@ -969,24 +1017,23 @@ final class InboxModel {
     /// messages not shown before is parsed off the main actor first, so the views only draw; a message keeps its
     /// text once sent, so the others reuse what was parsed.
     private func show(_ conversation: InboxConversation, whileCurrent current: () -> Bool) async -> Bool {
-        guard conversation != open else { return current() }
+        // A full list row or write may be on screen before its first Markdown pass.
+        guard conversation != open || (openText.isEmpty && !conversation.messages.isEmpty) else { return current() }
         let known = open?.id == conversation.id ? openText : [:]
         let fresh = conversation.messages.filter { known[$0.id] == nil }
         let parsed = await parse(fresh)
         guard current() else { return false }
-        open = conversation
-        openText = known.merging(parsed) { _, new in new }
-        openQuestion = openCardQuestion(conversation)
-        openAnswers = answeredOptions(conversation)
+        let reader = Reader(conversation, text: known.merging(parsed) { _, new in new })
+        rememberReader(reader)
+        display(reader)
         return true
     }
 
-    /// Leaves the reader or the new message form for the index. The open conversation is dropped; opening it again
-    /// reads it again.
+    /// Leave the reader or new message form for the index. Reopening still asks for fresh mail.
     func showIndex() {
         selection = nil
         replyFocusPending = nil
-        hide()
+        display(nil)
     }
 
     /// ⌘N in the inbox: shows the new message form with the keyboard in its first field.
@@ -1000,7 +1047,10 @@ final class InboxModel {
         if selection != .conversation(id) { replyFailure = nil }
         selection = .conversation(id)
         replyFocusPending = nil
+        if open?.id != id { showLocalCopy(id) }
         guard let client else {
+            detailGeneration += 1
+            loadingDetail = false
             retryDetail = true
             return
         }
@@ -1063,6 +1113,10 @@ final class InboxModel {
             if open?.id == id, open?.unreadMessageId == messageId {
                 open?.unreadMessageId = remaining
             }
+            if let slot = readers.firstIndex(where: { $0.conversation.id == id }),
+               readers[slot].conversation.unreadMessageId == messageId {
+                readers[slot].conversation.unreadMessageId = remaining
+            }
             if let index = list.conversations.firstIndex(where: { $0.id == id }),
                list.conversations[index].unreadMessageId == messageId {
                 var rows = list.conversations
@@ -1105,6 +1159,9 @@ final class InboxModel {
         compared = listed
         if open?.progressLabel != listed.progressLabel { open?.progressLabel = listed.progressLabel }
         if open?.unreadMessageId != listed.unreadMessageId { open?.unreadMessageId = listed.unreadMessageId }
+        if let open, let slot = readers.firstIndex(where: { $0.conversation.id == id }) {
+            readers[slot].conversation = open
+        }
     }
 
     typealias Reactivate = @MainActor (InboxConversation, InboxClient) async throws -> Void
@@ -1277,6 +1334,7 @@ final class InboxModel {
         } else {
             upsert(latest)
         }
+        rememberWrite(response)
         let stillHere = origin == selectionGeneration
         accepted(latest)
 

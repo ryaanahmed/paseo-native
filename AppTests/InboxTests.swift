@@ -1494,6 +1494,106 @@ actor InboxScopePlugin: InboxTransport {
         return inbox
     }
 
+    @Test func reopeningPublishesTheLocalReaderThenOneFreshCopy() async {
+        let inbox = await reading(incoming)
+        let text = inbox.openText
+        inbox.showIndex()
+        let gate = InboxGate("get")
+        nonisolated(unsafe) var updates = 0
+        withObservationTracking { _ = inbox.open } onChange: { updates += 1 }
+        let opening = Task { await inbox.select("a", client: InboxClient(transport: gate)) }
+        await gate.wait()
+        #expect(updates == 1)
+        #expect(inbox.open?.messages.last?.id == "m1")
+        #expect(inbox.openText == text)
+
+        withObservationTracking { _ = inbox.open } onChange: { updates += 1 }
+        await gate.finish(later)
+        await opening.value
+        #expect(updates == 2)
+        #expect(inbox.open?.messages.last?.id == "m3")
+        #expect(inbox.openText["m3"].map { String($0.characters) } == "Done")
+        #expect(await gate.attempts == 1)
+    }
+
+    @Test func aLateReopenCannotReplaceAnotherReaderOrANewerReadOfTheSameThread() async {
+        let inbox = await reading(incoming)
+        inbox.showIndex()
+        let gate = InboxGate("get")
+        let opening = Task { await inbox.select("a", client: InboxClient(transport: gate)) }
+        await gate.wait()
+        #expect(inbox.open?.id == "a")
+
+        // The new selection has no messages here. It must not inherit the old reader while it waits.
+        let cold = InboxGate("get")
+        let switching = Task { await inbox.select("b", client: InboxClient(transport: cold)) }
+        await cold.wait()
+        #expect(inbox.open == nil)
+        #expect(inbox.openText.isEmpty)
+        #expect(inbox.openQuestion == nil)
+        #expect(inbox.openAnswers.isEmpty)
+
+        await inbox.select("a", client: InboxClient(transport: FakeInboxPlugin(["get": later])))
+        nonisolated(unsafe) var updates = 0
+        withObservationTracking { _ = inbox.open } onChange: { updates += 1 }
+        await cold.finish(other)
+        await switching.value
+        // Even an identical timestamp cannot make the older request current again.
+        var stale = sent.objectValue ?? [:]
+        stale["updatedAt"] = later["updatedAt"]
+        await gate.finish(.object(stale))
+        await opening.value
+        #expect(updates == 0)
+        #expect(inbox.open?.id == "a")
+        #expect(inbox.open?.messages.last?.id == "m3")
+        #expect(inbox.openText["b1"] == nil)
+    }
+
+    @Test func aFullRowIsUsableBeforeGetAndAHostChangeDropsIt() async {
+        let inbox = InboxModelTests.makeInbox()
+        let full: JSONValue = ["conversations": .array([incoming])]
+        let client = InboxClient(transport: FakeInboxPlugin(["list": full]))
+        await inbox.refresh(target: "host", client: client)
+        let gate = InboxGate("get")
+        let opening = Task { await inbox.select("a", client: InboxClient(transport: gate)) }
+        await gate.wait()
+        #expect(inbox.open?.messages.first?.text == "Ready?")
+        await gate.finish(incoming)
+        await opening.value
+        #expect(inbox.openText["m1"].map { String($0.characters) } == "Ready?")
+
+        let summary: JSONValue = ["conversations": [["id": "a", "state": "closed"]]]
+        await inbox.refresh(target: "other", client: InboxClient(transport: FakeInboxPlugin(["list": summary])))
+        await inbox.select("a", client: nil)
+        #expect(inbox.open == nil)
+        #expect(inbox.openText.isEmpty)
+    }
+
+    @Test func archivingKeepsTheSentCopyAcrossASummaryPoll() async {
+        let inbox = await reading(incoming)
+        let client = InboxClient(transport: FakeInboxPlugin(["send": sent]))
+        #expect(await inbox.reply(.archiving, client: client))
+        await poll(inbox, sent)
+        await inbox.select("a", client: nil)
+        #expect(inbox.open?.messages.last?.id == "m2")
+        #expect(inbox.openQuestion == nil)
+    }
+
+    @Test func theNinthReaderEvictsTheLeastRecentlyOpenedConversation() async {
+        let inbox = InboxModelTests.makeInbox()
+        for number in 0..<9 {
+            let id = String(number)
+            let row: JSONValue = ["id": .string(id), "state": "waiting_on_you",
+                                  "messages": [["id": "shared", "from": "Engine", "text": .string(id)]]]
+            await inbox.select(id, client: InboxClient(transport: FakeInboxPlugin(["get": row])))
+        }
+        await inbox.select("0", client: nil)
+        #expect(inbox.open == nil)
+        await inbox.select("1", client: nil)
+        #expect(inbox.open?.id == "1")
+        #expect(inbox.openText["shared"].map { String($0.characters) } == "1")
+    }
+
     @Test func pollingTheSentMessageBeforeAcknowledgementClearsItsDraftOnce() async {
         let inbox = await reading(incoming)
         let gate = InboxGate("send")
