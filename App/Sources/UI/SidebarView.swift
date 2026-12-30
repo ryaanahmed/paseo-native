@@ -63,7 +63,8 @@ struct SidebarView: View {
     @ViewBuilder private var sidebarContent: some View {
         @Bindable var model = model
         // Derived in the store once per change of the sessions; this body only looks things up in it.
-        let lists = model.sidebarLists
+        let presentation = model.sidebarPresentation
+        let lists = presentation.lists
         VStack(spacing: 8) {
             let count = model.inbox.waitingCount
             let workshop = String(localized: "Karkhana", bundle: AppBuild.resources)
@@ -75,12 +76,13 @@ struct SidebarView: View {
             .pickerStyle(.segmented).labelsHidden()
             .padding(.horizontal, 12).padding(.top, 6)
             SearchCapsule(text: $model.search).padding(.horizontal, 12)
-            sidebarScroll(lists)
+            sidebarScroll(presentation)
         }
         .task { await model.runSidebar() }
     }
 
-    private func sidebarScroll(_ lists: AppModel.SidebarLists) -> some View {
+    private func sidebarScroll(_ presentation: AppModel.SidebarPresentation) -> some View {
+        let lists = presentation.lists
         let content = lists.content
         let groups = content.groups
         return ScrollView {
@@ -109,18 +111,14 @@ struct SidebarView: View {
                 let shortcuts = commandHeld ? lists.shortcuts : [:]
                 ForEach(groups) { group in
                     if group.isKarkhana {
-                        if group.holdsSeats {
-                            seatsRow.disabled(!model.inbox.isShown)
+                        let collapsed = presentation.collapsedWorkshopGroups[group.id]
+                        let visible: [SessionGroup.Row] = if let collapsed {
+                            collapsed.viewedChat.map { [$0] } ?? []
                         } else {
-                            HStack {
-                                Text(group.name).foregroundStyle(Theme.muted)
-                                Spacer()
-                                WorkshopDiscussionButton().labelStyle(.iconOnly)
-                                    .buttonStyle(.plain).disabled(!model.inbox.isShown)
-                            }
-                            .font(.ui(size: Theme.base)).padding(.horizontal, 18).frame(minHeight: inboxNavigationRowHeight)
+                            group.rows
                         }
-                        ForEach(group.rows, id: \.ref) { row in
+                        workshopHeader(group, collapsed: collapsed)
+                        ForEach(visible, id: \.ref) { row in
                             workshopRow(row, key: group.rowKey(row), label: lists.seatLabels[row.ref],
                                         activities: activities, shortcuts: shortcuts)
                         }
@@ -326,6 +324,62 @@ struct SidebarView: View {
         .help("Inbox (⌘I)")
     }
 
+    private func workshopHeader(_ group: SessionGroup, collapsed: AppModel.CollapsedWorkshopGroup?) -> some View {
+        // The chevron, page link and new discussion each have their own hit area.
+        HStack(spacing: 6) {
+            if group.holdsSeats {
+                seatsRow.disabled(!model.inbox.isShown)
+            } else {
+                Button { model.toggleGroupCollapsed(group.id) } label: {
+                    Text(group.name).foregroundStyle(Theme.muted)
+                        .frame(maxWidth: .infinity, minHeight: inboxNavigationRowHeight, alignment: .leading)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .padding(.leading, 10)
+                WorkshopDiscussionButton().labelStyle(.iconOnly)
+                    .buttonStyle(.plain).disabled(!model.inbox.isShown)
+            }
+            if let collapsed, let next = collapsed.firstWaitingChat {
+                Button {
+                    model.expandGroup(group.id)
+                    model.openSeatSession(next)
+                } label: {
+                    groupAttentionBadge(collapsed.waitingCount)
+                        .foregroundStyle(Theme.muted)
+                        .mobileTouchTarget()
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(Text("Chats that need you", bundle: AppBuild.resources))
+                .accessibilityValue(Text("\(collapsed.waitingCount)"))
+            }
+            Button { model.toggleGroupCollapsed(group.id) } label: {
+                Image(systemName: "chevron.right")
+                    .font(.ui(size: 10, weight: .semibold))
+                    .rotationEffect(.degrees(collapsed == nil ? 90 : 0))
+                    .foregroundStyle(Theme.muted)
+                    .frame(width: projectActionSize, height: projectActionSize)
+                    .mobileTouchTarget()
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(workshopChevronLabel(projects: group.holdsSeats, collapsed: collapsed != nil))
+        }
+        .font(.ui(size: Theme.base))
+        .frame(minHeight: inboxNavigationRowHeight)
+        .padding(.horizontal, 8)
+        .padding(.bottom, group.holdsSeats ? 2 : 0)
+    }
+
+    private func workshopChevronLabel(projects: Bool, collapsed: Bool) -> Text {
+        if projects {
+            return collapsed ? Text("Expand Projects", bundle: AppBuild.resources)
+                : Text("Collapse Projects", bundle: AppBuild.resources)
+        }
+        return collapsed ? Text("Expand Discussions", bundle: AppBuild.resources)
+            : Text("Collapse Discussions", bundle: AppBuild.resources)
+    }
+
     /// The seats' page, under the inbox and shown with it.
     private var seatsRow: some View {
         #if os(iOS)
@@ -346,8 +400,17 @@ struct SidebarView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .padding(.horizontal, 8).padding(.bottom, 2)
         .help("Projects, decisions and Karigars")
+    }
+
+    private func groupAttentionBadge(_ count: Int) -> some View {
+        HStack(spacing: 3) {
+            Circle().fill(Theme.accent).frame(width: 5, height: 5)
+            Text("\(count)").monospacedDigit()
+        }
+        .font(.ui(size: 11, weight: .medium))
+        .padding(.horizontal, 6).frame(minHeight: 24)
+        .background(Theme.accent.opacity(0.1), in: Capsule())
     }
 
     private var inboxNavigationRowHeight: CGFloat {
@@ -452,13 +515,7 @@ struct SidebarView: View {
                         model.open(next)
                         model.revealDetail += 1
                     } label: {
-                        HStack(spacing: 3) {
-                            Circle().fill(Theme.accent).frame(width: 5, height: 5)
-                            Text("\(unread.count)").monospacedDigit()
-                        }
-                        .font(.ui(size: 11, weight: .medium))
-                        .padding(.horizontal, 6).frame(minHeight: 24)
-                        .background(Theme.accent.opacity(0.1), in: Capsule())
+                        groupAttentionBadge(unread.count)
                     }
                     .buttonStyle(.plain)
                     .help("查看新回复")

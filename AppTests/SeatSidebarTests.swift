@@ -20,7 +20,7 @@ import Testing
 
     /// One host with the seat Engine, his own session and a discussion in the seats' root workspace, a session with
     /// a parent in a lane of the same project, and another project with a parented session of its own.
-    static func model(adHoc: Bool = true) async -> (AppModel, HostStore) {
+    static func model(adHoc: Bool = true, otherHosts: [HostStore] = []) async -> (AppModel, HostStore) {
         let host = InboxConversationTests.host()
         host.workspaces["root"] = workspace("root", project: "sa", name: "strengtharchitect")
         host.workspaces["lane"] = workspace("lane", project: "sa", name: "strengtharchitect")
@@ -35,7 +35,7 @@ import Testing
         host.agents["calc"] = session("calc", workspace: "calc", minute: 30)
         host.agents["calc-child"] = session("calc-child", workspace: "calc", parent: "gone", minute: 31)
         host.projects["sa"] = Project(["projectId": "sa", "projectDisplayName": "strengtharchitect"])!
-        let model = AppModel(testHosts: [host])
+        let model = AppModel(testHosts: [host] + otherHosts)
         model.hostFilter = nil
         model.grouping = .project
         model.sort = .updated
@@ -62,6 +62,100 @@ import Testing
         #expect(model.sidebarListsSession("engine", on: host))
         #expect(model.sidebarListsSession("mine", on: host))
         #expect(model.sidebarListsSession("calc-child", on: host))
+    }
+
+    @Test func workshopCollapseKeepsTheViewedChatAndSearchResultsInKeyboardOrder() async {
+        let (model, host) = await Self.model()
+        let original = model.collapsedGroups
+        defer { model.setCollapsedGroups(original) }
+        model.setCollapsedGroups([])
+        let visited = AgentRef(serverId: host.id, agentId: "discuss")
+        let engine = AgentRef(serverId: host.id, agentId: "engine")
+        host.agents[engine.agentId] = InboxModelTests.session(engine.agentId, [
+            "workspaceId": "root", "attentionReason": "permission"
+        ])
+        #expect(model.sidebarPresentation.collapsedWorkshopGroups.isEmpty)
+        #expect(model.navSidebarRows.map(\.ref.agentId) == ["started-by-seat", "discuss", "mine", "engine"])
+
+        model.destination = .agent(visited)
+        model.toggleGroupCollapsed("discussions")
+        #expect(model.navSidebarRows.map(\.ref) == [visited, engine])
+        model.performNav(.focus(.sidebar))
+        model.performNav(.move(1))
+        #expect(model.keyboard.sidebarRow?.ref == engine)
+        model.performNav(.move(-1))
+        #expect(model.keyboard.sidebarRow?.ref == visited)
+
+        model.toggleGroupCollapsed("seats")
+        let collapsed = model.sidebarPresentation.collapsedWorkshopGroups
+        #expect(collapsed["discussions"]?.viewedChat?.ref == visited)
+        #expect(collapsed["seats"]?.viewedChat == nil)
+        #expect(collapsed["seats"]?.waitingCount == 1)
+        #expect(collapsed["seats"]?.firstWaitingChat == engine)
+        #expect(model.navSidebarRows.map(\.ref) == [visited])
+        #expect(AppModel(testHosts: [host]).collapsedGroups == ["discussions", "seats"])
+
+        model.destination = .agent(engine)
+        #expect(model.sidebarPresentation.collapsedWorkshopGroups["seats"]?.viewedChat?.ref == engine)
+        #expect(model.navSidebarRows.map(\.ref) == [engine])
+
+        model.search = "s"
+        #expect(model.sidebarPresentation.collapsedWorkshopGroups.isEmpty)
+        #expect(model.navSidebarRows.map(\.ref.agentId) == ["started-by-seat", "discuss", "mine", "engine"])
+        model.search = ""
+        #expect(model.navSidebarRows.map(\.ref) == [engine])
+        model.toggleGroupCollapsed("seats")
+        model.toggleGroupCollapsed("discussions")
+        #expect(model.sidebarPresentation.collapsedWorkshopGroups.isEmpty)
+        #expect(model.navSidebarRows.map(\.ref.agentId) == ["started-by-seat", "discuss", "mine", "engine"])
+    }
+
+    @Test func pausedProjectUsesTheLatestUnassignedChatWithItsName() async {
+        let other = HostStore(offer: .direct(serverId: "other-host", endpoint: "localhost:1", useTls: false, password: nil),
+                              label: "Other host", clientId: "test", appVersion: "test")
+        let (model, host) = await Self.model(otherHosts: [other])
+        host.workspaces["lane"] = Workspace(["id": "lane", "projectId": "sa",
+                                            "projectRootPath": "/w/strengtharchitect", "title": "Older work"])!
+        host.agents["older"] = Self.session("older", workspace: "lane", title: "Support route", minute: 12)
+        host.agents["paused"] = Self.session("paused", workspace: "outside-workshop", title: "SUPPORT ROUTE", minute: 14)
+        host.agents["active"] = Self.session("active", workspace: "root", title: "Support Route", minute: 16)
+        other.agents["same-name"] = Self.session("same-name", workspace: "other", title: "Support Route", minute: 18)
+        let plugin = FakeInboxPlugin(["list": ["conversations": [], "seats": [
+            ["assignmentId": "paused-seat", "state": "paused", "name": "Support route"],
+            ["assignmentId": "active-seat", "state": "active", "name": "Support route", "agentId": "active"]
+        ]]])
+        await model.inbox.refresh(target: host.id, client: InboxClient(transport: plugin))
+        let groups = model.sidebar.groups
+        #expect(groups[0].rows.map(\.ref.agentId).contains("older"))
+        #expect(Set(groups[1].rows.map(\.ref.agentId)) == ["paused", "active"])
+        let paused = AgentRef(serverId: host.id, agentId: "paused")
+        let active = AgentRef(serverId: host.id, agentId: "active")
+        let pausedLabel = String(localized: "Paused", bundle: AppBuild.resources)
+        #expect(model.sidebarLists.seatLabels[paused] == "Support route · " + pausedLabel)
+        #expect(model.sidebarLists.seatLabels[active] == "Support route")
+
+        // Searching for the older chat's workspace doesn't promote it to Projects.
+        model.search = "Older work"
+        #expect(model.sidebar.groups[0].rows.map(\.ref.agentId).contains("older"))
+        #expect(model.sidebar.groups[1].rows.isEmpty)
+
+        model.sidebarTab = .sessions
+        #expect(model.orderedSessions.contains(AgentRef(serverId: other.id, agentId: "same-name")))
+        #expect(!model.orderedSessions.contains(paused))
+        model.openSidebarLink(paused)
+        #expect(model.sidebarTab == .karkhana)
+        #expect(model.destination == .agent(paused))
+    }
+
+    @Test func maintenanceChatsAreAbsentFromBothWorkshopGroups() async {
+        let (model, host) = await Self.model()
+        host.agents["maintenance"] = Self.session("maintenance", workspace: "root", title: "maintenance: winbox")
+        host.agents["registered"] = Self.session("registered", workspace: "root", title: "maintenance: mac")
+        let plugin = FakeInboxPlugin(["list": ["conversations": [], "seats": [["name": "Host", "agentId": "registered"]]]])
+        await model.inbox.refresh(target: host.id, client: InboxClient(transport: plugin))
+        let groups = model.sidebar.groups
+        #expect(groups[0].rows.map(\.ref.agentId) == ["started-by-seat", "engine", "discuss", "mine"])
+        #expect(groups[1].rows.isEmpty)
     }
 
     @Test func aCoordinatorGetsARowAndItsWorkerStaysInTheAuxiliaryList() async throws {

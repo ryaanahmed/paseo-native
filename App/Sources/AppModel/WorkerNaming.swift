@@ -24,6 +24,10 @@ enum WorkerNaming {
         return titlePrefixes.contains { title.hasPrefix($0) }
     }
 
+    static func isMaintenanceTitle(_ title: String?) -> Bool {
+        title?.hasPrefix("maintenance:") == true
+    }
+
     /// Every seat's open and settled runs by agent id. An open run wins over a settled one with the same agent,
     /// and within a kind the first seat in the readout's order wins.
     static func runs(_ state: SeatState?) -> [String: SeatRun] {

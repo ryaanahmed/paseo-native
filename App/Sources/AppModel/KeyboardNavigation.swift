@@ -311,12 +311,13 @@ struct TimelineKeyTarget {
                             isSelected: (String, Agent) -> Bool) -> [NavSidebarRow] {
         var result: [NavSidebarRow] = []
         for group in groups {
-            let isCollapsed = !group.isKarkhana && collapsed.contains(group.id) && !searching
+            let isCollapsed = collapsed.contains(group.id) && !searching
             for (index, row) in group.rows.enumerated() {
                 if isCollapsed && !isSelected(row.serverId, row.agent) { continue }
                 let key = group.rowKey(row)
                 result.append(NavSidebarRow(id: "row:" + key, ref: AgentRef(serverId: row.serverId, agentId: row.agent.id),
                                             groupId: group.id, indexInGroup: index, isChild: false))
+                guard !group.isKarkhana else { continue }
                 let children = row.agent.workspaceId.flatMap { workspaceSessions[row.serverId + "|" + $0] } ?? []
                 guard children.count > 1, searching || expandedSessionRows.contains(key) else { continue }
                 for child in children {
