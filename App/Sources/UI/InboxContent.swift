@@ -14,7 +14,6 @@ import SwiftUI
 
 struct InboxIndexRowContent: View {
     let row: InboxIndexRow
-    let draft: Bool
 
     @ViewBuilder var body: some View {
         switch row.item {
@@ -27,7 +26,7 @@ struct InboxIndexRowContent: View {
                         Text(location == .inbox ? "Inbox" : "Archive")
                             .font(.ui(size: 11)).foregroundStyle(Theme.muted).fixedSize()
                     }
-                    if draft { Text("draft").font(.ui(size: 11)).foregroundStyle(Theme.accent) }
+                    InboxDraftMark(id: c.id)
                     if let at = c.updatedAt { InboxTime(date: at).font(.ui(size: 11)).foregroundStyle(Theme.muted) }
                 }
                 HStack(spacing: 6) {
@@ -54,6 +53,18 @@ struct InboxIndexRowContent: View {
                 Text(p.count > 1 ? String(localized: "\(p.request) and \(p.count - 1) more", bundle: AppBuild.resources) : p.request)
                     .font(.ui(size: 11)).foregroundStyle(Theme.muted).lineLimit(1)
             }
+        }
+    }
+}
+
+/// Only the marks observe drafts starting and ending. Typing within a draft leaves them alone.
+private struct InboxDraftMark: View {
+    let id: String
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        if model.inbox.drafts.conversationsWithDrafts.contains(id) {
+            Text("draft").font(.ui(size: 11)).foregroundStyle(Theme.accent)
         }
     }
 }
@@ -85,15 +96,47 @@ struct InboxMarks: View {
     }
 }
 
-struct InboxProjectPicker: View {
-    @Bindable var inbox: InboxModel
+#if DEBUG
+/// Count actual builds in one offscreen window, even when another suite mounts an inbox.
+@MainActor final class InboxBuildProbe {
+    static var recording: InboxBuildProbe?
+    let inbox: InboxModel
+    var index = 0
+    var rows = 0
+    var headers = 0
+    var lists = 0
+    var actions = 0
+    var menus = 0
+    var entries = 0
+    var reader = 0
+    var composer = 0
+
+    init(_ inbox: InboxModel) { self.inbox = inbox }
+
+    static func count(_ key: ReferenceWritableKeyPath<InboxBuildProbe, Int>, in inbox: InboxModel) {
+        guard let recording, recording.inbox === inbox else { return }
+        recording[keyPath: key] += 1
+    }
+}
+#endif
+
+/// Parent updates keep the native picker mounted. Its own observation of projects refreshes the choices.
+struct InboxProjectPicker: View, Equatable {
+    let inbox: InboxModel
+
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool { lhs.inbox === rhs.inbox }
 
     var body: some View {
+        #if DEBUG
+        let _ = InboxBuildProbe.count(\.menus, in: self.inbox)
+        #endif
+        let projects = self.inbox.projects
+        @Bindable var inbox = self.inbox
         Picker("Project", selection: $inbox.project) {
             Text("All").tag(nil as InboxProject?)
-            if !inbox.projects.active.isEmpty { Section("Active") { choices(inbox.projects.active) } }
-            if !inbox.projects.paused.isEmpty { Section("Paused") { choices(inbox.projects.paused) } }
-            if !inbox.projects.finished.isEmpty { Section("Finished") { choices(inbox.projects.finished) } }
+            if !projects.active.isEmpty { Section("Active") { choices(projects.active) } }
+            if !projects.paused.isEmpty { Section("Paused") { choices(projects.paused) } }
+            if !projects.finished.isEmpty { Section("Finished") { choices(projects.finished) } }
         }
         .pickerStyle(.menu)
         .lineLimit(1)
@@ -101,6 +144,9 @@ struct InboxProjectPicker: View {
 
     private func choices(_ entries: [InboxProjects.Entry]) -> some View {
         ForEach(entries) { entry in
+            #if DEBUG
+            let _ = InboxBuildProbe.count(\.entries, in: inbox)
+            #endif
             Text(verbatim: entry.title).tag(Optional(entry.id))
         }
     }

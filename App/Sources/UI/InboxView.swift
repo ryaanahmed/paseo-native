@@ -38,7 +38,7 @@ struct InboxView: View {
     @ViewBuilder private var page: some View {
         switch model.inbox.selection {
         case nil:
-            InboxIndexView()
+            InboxIndexView(index: model.inboxGroups.index).equatable()
         case .write:
             VStack(spacing: 0) {
                 InboxBackBar()
@@ -209,27 +209,20 @@ private struct InboxHistoryNote: View {
 
 /// The inbox shows what waits on the owner, then the dimmed co-founder section. Archive shows the closed
 /// conversations and those waiting on a seat, all of them or only mail without a response.
-private struct InboxIndexView: View {
+private struct InboxIndexView: View, Equatable {
+    let index: InboxIndex
     @Environment(AppModel.self) private var model
-    @FocusState private var filterFocused: Bool
+
+    // A seat changing status can publish new groups without changing either section of the index.
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool { lhs.index == rhs.index }
 
     var body: some View {
-        let index = model.inboxGroups.index
+        #if DEBUG
+        let _ = InboxBuildProbe.count(\.index, in: model.inbox)
+        #endif
         let done = model.inbox.showDone
-        let drafts = model.inbox.drafts.conversationsWithDrafts
         VStack(spacing: 0) {
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 12) {
-                    lists(done: done).frame(width: done ? 470 : 342)
-                    actions
-                }
-                VStack(alignment: .leading, spacing: 8) {
-                    lists(done: done)
-                    actions
-                }
-            }
-            .padding(.vertical, 10)
-            .modifier(InboxColumn())
+            InboxIndexHeader()
             if model.inbox.wantsHistory { InboxHistoryNote() }
             PaneDivider(.horizontal)
 
@@ -240,8 +233,7 @@ private struct InboxIndexView: View {
                             Button("Show newer") { goToPage(newer) }.modifier(InboxColumn())
                         }
                         ForEach(model.inbox.visibleRows(index)) { row in
-                            InboxIndexRowView(row: row, dimmed: false,
-                                              draft: row.conversationId.map { drafts.contains($0) } ?? false)
+                            InboxIndexRowView(row: row, dimmed: false)
                         }
                         if let older = model.inbox.pageTarget(index, older: true) {
                             Button("Show older") { goToPage(older) }.modifier(InboxColumn())
@@ -255,8 +247,7 @@ private struct InboxIndexView: View {
                                 .padding(.vertical, 6)
                                 .modifier(InboxColumn(probe: .coFounderSectionTitle))
                             ForEach(index.withCoFounder) { row in
-                                InboxIndexRowView(row: row, dimmed: true,
-                                                  draft: row.conversationId.map { drafts.contains($0) } ?? false)
+                                InboxIndexRowView(row: row, dimmed: true)
                             }
                         }
                         if index.isEmpty {
@@ -283,10 +274,6 @@ private struct InboxIndexView: View {
                     .modifier(InboxColumn())
             }
         }
-        .onReceive(NotificationCenter.default.publisher(for: .focusInboxFilter)) { _ in filterFocused = true }
-        .onReceive(NotificationCenter.default.publisher(for: .dismissInboxFilter)) { notification in
-            if notification.object as? AppModel === model { filterFocused = false }
-        }
     }
 
     private func goToPage(_ id: String) {
@@ -294,12 +281,84 @@ private struct InboxIndexView: View {
         model.keyboard.inboxRow = id
     }
 
+    private func emptyText(done: Bool) -> String {
+        inboxEmptyText(filtered: !model.inbox.filter.isEmpty, done: done, archiveFilter: model.inbox.archiveFilter,
+                       project: model.inbox.projects.entry(model.inbox.project)?.name)
+    }
+}
+
+/// Measure the ideal width of the actions just as the single-row candidate does. Both arrangements
+/// use the same two controls, so resizing keeps the menu and the focused search field alive.
+private struct InboxHeaderLayout: Layout {
+    let listWidth: CGFloat
+
+    private func sizes(_ width: CGFloat?, _ views: Subviews) -> (lists: CGSize, actions: CGSize, stacked: Bool) {
+        let start = listWidth + 12
+        let ideal = views[1].sizeThatFits(.unspecified)
+        let available = width.flatMap { $0.isFinite ? $0 : nil } ?? start + ideal.width
+        if available >= start + ideal.width {
+            let lists = views[0].sizeThatFits(.init(width: listWidth, height: nil))
+            let actions = views[1].sizeThatFits(.init(width: available - start, height: nil))
+            return (lists, actions, false)
+        }
+        let row = ProposedViewSize(width: available, height: nil)
+        return (views[0].sizeThatFits(row), views[1].sizeThatFits(row), true)
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let (lists, actions, stacked) = sizes(proposal.width, subviews)
+        if stacked {
+            return CGSize(width: max(lists.width, actions.width), height: lists.height + 8 + actions.height)
+        }
+        return CGSize(width: listWidth + 12 + actions.width, height: max(lists.height, actions.height))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let (lists, _, stacked) = sizes(proposal.width, subviews)
+        if stacked {
+            let row = ProposedViewSize(width: bounds.width, height: nil)
+            subviews[0].place(at: bounds.origin, proposal: row)
+            subviews[1].place(at: CGPoint(x: bounds.minX, y: bounds.minY + lists.height + 8), proposal: row)
+        } else {
+            subviews[0].place(at: CGPoint(x: bounds.minX + listWidth / 2, y: bounds.midY), anchor: .center,
+                              proposal: .init(width: listWidth, height: nil))
+            subviews[1].place(at: CGPoint(x: bounds.minX + listWidth + 12, y: bounds.midY), anchor: .leading,
+                              proposal: .init(width: bounds.width - listWidth - 12, height: nil))
+        }
+    }
+}
+
+private struct InboxIndexHeader: View {
+    @Environment(AppModel.self) private var model
+    @FocusState private var filterFocused: Bool
+
+    var body: some View {
+        #if DEBUG
+        let _ = InboxBuildProbe.count(\.headers, in: model.inbox)
+        #endif
+        let done = model.inbox.showDone
+        InboxHeaderLayout(listWidth: done ? 470 : 342) {
+            lists(done: done)
+            actions
+        }
+        .padding(.vertical, 10)
+        .modifier(InboxColumn())
+        .onReceive(NotificationCenter.default.publisher(for: .focusInboxFilter)) { _ in filterFocused = true }
+        .onReceive(NotificationCenter.default.publisher(for: .dismissInboxFilter)) { notification in
+            if notification.object as? AppModel === model { filterFocused = false }
+        }
+    }
+
     private func lists(done: Bool) -> some View {
+        #if DEBUG
+        InboxBuildProbe.count(\.lists, in: model.inbox)
+        #endif
         @Bindable var inbox = model.inbox
         return HStack(spacing: 12) {
             listButton(showsDone: false, selected: !done)
             listButton(showsDone: true, selected: done)
             InboxProjectPicker(inbox: inbox)
+                .equatable()
                 .labelsHidden()
                 .frame(minWidth: 90, maxWidth: 160)
                 .modifier(InboxColumnProbe(target: .project))
@@ -316,6 +375,9 @@ private struct InboxIndexView: View {
     }
 
     private var actions: some View {
+        #if DEBUG
+        InboxBuildProbe.count(\.actions, in: model.inbox)
+        #endif
         @Bindable var inbox = model.inbox
         return HStack(spacing: 12) {
             TextField("Filter (/)", text: $inbox.filter)
@@ -361,11 +423,6 @@ private struct InboxIndexView: View {
         #endif
     }
 
-    private func emptyText(done: Bool) -> String {
-        inboxEmptyText(filtered: !model.inbox.filter.isEmpty, done: done, archiveFilter: model.inbox.archiveFilter,
-                       project: model.inbox.projects.entry(model.inbox.project)?.name)
-    }
-
     /// Leaves the filter for nav mode, with the highlight on the first row it kept.
     private func leaveFilter(clearing: Bool) {
         if clearing { model.inbox.filter = "" }
@@ -406,15 +463,17 @@ struct InboxListButtonProbe: PrimitiveButtonStyle {
 private struct InboxIndexRowView: View {
     let row: InboxIndexRow
     let dimmed: Bool
-    let draft: Bool
     @Environment(AppModel.self) private var model
 
     var body: some View {
+        #if DEBUG
+        let _ = InboxBuildProbe.count(\.rows, in: model.inbox)
+        #endif
         HStack(alignment: .top, spacing: 6) {
             Button { model.openInboxRow(row) } label: {
                 HStack(alignment: .top, spacing: 4) {
                     InboxMarks(waitingOnYou: row.waitingOnYou, card: row.card).padding(.top, 2)
-                    InboxIndexRowContent(row: row, draft: draft)
+                    InboxIndexRowContent(row: row)
                 }
                 .contentShape(Rectangle())
             }
@@ -471,6 +530,9 @@ private struct InboxConversationView: View {
     private var newer: ArraySlice<InboxMessage> { conversation.messages.dropFirst(firstFull) }
 
     var body: some View {
+        #if DEBUG
+        let _ = InboxBuildProbe.count(\.reader, in: model.inbox)
+        #endif
         let question = model.inbox.openQuestion
         let palette = ReplyPalette.current(for: environment)
         // Read here so the view redraws when focus moves and its key handlers see where it is now.
@@ -528,7 +590,7 @@ private struct InboxConversationView: View {
             }
 
             Rectangle().fill(Theme.borderAccent).frame(height: 1)
-            composer(question: question)
+            InboxReplyComposer(conversation: conversation, question: question, focus: $focus, reply: reply)
         }
         // A send of his, by key or button, shows his message: one scroll per send. A Command-Return send keeps the
         // reader and the keys in the reply box, which the store has emptied, for the next message. Any other send
@@ -552,15 +614,8 @@ private struct InboxConversationView: View {
             if model.inbox.takeReplyFocus(conversation.id) { focus = .text }
         }
         .onDisappear { model.keyboard.hideReader(keyScrolls) }
-        .inboxKeyboard($focus, focused: focused, order: tabOrder(question: question), press: press, step: { _, _ in false })
+        .inboxKeyboard($focus, focused: focused, order: { tabOrder(question: question) }, press: press, step: { _, _ in false })
         .inboxNavKeys($focus, focused: focused)
-    }
-
-    /// The reply box, kept as this conversation's draft in the store.
-    private var text: Binding<String> {
-        let drafts = model.inbox.drafts
-        let id = conversation.id
-        return Binding(get: { drafts.reply(id) }, set: { drafts.setReply($0, for: id) })
     }
 
     private var deliveryEnabled: Bool {
@@ -568,7 +623,7 @@ private struct InboxConversationView: View {
     }
 
     private var canSend: Bool {
-        deliveryEnabled && !model.inbox.drafts.reply(conversation.id).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        deliveryEnabled && model.inbox.drafts.conversationsWithDrafts.contains(conversation.id)
     }
 
     private func tabOrder(question: InboxMessage?) -> [InboxFocus] {
@@ -585,59 +640,6 @@ private struct InboxConversationView: View {
         case .to, .subject, .text: return false
         }
         return true
-    }
-
-    private func replyPlaceholder(question: InboxMessage?) -> String {
-        if conversation.replyRoute?.kind == .unavailable {
-            return String(localized: "Reply", bundle: AppBuild.resources)
-        }
-        let recipient = conversation.replyRoute?.name ?? conversation.seat
-        return question == nil
-            ? String(localized: "Reply to \(recipient)…", bundle: AppBuild.resources)
-            : String(localized: "Reply to \(recipient), or a note for your answer…", bundle: AppBuild.resources)
-    }
-
-    private func composer(question: InboxMessage?) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            if let failure = model.inbox.replyFailure {
-                Text(verbatim: failure).font(.ui(size: 12)).foregroundStyle(Theme.destructive)
-            }
-            InboxReplyNotice(route: conversation.replyRoute)
-                .font(.ui(size: 12))
-                .fixedSize(horizontal: false, vertical: true)
-            if let question {
-                HStack(spacing: 6) {
-                    Text("Answer").font(.ui(size: 12)).foregroundStyle(Theme.muted)
-                    ForEach(question.options, id: \.n) { o in
-                        Button("\(o.n)") { answer(o.n) }
-                            .font(.ui(size: 13, weight: .medium))
-                            .help(o.text)
-                            .disabled(!deliveryEnabled)
-                            .focusable()
-                            .focused($focus, equals: .option(o.n))
-                    }
-                    if conversation.replyRoute?.kind != .unavailable {
-                        Text("or press its number; the text below goes with it as a note")
-                            .font(.ui(size: 11)).foregroundStyle(Theme.extraMuted).lineLimit(1)
-                    }
-                }
-            }
-            InboxTextBox(text: text, placeholder: replyPlaceholder(question: question), focus: $focus, send: reply)
-                .modifier(InboxColumnProbe(target: .replyBox))
-            HStack(spacing: 10) {
-                InboxSendButton(enabled: canSend, busy: model.inbox.busy, focus: $focus, route: conversation.replyRoute) { reply(.archiving) }
-                Spacer()
-                if conversation.state != .closed {
-                    Button("Archive") { close() }
-                        .help("Archive the conversation and return to the list (e)")
-                        .disabled(model.inbox.busy)
-                        .focusable()
-                        .focused($focus, equals: .done)
-                }
-            }
-        }
-        .padding(.vertical, 12)
-        .modifier(InboxColumn())
     }
 
     /// The conversation's one programmatic scroll, to the bottom marker. It is issued from an event (the opening,
@@ -979,8 +981,8 @@ struct InboxTextFrame: Layout {
     }
 }
 
-/// A run of the open conversation's messages, compared by value. A keystroke in the reply box and each scroll step
-/// run the conversation's `body` again, and a message arriving changes only the newer run, so the older messages'
+/// A run of the open conversation's messages, compared by value. A scroll step can run the conversation's `body`
+/// again, and a message arriving changes only the newer run, so the older messages'
 /// run is left alone and their lazy stack keeps the height it estimated. Updated, the stack estimated its rows
 /// again: everything below it moved, at an unchanged offset, by 119 points when a message arrived and by hundreds
 /// to thousands on a wheel step, so he lost his place.
@@ -1310,6 +1312,83 @@ private struct InboxMessageView: View {
     }
 }
 
+/// Constructing a text binding can read its initial value. Keep that read and Send inside the composer.
+private struct InboxReplyComposer: View {
+    let conversation: InboxConversation
+    let question: InboxMessage?
+    var focus: FocusState<InboxFocus?>.Binding
+    let reply: (InboxSendKind) -> Void
+    @Environment(AppModel.self) private var model
+
+    private var deliveryEnabled: Bool {
+        conversation.replyRoute?.kind != .unavailable && !model.inbox.busy
+    }
+
+    /// The reply box, kept as this conversation's draft in the store.
+    private var text: Binding<String> {
+        let drafts = model.inbox.drafts
+        let id = conversation.id
+        return Binding(get: { drafts.reply(id) }, set: { drafts.setReply($0, for: id) })
+    }
+
+    private func replyPlaceholder(question: InboxMessage?) -> String {
+        if conversation.replyRoute?.kind == .unavailable {
+            return String(localized: "Reply", bundle: AppBuild.resources)
+        }
+        let recipient = conversation.replyRoute?.name ?? conversation.seat
+        return question == nil
+            ? String(localized: "Reply to \(recipient)…", bundle: AppBuild.resources)
+            : String(localized: "Reply to \(recipient), or a note for your answer…", bundle: AppBuild.resources)
+    }
+
+    var body: some View {
+        #if DEBUG
+        let _ = InboxBuildProbe.count(\.composer, in: model.inbox)
+        #endif
+        let canSend = deliveryEnabled && model.inbox.drafts.conversationsWithDrafts.contains(conversation.id)
+        VStack(alignment: .leading, spacing: 8) {
+            if let failure = model.inbox.replyFailure {
+                Text(verbatim: failure).font(.ui(size: 12)).foregroundStyle(Theme.destructive)
+            }
+            InboxReplyNotice(route: conversation.replyRoute)
+                .font(.ui(size: 12))
+                .fixedSize(horizontal: false, vertical: true)
+            if let question {
+                HStack(spacing: 6) {
+                    Text("Answer").font(.ui(size: 12)).foregroundStyle(Theme.muted)
+                    ForEach(question.options, id: \.n) { o in
+                        Button("\(o.n)") { model.answerInboxCard(o.n) }
+                            .font(.ui(size: 13, weight: .medium))
+                            .help(o.text)
+                            .disabled(!deliveryEnabled)
+                            .focusable()
+                            .focused(focus, equals: .option(o.n))
+                    }
+                    if conversation.replyRoute?.kind != .unavailable {
+                        Text("or press its number; the text below goes with it as a note")
+                            .font(.ui(size: 11)).foregroundStyle(Theme.extraMuted).lineLimit(1)
+                    }
+                }
+            }
+            InboxTextBox(text: text, placeholder: replyPlaceholder(question: question), focus: focus, send: reply)
+                .modifier(InboxColumnProbe(target: .replyBox))
+            HStack(spacing: 10) {
+                InboxSendButton(enabled: canSend, busy: model.inbox.busy, focus: focus, route: conversation.replyRoute) { reply(.archiving) }
+                Spacer()
+                if conversation.state != .closed {
+                    Button("Archive") { model.archiveInboxConversation() }
+                        .help("Archive the conversation and return to the list (e)")
+                        .disabled(model.inbox.busy)
+                        .focusable()
+                        .focused(focus, equals: .done)
+                }
+            }
+        }
+        .padding(.vertical, 12)
+        .modifier(InboxColumn())
+    }
+}
+
 /// The Send button moves the conversation to Archive, as Return in the text box does.
 private struct InboxSendButton: View {
     let enabled: Bool
@@ -1377,12 +1456,13 @@ extension View {
     /// `focused` is the focus as the view's body read it. The handlers use it rather than reading `focus`, which
     /// in a handler gives the value from the last time the body ran; reading it in the body is what makes the body
     /// run again when focus moves.
-    func inboxKeyboard(_ focus: FocusState<InboxFocus?>.Binding, focused: InboxFocus?, order: [InboxFocus],
+    /// Resolve the tab order on Tab so the reader does not observe edits to the reply.
+    func inboxKeyboard(_ focus: FocusState<InboxFocus?>.Binding, focused: InboxFocus?, order: @escaping () -> [InboxFocus],
                        press: @escaping (InboxFocus) -> Bool, step: @escaping (InboxFocus, Int) -> Bool) -> some View {
         // Shift+Tab arrives as the back-tab character.
         onKeyPress(keys: [.tab, KeyEquivalent("\u{19}")], phases: [.down, .repeat]) { key in
             let backward = key.modifiers.contains(.shift) || key.key == KeyEquivalent("\u{19}")
-            focus.wrappedValue = InboxTabOrder.next(after: focused, in: order, backward: backward)
+            focus.wrappedValue = InboxTabOrder.next(after: focused, in: order(), backward: backward)
             return .handled
         }
         .onKeyPress(.space) {
@@ -1449,7 +1529,7 @@ struct InboxWriteView: View {
         .padding(.vertical, 20)
         .modifier(InboxColumn())
         .inboxKeyboard($focus, focused: focused,
-                       order: InboxTabOrder.write(canSend: hasMessage && !model.inbox.busy),
+                       order: { InboxTabOrder.write(canSend: hasMessage && !model.inbox.busy) },
                        press: press, step: step)
         .inboxNavKeys($focus, focused: focused)
         // The form opens with the keyboard in To, and ⌘N puts it back there while the form is shown.

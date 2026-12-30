@@ -138,6 +138,134 @@ import Testing
         return (model, monitor, window, view)
     }
 
+    @Test func resizingAndChangingListsKeepOneSetOfControlsAndOneProjectMenu() async throws {
+        let seats: [JSONValue] = (0..<80).map { number in
+            ["assignmentId": .string("p-\(number)"), "name": .string("Project \(number)"), "state": "active"]
+        }
+        let plugin = FakeInboxPlugin(["list": ["seats": .array(seats), "conversations": []]])
+        let model = await InboxNavigationTests.model(plugin)
+        let probe = InboxBuildProbe(model.inbox)
+        InboxBuildProbe.recording = probe
+        InboxColumnProbe.recording = true
+        InboxColumnProbe.frames.removeAll()
+        let rect = NSRect(x: 0, y: 0, width: 479, height: 600)
+        let window = offscreenWindow(contentRect: rect, styleMask: [.borderless])
+        window.isReleasedWhenClosed = false
+        defer {
+            InboxBuildProbe.recording = nil
+            InboxColumnProbe.recording = false
+            InboxColumnProbe.frames.removeAll()
+            window.contentView = nil
+            window.close()
+        }
+        let view = NSHostingView(rootView: InboxView(model: model).environment(model))
+        view.sizingOptions = []
+        window.contentView = view
+        view.frame = rect
+        view.layoutSubtreeIfNeeded()
+        await InboxKeyboardTests.settle()
+        try #require(probe.headers > 0)
+        try #require(probe.menus > 0)
+        let menus = probe.menus
+        let entries = probe.entries
+
+        // Both widths use the same menu even when Archive adds its own filter.
+        model.inbox.showDone = true
+        await InboxKeyboardTests.settle()
+        let narrowProject = try #require(InboxColumnProbe.frames[.project])
+        let narrowSearch = try #require(InboxColumnProbe.frames[.search])
+        #expect(narrowSearch.minY > narrowProject.maxY)
+        window.setContentSize(NSSize(width: 1100, height: 600))
+        view.layoutSubtreeIfNeeded()
+        await InboxKeyboardTests.settle()
+        model.inbox.showDone = false
+        await InboxKeyboardTests.settle()
+        let wideProject = try #require(InboxColumnProbe.frames[.project])
+        let wideSearch = try #require(InboxColumnProbe.frames[.search])
+        #expect(abs(wideSearch.midY - wideProject.midY) < 2)
+        #expect(probe.headers >= 3)
+        #expect(probe.lists == probe.headers)
+        #expect(probe.actions == probe.headers)
+        #expect(probe.menus == menus)
+        #expect(probe.entries == entries)
+
+        // Make sure the picker still observes a real change of directory.
+        await plugin.set("list", ["seats": .array(Array(seats.prefix(79))), "conversations": []])
+        await model.inbox.refresh(target: "winbox", client: model.inboxClient())
+        #expect(await InboxKeyboardTests.until { probe.menus > menus })
+    }
+
+    @Test func quietPollSidebarAndDraftChangesLeaveTheIndexMounted() async throws {
+        let (model, host) = InboxFirstLaunchTests.launchModel()
+        let id = "quiet-index"
+        let full: JSONValue = ["kind": "full", "token": "a", "seats": [],
+                               "conversations": [["id": .string(id), "state": "waiting_on_you"]]]
+        let plugin = FakeInboxPlugin(["list": full])
+        let client = InboxClient(transport: plugin)
+        await model.inbox.refresh(target: host.id, client: client)
+        model.destination = .inbox
+        let probe = InboxBuildProbe(model.inbox)
+        InboxBuildProbe.recording = probe
+        let (window, _) = await InboxKeyboardTests.show(InboxView(model: model).environment(model))
+        defer {
+            InboxBuildProbe.recording = nil
+            window.contentView = nil
+            model.inbox.drafts.setReply("", for: id)
+        }
+        try #require(await InboxKeyboardTests.until { probe.rows > 0 })
+        await InboxKeyboardTests.settle()
+        let index = probe.index
+        let rows = probe.rows
+        let headers = probe.headers
+
+        await plugin.set("list", ["kind": "unchanged", "token": "a"])
+        await model.inbox.refresh(target: host.id, client: client)
+        host.agents["mine"] = InboxModelTests.session("mine", ["status": "running"])
+        await InboxKeyboardTests.settle()
+        #expect(await plugin.calls.count == 2)
+        #expect(probe.index == index)
+        #expect(probe.rows == rows)
+
+        // A reader status shares the published groups with the index, even when no row changed.
+        model.inboxGroups.seatStatuses[id] = .midTurn
+        model.inbox.drafts.setReply("A", for: id)
+        await InboxKeyboardTests.settle()
+        model.inbox.drafts.setReply("AB", for: id)
+        await InboxKeyboardTests.settle()
+        #expect(probe.index == index)
+        #expect(probe.headers == headers)
+        #expect(probe.rows == rows)
+    }
+
+    @Test func typingAReplyUpdatesTheComposerAlone() async throws {
+        let id = "typing"
+        let plugin = IndexInboxPlugin([InboxNavigationTests.conversation(id, "waiting_on_you", "12:00")])
+        let model = await InboxNavigationTests.model(plugin)
+        model.inbox.drafts.setReply("", for: id)
+        await model.inbox.select(id, client: model.inboxClient())
+        let probe = InboxBuildProbe(model.inbox)
+        InboxBuildProbe.recording = probe
+        let (window, view) = await InboxKeyboardTests.show(InboxView(model: model).environment(model))
+        defer {
+            InboxBuildProbe.recording = nil
+            window.contentView = nil
+            model.inbox.drafts.setReply("", for: id)
+        }
+        let monitor = NavKeyMonitor()
+        monitor.register(window, model: model)
+        window.makeFirstResponder(nil)
+        await Self.press(monitor, window, "r", keyCode: 15)
+        let editor = try #require(InboxKeyboardTests.editor(in: view))
+        try #require(window.firstResponder === editor)
+        try #require(probe.reader > 0)
+        let reader = probe.reader
+        let composer = probe.composer
+        await Self.type(monitor, window, "abc")
+        #expect(model.inbox.drafts.reply(id) == "abc")
+        #expect(probe.composer > composer)
+        #expect(probe.reader == reader)
+    }
+
     @Test func archiveAndSearchMountOnePageAndQuietPollsLeaveItAlone() async throws {
         let rows: [JSONValue] = (0..<1026).map { number in
             ["id": .string("thread-\(number)"), "subject": .string("Needle \(number)"), "state": "closed"]

@@ -72,6 +72,33 @@ import UIKit
         }
     }
 
+    @Test func draftEditsUpdateOnlyThePhoneComposer() async throws {
+        let (model, _) = try await fixture()
+        let id = "mobile-card"
+        let probe = InboxBuildProbe(model.inbox)
+        InboxBuildProbe.recording = probe
+        model.inbox.drafts.setReply("", for: id)
+        defer {
+            InboxBuildProbe.recording = nil
+            model.inbox.drafts.setReply("", for: id)
+        }
+
+        await MobileInboxView.openConversation(model, id: id)
+        try await withWindow(NavigationStack { MobileInboxView() }.environment(model)) { view in
+            try await waitForLayout(view) {
+                probe.reader > 0 && probe.composer > 0 && self.navigationTitle(in: view) == "Choose a release"
+            }
+            let reader = probe.reader
+            let composer = probe.composer
+            model.inbox.drafts.setReply("First", for: id)
+            try await waitForLayout(view) { probe.composer > composer }
+            let edited = probe.composer
+            model.inbox.drafts.setReply("", for: id)
+            try await waitForLayout(view) { probe.composer > edited }
+            #expect(probe.reader == reader)
+        }
+    }
+
     @Test func sendingAMultilineReplyLeavesItWaitingOnTheSeatAndShowsTheList() async throws {
         let (model, plugin) = try await fixture()
         await MobileInboxView.openConversation(model, id: "mobile-archived")

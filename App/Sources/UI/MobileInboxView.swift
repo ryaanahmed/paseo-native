@@ -4,14 +4,13 @@ import SwiftUI
 
 struct MobileInboxView: View {
     @Environment(AppModel.self) private var model
-    @State private var writing = false
-    @FocusState private var filterFocused: Bool
 
     // The page sits in the split view's detail column, which has no navigation stack of its own on a phone, so a
     // pushed destination never appears there. The open conversation replaces the index instead.
     var body: some View {
         if case .conversation(let id) = model.inbox.selection {
             MobileInboxConversationView(id: id, model: model)
+                .id(id)
                 .navigationBarBackButtonHidden(true)
                 .toolbar {
                     ToolbarItem(placement: .topBarLeading) {
@@ -20,15 +19,32 @@ struct MobileInboxView: View {
                     }
                 }
         } else {
-            index
+            MobileInboxIndex(index: model.inboxGroups.index).equatable()
         }
     }
 
-    private var index: some View {
+    static func openConversation(_ model: AppModel, id: String) async {
+        guard !model.inbox.busy else { return }
+        let client = model.inboxClient()
+        await model.inbox.select(id, client: client)
+        if client == nil {
+            model.inbox.report(String(localized: "Inbox is offline", bundle: AppBuild.resources))
+        }
+    }
+}
+
+private struct MobileInboxIndex: View, Equatable {
+    let index: InboxIndex
+    @Environment(AppModel.self) private var model
+    @State private var writing = false
+    @FocusState private var filterFocused: Bool
+
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool { lhs.index == rhs.index }
+
+    var body: some View {
         @Bindable var inbox = model.inbox
-        let index = model.inboxGroups.index
         return List {
-            InboxProjectPicker(inbox: inbox)
+            InboxProjectPicker(inbox: inbox).equatable()
             TextField("Search Inbox and Archive", text: $inbox.filter)
                 .focused($filterFocused)
                 .submitLabel(.search)
@@ -96,15 +112,14 @@ struct MobileInboxView: View {
         ForEach(rows) { row in
             Button {
                 if let id = row.conversationId {
-                    Task { await Self.openConversation(model, id: id) }
+                    Task { await MobileInboxView.openConversation(model, id: id) }
                 } else {
                     model.openInboxRow(row)
                 }
             } label: {
                 HStack(alignment: .top, spacing: 6) {
                     InboxMarks(waitingOnYou: row.waitingOnYou, card: row.card)
-                    InboxIndexRowContent(row: row,
-                                         draft: row.conversationId.map { model.inbox.drafts.conversationsWithDrafts.contains($0) } ?? false)
+                    InboxIndexRowContent(row: row)
                     Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary)
                 }
                 .frame(minHeight: 44)
@@ -116,22 +131,12 @@ struct MobileInboxView: View {
             .disabled(model.inbox.busy)
         }
     }
-
-    static func openConversation(_ model: AppModel, id: String) async {
-        guard !model.inbox.busy else { return }
-        let client = model.inboxClient()
-        await model.inbox.select(id, client: client)
-        if client == nil {
-            model.inbox.report(String(localized: "Inbox is offline", bundle: AppBuild.resources))
-        }
-    }
 }
 
 struct MobileInboxConversationView: View {
     let id: String
     @Environment(AppModel.self) private var model
     @State private var links: InboxLinks
-    @FocusState private var replying: Bool
 
     init(id: String, model: AppModel) {
         self.id = id
@@ -139,12 +144,15 @@ struct MobileInboxConversationView: View {
     }
 
     var body: some View {
+        #if DEBUG
+        let _ = InboxBuildProbe.count(\.reader, in: model.inbox)
+        #endif
         Group {
             if let conversation = model.inbox.open, conversation.id == id {
                 VStack(spacing: 0) {
                     header(conversation)
                     MobileInboxHistory(thread: id, marker: conversation.unreadMessageId, messages: conversation.messages)
-                    composer(conversation)
+                    MobileInboxComposer(conversation: conversation)
                 }
                 .navigationTitle(conversation.subject)
                 .toolbar {
@@ -194,7 +202,24 @@ struct MobileInboxConversationView: View {
         .padding(.vertical, 8)
     }
 
-    private func composer(_ conversation: InboxConversation) -> some View {
+    static func sendReply(_ model: AppModel, id: String) async -> Bool {
+        guard !model.inbox.busy, model.inbox.selection == .conversation(id), model.inbox.open?.id == id,
+              !model.inbox.drafts.reply(id).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              let client = model.inboxClient() else { return false }
+        return await model.inbox.reply(.archiving, client: client, reactivate: model.reactivateInbox)
+    }
+}
+
+private struct MobileInboxComposer: View {
+    let conversation: InboxConversation
+    @Environment(AppModel.self) private var model
+    @FocusState private var replying: Bool
+    private var id: String { conversation.id }
+
+    var body: some View {
+        #if DEBUG
+        let _ = InboxBuildProbe.count(\.composer, in: model.inbox)
+        #endif
         let unavailable = conversation.replyRoute?.kind == .unavailable
         let canAnswer = !unavailable && conversation.state != .closed && model.inbox.openQuestion != nil
         return VStack(alignment: .leading, spacing: 6) {
@@ -213,11 +238,11 @@ struct MobileInboxConversationView: View {
                 // A send moves the conversation to Archive and returns to the list.
                 Button("Send") {
                     Task {
-                        if await Self.sendReply(model, id: id), model.inbox.selection == nil { replying = false }
+                        if await MobileInboxConversationView.sendReply(model, id: id), model.inbox.selection == nil { replying = false }
                     }
                 }
                 .buttonStyle(.borderedProminent)
-                .disabled(unavailable || model.inbox.busy || replyText.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .disabled(unavailable || model.inbox.busy || !model.inbox.drafts.conversationsWithDrafts.contains(id))
             }
             .disabled(model.inbox.busy)
         }
@@ -227,13 +252,6 @@ struct MobileInboxConversationView: View {
 
     private var replyText: Binding<String> {
         Binding(get: { model.inbox.drafts.reply(id) }, set: { model.inbox.drafts.setReply($0, for: id) })
-    }
-
-    static func sendReply(_ model: AppModel, id: String) async -> Bool {
-        guard !model.inbox.busy, model.inbox.selection == .conversation(id), model.inbox.open?.id == id,
-              !model.inbox.drafts.reply(id).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-              let client = model.inboxClient() else { return false }
-        return await model.inbox.reply(.archiving, client: client, reactivate: model.reactivateInbox)
     }
 }
 
