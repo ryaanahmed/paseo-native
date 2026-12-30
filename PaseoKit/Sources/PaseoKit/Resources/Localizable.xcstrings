@@ -617,6 +617,16 @@
         }
       }
     },
+    "目录分页游标无效": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The folder list’s page marker is not valid"
+          }
+        }
+      }
+    },
     "目录建好了，但注册项目失败": {
       "localizations": {
         "en": {
