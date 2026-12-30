@@ -1545,6 +1545,43 @@ actor InboxScopePlugin: InboxTransport {
         #expect(await gate.attempts == 1)
     }
 
+    /// The other device reads the card, so a poll changes only its marker while this read is out.
+    @Test(arguments: [true, false]) func aMarkerClearedDuringTheReadLeavesNoReaderWaiting(succeeds: Bool) async {
+        var unmarked = question.objectValue ?? [:]
+        unmarked["unreadMessageId"] = nil
+        let read = JSONValue.object(unmarked)
+        let inbox = await reading(question)
+        inbox.showIndex()
+        let gate = InboxGate("get")
+        let opening = Task { await inbox.select("a", client: InboxClient(transport: gate)) }
+        await gate.wait()
+        await poll(inbox, read)
+        #expect(!inbox.canActOnConversation)
+        if succeeds { await gate.finish(read) } else { await gate.fail() }
+        await opening.value
+        #expect(inbox.canActOnConversation == succeeds)
+        #expect((inbox.detailFailure == nil) == succeeds)
+        #expect(inbox.openQuestion?.id == "q")
+        #expect(await gate.attempts == 1)
+    }
+
+    /// Later mail listed during the read must not be hidden by the older reply.
+    @Test func aReplyOlderThanTheListIsReadAgainAtOnce() async {
+        let inbox = await reading(question)
+        inbox.showIndex()
+        let gate = InboxGate("get")
+        let opening = Task { await inbox.select("a", client: InboxClient(transport: gate)) }
+        await gate.wait()
+        await poll(inbox, ["id": "a", "kind": "card", "state": "closed", "updatedAt": "2026-12-26T10:01:00Z"])
+        await gate.finish(question)
+        await opening.value
+        // The gate refuses the second read, so the failure shows with the held copy still closed.
+        #expect(await gate.attempts == 2)
+        #expect(inbox.openIsClosed)
+        #expect(!inbox.canActOnConversation)
+        #expect(inbox.detailFailure != nil)
+    }
+
     @Test func closedSummarySuppressesTheOlderQuestionEvenIfDetailFails() async {
         let inbox = await reading(question)
         inbox.showIndex()

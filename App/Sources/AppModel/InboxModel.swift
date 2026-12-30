@@ -1092,23 +1092,36 @@ final class InboxModel {
         defer { if generation == detailGeneration { loadingDetail = false } }
         func current() -> Bool {
             hostGeneration == host && generation == detailGeneration && selection == .conversation(id)
-                && byID[id] == summary && !Task.isCancelled
+                && !Task.isCancelled
+        }
+        // A poll can list later mail while this read is out. The reply then predates that mail.
+        func overtaken(_ conversation: InboxConversation) -> Bool {
+            byID[id].map { Self.isLater($0, than: conversation) } ?? false
         }
         do {
-            let conversation = try await client.get(id)
-            guard current() else { return }
-            // A mismatched or older reply cannot authorize actions on the held messages.
-            let held = open?.id == id ? open : nil
-            guard conversation.id == id,
-                  (conversation.updatedAt ?? .distantPast) >= (held?.updatedAt ?? .distantPast),
-                  summary.map({ !Self.isLater($0, than: conversation) }) ?? true else {
-                throw InboxError.invalidResponse("get")
+            // Read once more at once when later mail overtook the first reply.
+            for _ in 0..<2 {
+                let conversation = try await client.get(id)
+                guard current() else { return }
+                // A mismatched or older reply cannot authorize actions on the held messages.
+                let held = open?.id == id ? open : nil
+                guard conversation.id == id,
+                      (conversation.updatedAt ?? .distantPast) >= (held?.updatedAt ?? .distantPast) else {
+                    throw InboxError.invalidResponse("get")
+                }
+                if overtaken(conversation) { continue }
+                guard await show(conversation, whileCurrent: { current() && !overtaken(conversation) }) else {
+                    guard current() else { return }
+                    continue
+                }
+                // Keep the row this read started from. The next poll then applies a marker that changed meanwhile.
+                compared = summary
+                needsDetail = false
+                detailFailure = nil
+                lastError = nil
+                return
             }
-            guard await show(conversation, whileCurrent: current), current() else { return }
-            compared = summary
-            needsDetail = false
-            detailFailure = nil
-            lastError = nil
+            throw InboxError.invalidResponse("get")
         } catch {
             guard current() else { return }
             detailFailure = "\(error)"
