@@ -65,7 +65,8 @@ extension AppModel {
             if pane == .sidebar {
                 // The sidebar takes the keys at the session shown, else where the highlight was, else at the top.
                 let rows = navSidebarRows
-                keys.sidebarRow = rows.first { !$0.isChild && (navRowIsSelected($0) || destination == .agent($0.ref)) }
+                keys.sidebarRow = rows.first { $0.id == activatedRowID }
+                    ?? rows.first { !$0.isChild && (navRowIsSelected($0) || destination == .agent($0.ref)) }
                     ?? rows.first { $0.id == keys.sidebarRow?.id } ?? rows.first
             } else if navMainPage == .inbox, !(keys.inboxRow.map({ navInboxRows.contains($0) }) ?? false) {
                 keys.inboxRow = defaultInboxRow()
@@ -124,7 +125,10 @@ extension AppModel {
 
     /// The sidebar's rows as j and k walk them, skipping what the sidebar's collapsed groups hide.
     var navSidebarRows: [NavSidebarRow] {
-        let content = sidebar
+        sidebarLists.navigation
+    }
+
+    func navigationRows(in content: SidebarContent) -> [NavSidebarRow] {
         return KeyboardNavigation.sidebarRows(groups: content.groups, collapsed: collapsedGroups, searching: !search.isEmpty,
                                               expandedSessionRows: expandedSessionRows,
                                               workspaceSessions: content.workspaceSessions) { serverId, agent in
@@ -137,7 +141,7 @@ extension AppModel {
     /// The sidebar's test for its selected row: a workspace row while any of its tabs is shown, a session without a
     /// workspace while it is shown.
     private func navIsSelected(serverId: String, agent: Agent) -> Bool {
-        if let ws = agent.workspaceId { return currentWorkspace == WorkspaceRef(serverId: serverId, workspaceId: ws) }
+        if sidebarTab == .sessions, let ws = agent.workspaceId { return currentWorkspace == WorkspaceRef(serverId: serverId, workspaceId: ws) }
         return destination == .agent(AgentRef(serverId: serverId, agentId: agent.id))
     }
 
@@ -152,6 +156,7 @@ extension AppModel {
     /// front, so nothing is opened or polled.
     func showInboxList(archive: Bool, reveal: Bool = false) {
         guard inbox.isShown else { return }
+        sidebarTab = .karkhana
         let keys = keyboard
         let listChanges = inbox.showDone != archive
         let hadFilter = !inbox.filter.isEmpty
@@ -200,13 +205,8 @@ extension AppModel {
     private func activateHighlight() {
         let keys = keyboard
         if keys.pane == .sidebar {
-            guard let row = keys.sidebarRow, navSidebarRows.contains(row) else { return }
-            if row.isChild {
-                revealDetail += 1
-                open(row.ref)
-            } else {
-                openRow(row.ref)
-            }
+            guard let row = navSidebarRows.first(where: { $0.id == keys.sidebarRow?.id }) else { return }
+            activateSidebar(row.ref, id: row.id, child: row.isChild)
             keys.pane = .main
             return
         }
@@ -234,7 +234,9 @@ extension AppModel {
         if case .agent(let ref) = destination, let agent = self.agent(ref) {
             let key = Self.rowKey(serverId: ref.serverId, agent: agent)
             let rows = content.groups.flatMap(\.rows)
-            if let row = rows.firstIndex(where: { Self.rowKey(serverId: $0.serverId, agent: $0.agent) == key }) {
+            if let row = rows.firstIndex(where: {
+                sidebarTab == .karkhana ? $0.ref == ref : Self.rowKey(serverId: $0.serverId, agent: $0.agent) == key
+            }) {
                 current = (row, ref)
             }
         }
@@ -242,9 +244,6 @@ extension AppModel {
         open(next)
         revealDetail += 1
         keyboard.pane = .main
-        if let agent = self.agent(next) {
-            let key = "row:" + Self.rowKey(serverId: next.serverId, agent: agent)
-            if let row = navSidebarRows.first(where: { $0.id == key }) { keyboard.sidebarRow = row }
-        }
+        revealSidebarRow(next)
     }
 }

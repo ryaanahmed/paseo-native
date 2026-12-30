@@ -1,14 +1,17 @@
 import PaseoKit
 
 @MainActor extension AppModel {
-    /// 每台机器只扫描一次，工作区中的其他标签页也要计入未读。
-    /// 完全使用 daemon 的待查看状态，不用更新时间猜测新消息。
-    func sidebarUnreadIndex() -> [String: [AgentRef]] {
+    func sidebarUnreadIndex() -> [String: [AgentRef]] { makeSidebar().unread }
+
+    /// A Karkhana row owns one chat. Sessions counts every unread child of the workspace once.
+    static func sidebarUnread(groups: [SessionGroup], sessions: [String: [Agent]]) -> [String: [AgentRef]] {
         var result: [String: [AgentRef]] = [:]
-        for host in visibleHosts {
-            for agent in host.agents.values where agent.archivedAt == nil && !agent.isScheduledRun && !host.isNested(agent) && agent.bucket == .attention {
-                result[Self.rowKey(serverId: host.id, agent: agent), default: []]
-                    .append(AgentRef(serverId: host.id, agentId: agent.id))
+        for group in groups {
+            for row in group.rows {
+                let agents = row.agent.workspaceId.flatMap { sessions[row.serverId + "|" + $0] } ?? [row.agent]
+                for agent in agents where agent.bucket == .attention {
+                    result[group.rowKey(row), default: []].append(AgentRef(serverId: row.serverId, agentId: agent.id))
+                }
             }
         }
         for key in result.keys { result[key]!.sort { $0.agentId < $1.agentId } }
@@ -16,6 +19,6 @@ import PaseoKit
     }
 
     static func unread(in group: SessionGroup, index: [String: [AgentRef]]) -> [AgentRef] {
-        group.rows.flatMap { index[rowKey(serverId: $0.serverId, agent: $0.agent)] ?? [] }
+        group.rows.flatMap { index[group.rowKey($0)] ?? [] }
     }
 }

@@ -311,14 +311,14 @@ struct TimelineKeyTarget {
                             isSelected: (String, Agent) -> Bool) -> [NavSidebarRow] {
         var result: [NavSidebarRow] = []
         for group in groups {
-            let isCollapsed = collapsed.contains(group.id) && !searching
+            let isCollapsed = !group.isKarkhana && collapsed.contains(group.id) && !searching
             for (index, row) in group.rows.enumerated() {
                 if isCollapsed && !isSelected(row.serverId, row.agent) { continue }
-                let key = AppModel.rowKey(serverId: row.serverId, agent: row.agent)
+                let key = group.rowKey(row)
                 result.append(NavSidebarRow(id: "row:" + key, ref: AgentRef(serverId: row.serverId, agentId: row.agent.id),
                                             groupId: group.id, indexInGroup: index, isChild: false))
                 let children = row.agent.workspaceId.flatMap { workspaceSessions[row.serverId + "|" + $0] } ?? []
-                guard children.count > 1, expandedSessionRows.contains(key) else { continue }
+                guard children.count > 1, searching || expandedSessionRows.contains(key) else { continue }
                 for child in children {
                     let childKey = row.serverId + "|" + child.id
                     result.append(NavSidebarRow(id: "child:" + childKey, ref: AgentRef(serverId: row.serverId, agentId: child.id),
@@ -336,7 +336,7 @@ struct TimelineKeyTarget {
         var row = 0
         for group in groups {
             for r in group.rows {
-                for ref in unread[AppModel.rowKey(serverId: r.serverId, agent: r.agent)] ?? [] { result.append((row, ref)) }
+                for ref in unread[group.rowKey(r)] ?? [] { result.append((row, ref)) }
                 row += 1
             }
         }

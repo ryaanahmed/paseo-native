@@ -5,8 +5,7 @@ import Testing
 @testable import PaseoKit
 @testable import PaseoUI
 
-/// What the window shows from launch until the inbox's first answer: the inbox page, quiet, and a sidebar that
-/// draws its final groups or nothing.
+/// Inbox detail can wait for mail while the sidebar shows known sessions.
 @MainActor @Suite(.serialized) struct InboxFirstLaunchTests {
     /// The seats' host as the sidebar tests build it: the seat Engine, his own session, a session a seat started in
     /// a lane, and another project. Nothing has been read from the inbox yet.
@@ -157,29 +156,40 @@ import Testing
         #expect(model.inboxPage == .waiting)
     }
 
-    /// The seats' sessions never show ungrouped: until the inbox answers the sidebar has no group, and its first
-    /// groups are the ones it keeps.
-    @Test func theSidebarDrawsNothingUntilTheInboxAnswersThenItsFinalGroups() async {
+    @Test func theSavedTabDoesNotChooseTheLaunchDetail() {
+        let previous = AppDefaults.store.string(forKey: "sidebar.tab")
+        defer { AppDefaults.store.set(previous, forKey: "sidebar.tab") }
+        let (model, _) = Self.launchModel()
+        model.sidebarTab = .sessions
+        let restored = AppModel()
+        restored.inbox.remember(hostId: "inbox-test")
+        #expect(restored.sidebarTab == .sessions)
+        #expect(restored.destination == .inbox)
+        model.sidebarTab = .karkhana
+        #expect(AppModel().sidebarTab == .karkhana)
+    }
+
+    @Test func rootChatsShowBeforeTheFirstAnswer() async {
         let (model, host) = Self.launchModel()
         #expect(model.inbox.awaitingFirstList)
-        #expect(model.groups.isEmpty)
-        #expect(model.makeSidebar().groups.isEmpty)
+        #expect(model.sidebarTab == .karkhana)
+        #expect(model.groups.map(\.name) == ["rpecalculator"])
+        #expect(model.makeSidebar().groups.first?.agents.map(\.id) == ["started-by-seat", "engine", "mine"])
         #expect(model.inboxPage == .waiting)
         #expect(model.inboxWaitingNote == nil)
 
         await model.inbox.refresh(target: host.id, client: InboxClient(transport: Self.listPlugin()))
         #expect(!model.inbox.awaitingFirstList)
         #expect(model.inboxPage == .inbox)
-        let groups = model.groups
-        #expect(groups.map(\.name) == ["strengtharchitect", "rpecalculator"])
-        #expect(groups.map(\.holdsSeats) == [true, false])
-        #expect(groups[0].rows.map(\.agent.id) == ["mine"])
+        let groups = model.sidebar.groups
+        #expect(groups.map(\.holdsSeats) == [false, true])
+        #expect(groups[0].agents.map(\.id) == ["started-by-seat", "mine"])
+        #expect(groups[1].agents.map(\.id) == ["engine"])
 
-        // The same groups a model that never waited derives once the inbox is read.
         let (reference, referenceHost) = Self.launchModel()
         reference.inbox.stopAwaitingFirstList()
         await reference.inbox.refresh(target: referenceHost.id, client: InboxClient(transport: Self.listPlugin()))
-        #expect(reference.groups == groups)
+        #expect(reference.sidebar.groups == groups)
     }
 
     /// A remembered host whose plugin is gone: the failed call ends the wait, the sessions show as they are, and the
@@ -197,7 +207,8 @@ import Testing
     /// A remembered host that is not trying to connect, or is no longer saved, does not hold the sidebar back.
     @Test func theWaitEndsWhenTheRememberedHostCannotAnswer() async {
         let (paused, host) = Self.launchModel(paused: true)
-        #expect(paused.groups.isEmpty)
+        #expect(!paused.groups.isEmpty)
+        #expect(paused.orderedSessions.count == 3)
         await paused.pollInbox()
         #expect(!paused.inbox.awaitingFirstList)
         #expect(!paused.groups.isEmpty)
@@ -223,9 +234,48 @@ import Testing
         #expect(model.inboxPage == .startPage)
     }
 
-    /// The real sidebar in a window: no group or row is built while the inbox is awaited; its first build has the
-    /// seats' project leading.
-    @Test func theMountedSidebarBuildsNoRowUntilTheInboxAnswers() async throws {
+    @Test func rendersBothSidebarTabsWithOneDiscussionOpen() async throws {
+        let (model, host) = Self.launchModel()
+        let plugin = FakeInboxPlugin(["list": [
+            "conversations": [["id": "one", "seat": "Engine", "state": "waiting_on_you", "subject": "Review"]],
+            "seats": [["name": "Accessory pool redesign", "agentId": "engine"]]
+        ]])
+        await model.inbox.refresh(target: host.id, client: InboxClient(transport: plugin))
+        host.agents["mine"] = SeatSidebarTests.session("mine", workspace: "root", title: "Accessory pool design")
+        model.openSeatSession(AgentRef(serverId: host.id, agentId: "mine"))
+        model.search = "Accessory pool"
+        model.hiddenProjects = []
+        let ws = WorkspaceRef(serverId: host.id, workspaceId: "root")
+        let frame = NSRect(x: 0, y: 0, width: 1120, height: 740)
+        let window = offscreenWindow(contentRect: frame, styleMask: [.borderless])
+        window.isReleasedWhenClosed = false
+        defer { window.contentView = nil; window.close() }
+        let view = NSHostingView(rootView: HStack(spacing: 0) {
+            SidebarView(showSettings: .constant(false), showAddHost: .constant(false)).frame(width: 320)
+            WorkspaceTabsView(host: host, ref: ws)
+        }.environment(model))
+        view.sizingOptions = []
+        window.contentView = view
+        view.frame = frame
+        for tab in [SidebarTab.karkhana, .sessions] {
+            model.sidebarTab = tab
+            try await Task.sleep(for: .milliseconds(250))
+            view.layoutSubtreeIfNeeded()
+            #expect(model.tabs(ws) == [.agent("mine")])
+            #expect(model.inbox.waitingCount == 1)
+            if tab == .karkhana {
+                #expect(model.sidebar.groups.map { $0.rows.count } == [1, 1])
+            } else {
+                #expect(model.sidebar.groups.map(\.name) == ["rpecalculator"])
+            }
+            let bitmap = try #require(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+            view.cacheDisplay(in: view.bounds, to: bitmap)
+            let png = try #require(bitmap.representation(using: .png, properties: [:]))
+            Attachment.record(png, named: "mac-\(tab.rawValue).png")
+        }
+    }
+
+    @Test func theMountedSidebarShowsRootChatsWhileWaiting() async throws {
         let (model, host) = Self.launchModel()
         let window = offscreenWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: 800), styleMask: [.borderless])
         window.isReleasedWhenClosed = false
@@ -244,16 +294,16 @@ import Testing
             try await Task.sleep(for: .milliseconds(20))
             view.layoutSubtreeIfNeeded()
         }
-        #expect(SidebarLayoutCounters.groupCount == 0)
-        #expect(SidebarLayoutCounters.rowCount == 0)
+        #expect(SidebarLayoutCounters.rowCount > 0)
+        #expect(model.sidebar.groups.first?.rows.count == 3)
 
         await model.inbox.refresh(target: host.id, client: InboxClient(transport: Self.listPlugin()))
         let built = await InboxConversationTests.until {
             view.layoutSubtreeIfNeeded()
-            return SidebarLayoutCounters.groupCount > 0 && SidebarLayoutCounters.rowCount > 0
+            return model.sidebarContent?.groups.last?.agents.first?.id == "engine" && SidebarLayoutCounters.rowCount > 0
         }
         #expect(built)
-        #expect(model.sidebar.groups.first?.holdsSeats == true)
+        #expect(model.sidebar.groups.last?.holdsSeats == true)
     }
 }
 

@@ -1,6 +1,4 @@
-// Sidebar: sessions under light project headers. On the Mac, Inbox and Seats lead, a line says when a filter is on,
-// and one gear holds the rest. The phone and iPad keep the title, search, filter row and footer capsules.
-
+// The picker and search stay in place while the active list scrolls.
 import PaseoKit
 import SwiftUI
 import ImageIO
@@ -65,33 +63,39 @@ struct SidebarView: View {
     @ViewBuilder private var sidebarContent: some View {
         @Bindable var model = model
         // Derived in the store once per change of the sessions; this body only looks things up in it.
-        let content = model.sidebar
+        let lists = model.sidebarLists
+        VStack(spacing: 8) {
+            let count = model.inbox.waitingCount
+            let workshop = String(localized: "Karkhana", bundle: AppBuild.resources)
+            let sessions = String(localized: "Sessions", bundle: AppBuild.resources)
+            Picker("Sidebar", selection: $model.sidebarTab) {
+                Text(count == 0 ? workshop : "\(workshop) \(count)").tag(SidebarTab.karkhana)
+                Text(lists.sessionsBadge.isEmpty ? sessions : "\(sessions) \(lists.sessionsBadge)").tag(SidebarTab.sessions)
+            }
+            .pickerStyle(.segmented).labelsHidden()
+            .padding(.horizontal, 12).padding(.top, 6)
+            SearchCapsule(text: $model.search).padding(.horizontal, 12)
+            sidebarScroll(lists)
+        }
+        .task { await model.runSidebar() }
+    }
+
+    private func sidebarScroll(_ lists: AppModel.SidebarLists) -> some View {
+        let content = lists.content
         let groups = content.groups
-        ScrollView {
+        return ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
-                #if os(iOS)
-                if !titleInToolbar {
-                    appTitle(size: 26)
-                        .padding(.horizontal, 16)
-                        .padding(.top, 4)
-                        .padding(.bottom, 14)
-                }
-
-                SearchCapsule(text: $model.search)
-                    .padding(.horizontal, 12)
-                    .padding(.bottom, 8)
-
-                filterBar.padding(.bottom, 2)
-                #else
-                // The title, search and filter row live in the menu bar and Settings; this says when a filter or a
-                // hidden project leaves rows out.
-                SidebarFilterLine(hidden: content.hidden)
-                #endif
-
-                // The Inbox and Seats lead the Strength Architect project; above the projects while no group holds the seats.
-                if model.inbox.isShown && !groups.contains(where: \.holdsSeats) {
-                    inboxRow
-                    seatsRow
+                if model.sidebarTab == .karkhana {
+                    inboxRow.disabled(!model.inbox.isShown)
+                } else {
+                    #if os(iOS)
+                    if !titleInToolbar {
+                        appTitle(size: 26).padding(.horizontal, 16).padding(.bottom, 8)
+                    }
+                    filterBar.padding(.bottom, 2)
+                    #else
+                    SidebarFilterLine(hidden: content.hidden)
+                    #endif
                 }
 
                 // An empty list before the saved hosts are read is not "no machines yet".
@@ -102,30 +106,43 @@ struct SidebarView: View {
                 let kids = content.workspaceSessions
                 let activities = content.activities
                 let unread = content.unread
-                let shortcuts = commandHeld ? Dictionary(groups.flatMap { $0.rows }.prefix(9).enumerated().map {
-                    (AgentRef(serverId: $0.element.serverId, agentId: $0.element.agent.id), $0.offset + 1)
-                }, uniquingKeysWith: { first, _ in first }) : [:]
+                let shortcuts = commandHeld ? lists.shortcuts : [:]
                 ForEach(groups) { group in
-                    // Let the outer stack lay out individual workspace rows even when a project is large.
-                    let isCollapsed = model.collapsedGroups.contains(group.id) && model.search.isEmpty
-                    Section {
-                        // Shown even while the project is collapsed: they are how he reaches the seats.
-                        if group.holdsSeats && model.inbox.isShown {
-                            inboxRow
-                            seatsRow
+                    if group.isKarkhana {
+                        if group.holdsSeats {
+                            seatsRow.disabled(!model.inbox.isShown)
+                        } else {
+                            HStack {
+                                Text(group.name).foregroundStyle(Theme.muted)
+                                Spacer()
+                                WorkshopDiscussionButton().labelStyle(.iconOnly)
+                                    .buttonStyle(.plain).disabled(!model.inbox.isShown)
+                            }
+                            .font(.ui(size: Theme.base)).padding(.horizontal, 18).frame(minHeight: inboxNavigationRowHeight)
                         }
-                        groupRows(group, auto: auto, kids: kids, activities: activities, shortcuts: shortcuts,
-                                  newSessionTargets: sessionTargets(group, in: content), isCollapsed: isCollapsed)
-                    } header: {
-                        groupHeader(group, all: groups, auto: auto, unread: AppModel.unread(in: group, index: unread),
-                                    content: content, isCollapsed: isCollapsed)
+                        ForEach(group.rows, id: \.ref) { row in
+                            workshopRow(row, key: group.rowKey(row), label: lists.seatLabels[row.ref],
+                                        activities: activities, shortcuts: shortcuts)
+                        }
+                    } else {
+                        let isCollapsed = model.collapsedGroups.contains(group.id) && model.search.isEmpty
+                        Section {
+                            groupRows(group, auto: auto, kids: kids, activities: activities, shortcuts: shortcuts,
+                                      newSessionTargets: sessionTargets(group, in: content), isCollapsed: isCollapsed)
+                        } header: {
+                            groupHeader(group, all: groups, auto: auto, unread: AppModel.unread(in: group, index: unread),
+                                        content: content, isCollapsed: isCollapsed)
+                        }
                     }
                 }
-                if groups.isEmpty && !model.hosts.isEmpty && !model.inbox.awaitingFirstList
-                    && (!model.search.isEmpty || !model.labelFilter.isEmpty || model.hostFilter != nil) {
+                if lists.noMatches || (groups.isEmpty && !model.hosts.isEmpty
+                    && (!model.labelFilter.isEmpty || model.hostFilter != nil)) {
                     VStack(alignment: .leading, spacing: 8) {
                         Text("没有匹配的会话").font(.ui(size: 13)).foregroundStyle(Theme.muted)
-                        Button("清除搜索和筛选") { model.search = ""; model.labelFilter = []; model.hostFilter = nil }
+                        Button("清除搜索和筛选") {
+                            model.search = ""
+                            if model.sidebarTab == .sessions { model.labelFilter = []; model.hostFilter = nil }
+                        }
                             .buttonStyle(.bordered).controlSize(.small)
                     }
                     .padding(16)
@@ -133,8 +150,6 @@ struct SidebarView: View {
                 Color.clear.frame(height: 96)
             }
         }
-        // Keeps the content current, and remembers where new rows went in a manual order.
-        .task { await model.runSidebar() }
         .scrollIndicators(.never)
         .overlay(alignment: .bottom) { bottomBar }
         #if os(iOS)
@@ -282,7 +297,7 @@ struct SidebarView: View {
         .padding(.trailing, 10)
     }
 
-    /// The inbox, at the head of the Strength Architect project, with the count of conversations waiting on him.
+    /// The Inbox count is independent of chat search and Sessions filters.
     private var inboxRow: some View {
         #if os(iOS)
         let selected = UIDevice.current.userInterfaceIdiom != .phone && model.destination == .inbox
@@ -321,8 +336,9 @@ struct SidebarView: View {
         return Button { model.openSeats() } label: {
             HStack(spacing: 8) {
                 Image(systemName: "person.3").font(.ui(size: 12)).frame(width: 18)
-                Text("Karkhana").font(.ui(size: 13))
+                Text("Projects").font(.ui(size: 13))
                 Spacer()
+                Image(systemName: "chevron.right").foregroundStyle(Theme.muted)
             }
             .foregroundStyle(Theme.foreground)
             .padding(.horizontal, 10).frame(height: inboxNavigationRowHeight)
@@ -508,7 +524,7 @@ struct SidebarView: View {
     }
 
     @ViewBuilder private func groupRows(_ group: SessionGroup, auto: [String: String], kids: [String: [Agent]],
-                                        activities: [String: SessionActivity], shortcuts: [AgentRef: Int],
+                                        activities: [String: SessionActivity], shortcuts: [String: Int],
                                         newSessionTargets: @autoclosure () -> [SessionTarget], isCollapsed: Bool) -> some View {
         if !isCollapsed, group.rows.isEmpty, case .project = group.kind {
             let targets = newSessionTargets()
@@ -536,25 +552,25 @@ struct SidebarView: View {
                                 serverId: $0.serverId, agent: $0.agent, bucket: $0.bucket)
         }
         ForEach(rows) { row in
-            // A workspace and its expanded sessions are one lazy child.
-            VStack(alignment: .leading, spacing: 0) {
+            // Search can reveal many children. Keep them in the outer lazy stack.
+            Group {
                 let ref = AgentRef(serverId: row.serverId, agentId: row.agent.id)
                 let workspace = row.agent.workspaceId.flatMap { model.workspace(WorkspaceRef(serverId: row.serverId, workspaceId: $0)) }
                 // 单会话直接进入；多个会话才提供展开入口。
                 let children = row.agent.workspaceId.flatMap { kids[row.serverId + "|" + $0] } ?? []
                 let expandKey = row.id
-                let childrenOpen = children.count > 1 && model.expandedSessionRows.contains(expandKey)
+                let childrenOpen = children.count > 1 && (!model.search.isEmpty || model.expandedSessionRows.contains(expandKey))
                 // Collapsed, the second line sums the workspace's sessions; expanded, each session row carries its own.
                 let sessions = children.count > 1 ? children : [row.agent]
                 SessionRow(agent: row.agent, bucket: row.bucket, selected: isSelected(row.serverId, row.agent), workspace: workspace,
                            context: rowContext(group, row.agent, serverId: row.serverId),
-                           shortcut: shortcuts[ref],
+                           shortcut: shortcuts["row:" + row.id],
                            childCount: children.count > 1 ? children.count : 0, expanded: childrenOpen,
                            onToggle: { toggleChildren(expandKey) },
                            serverId: row.serverId,
                            activity: childrenOpen ? nil : activity(of: sessions, serverId: row.serverId, in: activities),
                            activitySessionIds: sessions.map(\.id)) {
-                    model.openRow(ref)
+                    model.activateSidebar(ref, id: "row:" + row.id, child: false)
                 }
                 .navRow(.sidebar, id: "row:" + row.id, cornerRadius: 10)
                 .contextMenu { rowMenu(row.agent, serverId: row.serverId, workspace: workspace) }
@@ -577,7 +593,7 @@ struct SidebarView: View {
                     }))
                 #endif
                 if childrenOpen {
-                    sessionRows(children, serverId: row.serverId, activities: activities)
+                    sessionRows(children, serverId: row.serverId, activities: activities, shortcuts: shortcuts)
                 }
             }
         }
@@ -591,6 +607,30 @@ struct SidebarView: View {
             .padding(.leading, 40)
             .padding(.vertical, 6)
         }
+    }
+
+    private func workshopRow(_ row: SessionGroup.Row, key: String, label: String?,
+                             activities: [String: SessionActivity], shortcuts: [String: Int]) -> some View {
+        let ref = row.ref
+        return SessionRow(agent: row.agent, bucket: row.bucket, selected: model.destination == .agent(ref),
+                          context: label != nil && label != row.agent.displayTitle ? row.agent.displayTitle : nil,
+                          shortcut: shortcuts["row:" + key], useAgentTitle: true, seatLabel: label,
+                          serverId: row.serverId, activity: activities[row.serverId + "|" + row.agent.id],
+                          activitySessionIds: [row.agent.id]) {
+            model.activateSidebar(ref, id: "row:" + key, child: false)
+        }
+        .navRow(.sidebar, id: "row:" + key, cornerRadius: 10)
+        .contextMenu { rowMenu(row.agent, serverId: row.serverId, workspace: nil) }
+        #if os(iOS)
+        .modifier(SwipeActions(
+            leading: row.bucket == .attention
+                ? SwipeAction(title: String(localized: "已读", bundle: AppBuild.resources), systemImage: "checkmark", tint: Theme.dotSuccess) {
+                    model.host(row.serverId)?.clearAttention(row.agent.id)
+                } : nil,
+            trailing: SwipeAction(title: String(localized: "归档", bundle: AppBuild.resources), systemImage: "archivebox", tint: Theme.destructive) {
+                archiveFromSwipe(ref, workspace: nil)
+            }))
+        #endif
     }
 
     private struct SidebarWorkspaceRow: Identifiable {
@@ -634,16 +674,16 @@ struct SidebarView: View {
     }
 
     /// 展开后的工作区子会话行：缩进一级，点一下切到那个会话的标签页。只有这一层。
-    private func sessionRows(_ sessions: [Agent], serverId: String, activities: [String: SessionActivity]) -> some View {
+    private func sessionRows(_ sessions: [Agent], serverId: String, activities: [String: SessionActivity], shortcuts: [String: Int]) -> some View {
         ForEach(sessions, id: \.id) { session in
             let ref = AgentRef(serverId: serverId, agentId: session.id)
             // 不传工作区：改动数、分支、标题都是工作区的，和上面那行重复；子会话行只显示会话自己的标题和状态
             SessionRow(agent: session, bucket: session.bucket,
-                       selected: model.destination == .agent(ref), useAgentTitle: true, depth: 1,
+                       selected: model.destination == .agent(ref), shortcut: shortcuts["child:" + serverId + "|" + session.id],
+                       useAgentTitle: true, depth: 1,
                        serverId: serverId, activity: activities[serverId + "|" + session.id],
                        activitySessionIds: [session.id]) {
-                model.revealDetail += 1
-                model.open(ref)
+                model.activateSidebar(ref, id: "child:" + serverId + "|" + session.id, child: true)
             }
             .navRow(.sidebar, id: "child:" + serverId + "|" + session.id, cornerRadius: 10)
             .contextMenu { rowMenu(session, serverId: serverId, workspace: nil) }
@@ -804,6 +844,9 @@ struct SidebarView: View {
                 WorkspaceMenuItems(host: host, workspace: workspace, renaming: $renamingWorkspace, archiving: $archivingWorkspace,
                                    labeling: $labelingWorkspace)
             } else {
+                if agent.bucket == .attention {
+                    Button("已读", systemImage: "checkmark") { host.clearAttention(agent.id) }
+                }
                 Button("重命名…", systemImage: "pencil") { newName = agent.displayTitle; renamingAgent = ref }
                 Button("复制会话 ID", systemImage: "doc.on.doc") { Pasteboard.copy(agent.id) }
                 Divider()
@@ -947,6 +990,7 @@ struct SessionRow: View {
     var shortcut: Int? = nil
     /// 子会话行用会话自己的标题（不用工作区标题）
     var useAgentTitle = false
+    var seatLabel: String? = nil
     /// 缩进层级：0 工作区行，1 工作区里的子会话
     var depth = 0
     /// 工作区里可展开的会话数，0 表示没有展开入口。
@@ -981,6 +1025,7 @@ struct SessionRow: View {
     #endif
     /// 工作区用自身名称，不复用从会话生成的摘要标题；子行才显示会话标题。
     var title: String {
+        if let seatLabel { return seatLabel }
         guard !useAgentTitle, agent.workspaceId != nil else { return agent.displayTitle }
         if let name = workspace?.name, !name.isEmpty { return name }
         let directory = (workspace?.directory).flatMap { $0.isEmpty ? nil : $0 } ?? agent.cwd

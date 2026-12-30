@@ -113,11 +113,14 @@ enum SidebarGrouping: String, CaseIterable, Codable {
     var label: String { self == .project ? String(localized: "按项目", bundle: AppBuild.resources) : String(localized: "按状态", bundle: AppBuild.resources) }
 }
 
+enum SidebarTab: String { case karkhana, sessions }
+
 /// One sidebar group: a project on one machine (or a status, or the pinned section), with its top-level sessions.
 struct SessionGroup: Identifiable, Equatable {
     enum Kind: Equatable { case project, pinned, status(StatusBucket) }
     /// One workspace row: the session it opens, its machine, and the most urgent status among its sessions.
     struct Row: Equatable {
+        var ref: AgentRef { AgentRef(serverId: serverId, agentId: agent.id) }
         let serverId: String
         let agent: Agent
         let bucket: StatusBucket
@@ -134,9 +137,13 @@ struct SessionGroup: Identifiable, Equatable {
     /// One row per workspace (official sidebar): the session it opens, its machine (status/pinned groups mix machines),
     /// and the most urgent status among the workspace's sessions.
     var rows: [Row] = []
-    /// The Strength Architect project: the group the seats' sessions belong to, which carries the Inbox and Seats
-    /// rows and lists only the sessions the owner started.
     var holdsSeats = false
+    var isKarkhana: Bool { holdsSeats || id == "discussions" }
+
+    func rowKey(_ row: Row) -> String {
+        if isKarkhana { return row.serverId + "|chat:" + row.agent.id }
+        return AppModel.rowKey(serverId: row.serverId, agent: row.agent)
+    }
     var agents: [Agent] { rows.map(\.agent) }
     var bucket: StatusBucket { rows.map(\.bucket).min() ?? .done }
 }
@@ -189,9 +196,7 @@ struct SidebarContent: Equatable {
     }
 }
 
-/// What the sidebar leaves out of the Strength Architect project: the seats' own sessions, which open from the Seats
-/// page, and every session there with a parent session (workers and what seats start). What remains are the sessions
-/// the owner started. Other projects and hosts are untouched.
+/// The phone's auxiliary worker list and discussion root lookup use the seats' projects.
 struct SeatSidebarFilter: Equatable {
     /// The inbox's host, where the seats run.
     let serverId: String
@@ -229,6 +234,9 @@ final class AppModel {
     private(set) var hosts: [HostStore] = []
     var destination: Destination? {
         didSet {
+            pendingSidebarOpen = nil
+            activatedRowID = nil
+            sidebarReveal = nil
             // A poll loop reads faster while its page is in front: wake it to take the new period.
             if oldValue != destination { StallRecorder.shared.noteDestination(destination) }
             if (oldValue == .inbox) != (destination == .inbox) { inbox.wake.wake() }
@@ -282,7 +290,18 @@ final class AppModel {
     private(set) var waitingCount: Int?
     @ObservationIgnored let waitingCountLoop = WindowLoop()
     /// The sidebar's content while a sidebar keeps it; nil while none does. A view reads it through `sidebar`.
-    private(set) var sidebarContent: SidebarContent?
+    struct SidebarLists: Equatable {
+        var content: SidebarContent
+        var seatLabels: [AgentRef: String]
+        var sessionsBadge: String
+        var noMatches: Bool
+        var navigation: [NavSidebarRow]
+        var shortcuts: [String: Int]
+    }
+
+    private var keptLists: SidebarLists?
+    var sidebarContent: SidebarContent? { keptLists?.content }
+    var sidebarLists: SidebarLists { keptLists ?? makeSidebarLists() }
     /// The content's project list, kept apart so the Projects menus read only it: a session's status changing gives
     /// an equal list, which this skips, so the menus do not run again. Nil while no sidebar keeps the content.
     private(set) var keptSidebarProjects: [SidebarContent.ProjectEntry]?
@@ -328,7 +347,7 @@ final class AppModel {
     /// Counts his changes to the manual order; reading either order observes it.
     private var manualOrderChanges = 0
     /// 侧栏一行（一个工作区，或没有工作区的会话）在手动排序里的标识。
-    static func rowKey(serverId: String, agent: Agent) -> String { serverId + ":" + (agent.workspaceId ?? "agent:" + agent.id) }
+    nonisolated static func rowKey(serverId: String, agent: Agent) -> String { serverId + ":" + (agent.workspaceId ?? "agent:" + agent.id) }
 
     var sort: SidebarSort = .updated {
         didSet { AppDefaults.store.set(sort.rawValue, forKey: "sidebarSort") }
@@ -336,7 +355,34 @@ final class AppModel {
     var grouping: SidebarGrouping = SidebarGrouping(rawValue: AppDefaults.store.string(forKey: "sidebarGrouping") ?? "") ?? .project {
         didSet { AppDefaults.store.set(grouping.rawValue, forKey: "sidebarGrouping") }
     }
-    var search = ""
+    private var selectedSidebarTab: SidebarTab?
+    private var sessionsSearch = ""
+    private var karkhanaSearch = ""
+
+    var sidebarTab: SidebarTab {
+        get { selectedSidebarTab ?? (inbox.rememberedHostId != nil || inbox.isShown ? .karkhana : .sessions) }
+        set {
+            pendingSidebarOpen = nil
+            if sidebarTab != newValue {
+                keyboard.sidebarRow = nil
+                activatedRowID = nil
+                sidebarReveal = nil
+            }
+            guard selectedSidebarTab != newValue else { return }
+            selectedSidebarTab = newValue
+            AppDefaults.store.set(newValue.rawValue, forKey: "sidebar.tab")
+            navigationChanged()
+        }
+    }
+
+    var search: String {
+        get { sidebarTab == .karkhana ? karkhanaSearch : sessionsSearch }
+        set {
+            if sidebarTab == .karkhana { karkhanaSearch = newValue }
+            else { sessionsSearch = newValue }
+        }
+    }
+
     /// Lowercased label names; "" means "unlabelled". Empty set = no filter.
     var labelFilter: Set<String> = []
     /// Bumped when a sidebar row is tapped; on iPhone it shows the content page even if the destination did not change.
@@ -550,6 +596,7 @@ final class AppModel {
         let d = AppDefaults.store
         // Every launch opens on the inbox. The page in front is still written as it changes; a session left open
         // keeps its tabs and is a click away in the sidebar.
+        selectedSidebarTab = d.string(forKey: "sidebar.tab").flatMap(SidebarTab.init(rawValue:))
         destination = .inbox
         inbox.remember(hostId: d.string(forKey: Self.inboxHostKey))
         if let data = d.data(forKey: "workspaceTabs"), let t = try? JSONDecoder().decode([String: WorkspaceTabState].self, from: data) {
@@ -644,15 +691,97 @@ final class AppModel {
 
     // MARK: Sidebar
 
-    /// The sidebar's groups and the lookups its rows use, made in one pass over every visible host's sessions.
-    func makeSidebar() -> SidebarContent {
+    private struct Partition {
+        var sessions: [String: [Agent]] = [:]
+        var rootProjects: [String: Set<String>] = [:]
+        var discussions: [SessionGroup.Row] = []
+        var projects: [SessionGroup.Row] = []
+        var labels: [AgentRef: String] = [:]
+        var badge = ""
+    }
+
+    private static func workshopPath(_ path: String) -> Bool {
+        path.split(whereSeparator: { $0 == "/" || $0 == "\\" }).contains("strengtharchitect")
+    }
+
+    private func eligible(_ agent: Agent, on host: HostStore) -> Bool {
+        agent.archivedAt == nil && !agent.isScheduledRun && !agent.isBackground && !host.isNested(agent)
+            && !WorkerNaming.isWorkerTitle(agent.title)
+            && agent.workspaceId.flatMap { host.workspaces[$0]?.isBackground } != true
+    }
+
+    private func belongsToKarkhana(_ agent: Agent, on host: HostStore) -> Bool {
+        if inbox.hostId == host.id && !agent.id.isEmpty && inbox.seatAgentIds.contains(agent.id) { return true }
+        if let id = agent.workspaceId, let workspace = host.workspaces[id], Self.workshopPath(workspace.projectRootPath) {
+            return true
+        }
+        return Self.workshopPath(agent.cwd)
+    }
+
+    /// Classify before any Sessions filter. The displayed directory also covers saved and offline mail.
+    private func partition() -> Partition {
+        var result = Partition()
+        var names: [String: Set<String>] = [:]
+        let paused = String(localized: "Paused", bundle: AppBuild.resources)
+        for seat in inbox.list.seats {
+            let label = seat.state == "paused" ? seat.name + " · " + paused : seat.name
+            for case let id? in [seat.agentId, seat.coordinatorAgentId] where !id.isEmpty {
+                names[id, default: []].insert(label)
+            }
+        }
+
+        let query = karkhanaSearch.trimmingCharacters(in: .whitespacesAndNewlines)
+        for host in hosts {
+            for project in host.projects.values where Self.workshopPath(project.rootPath) {
+                result.rootProjects[host.id, default: []].insert(project.id)
+            }
+            for workspace in host.workspaces.values where Self.workshopPath(workspace.projectRootPath) {
+                result.rootProjects[host.id, default: []].insert(workspace.projectId)
+            }
+            for agent in host.agents.values where eligible(agent, on: host) {
+                guard belongsToKarkhana(agent, on: host) else {
+                    result.sessions[host.id, default: []].append(agent)
+                    switch agent.bucket {
+                    case .needsInput, .failed: result.badge = "!"
+                    case .attention where result.badge.isEmpty: result.badge = "•"
+                    default: break
+                    }
+                    continue
+                }
+
+                guard sidebarTab == .karkhana else { continue }
+                let workspace = agent.workspaceId.flatMap { host.workspaces[$0] }
+                let ref = AgentRef(serverId: host.id, agentId: agent.id)
+                let label = host.id == inbox.hostId ? names[agent.id]?.sorted {
+                    $0.localizedStandardCompare($1) == .orderedAscending
+                }.joined(separator: ", ") : nil
+                guard query.isEmpty || agent.displayTitle.localizedCaseInsensitiveContains(query)
+                    || label?.localizedCaseInsensitiveContains(query) == true
+                    || workspace?.title?.localizedCaseInsensitiveContains(query) == true
+                    || workspace?.name.localizedCaseInsensitiveContains(query) == true else { continue }
+                let row = SessionGroup.Row(serverId: host.id, agent: agent, bucket: agent.bucket)
+                if let label {
+                    result.labels[ref] = label
+                    result.projects.append(row)
+                } else {
+                    result.discussions.append(row)
+                }
+            }
+        }
+        return result
+    }
+
+    func makeSidebar() -> SidebarContent { makeSidebarLists().content }
+
+    private func makeSidebarLists() -> SidebarLists {
+        let split = partition()
         let auto = autoProjectAliases
-        let all = groups(auto: auto)
+        let all = groups(auto: auto, split: split)
 
         // Every project the groups could show, hidden or not: each visible machine's projects and each row's project.
         var names = Set<String>()
         for h in visibleHosts {
-            for project in h.projects.values { names.insert(groupName(h.id, project.displayName, auto: auto)) }
+            for project in h.projects.values where split.rootProjects[h.id]?.contains(project.id) != true { names.insert(groupName(h.id, project.displayName, auto: auto)) }
         }
         var rowProject: [String: String] = [:]
         for group in all {
@@ -693,22 +822,60 @@ final class AppModel {
             if !kept.rows.isEmpty { shown.append(kept) }
         }
 
-        var content = SidebarContent(groups: shown, autoAliases: auto, workspaceSessions: sidebarSessionIndex(),
-                                     activities: sidebarActivityIndex(), unread: sidebarUnreadIndex())
-        content.hidden = hidden
+        var content = SidebarContent(autoAliases: auto)
         content.projects = projects
-        addProjectActions(to: &content)
-        return content
+        if sidebarTab == .sessions {
+            content.groups = shown
+            content.hidden = hidden
+            content.workspaceSessions = sidebarSessionIndex(split)
+            addProjectActions(to: &content, split: split)
+        } else {
+            let discussions = split.discussions.sorted { a, b in
+                let first = a.agent.updatedAt ?? a.agent.lastUserMessageAt ?? a.agent.createdAt ?? .distantPast
+                let second = b.agent.updatedAt ?? b.agent.lastUserMessageAt ?? b.agent.createdAt ?? .distantPast
+                if first != second { return first > second }
+                return (a.serverId, a.agent.id) < (b.serverId, b.agent.id)
+            }
+            let seats = split.projects.sorted { a, b in
+                let first = split.labels[AgentRef(serverId: a.serverId, agentId: a.agent.id)] ?? ""
+                let second = split.labels[AgentRef(serverId: b.serverId, agentId: b.agent.id)] ?? ""
+                let order = first.localizedStandardCompare(second)
+                return order == .orderedSame ? a.agent.id < b.agent.id : order == .orderedAscending
+            }
+            content.groups = [
+                SessionGroup(id: "discussions", serverId: "", name: String(localized: "Discussions", bundle: AppBuild.resources),
+                             hostLabel: "", rows: discussions),
+                SessionGroup(id: "seats", serverId: "", name: String(localized: "Projects", bundle: AppBuild.resources),
+                             hostLabel: "", rows: seats, holdsSeats: true)
+            ]
+        }
+        // Only the active list should redraw when a question or background task changes.
+        var active: [String: [Agent]] = [:]
+        for group in content.groups {
+            for row in group.rows {
+                let children = row.agent.workspaceId.flatMap { content.workspaceSessions[row.serverId + "|" + $0] }
+                active[row.serverId, default: []].append(contentsOf: children ?? [row.agent])
+            }
+        }
+        content.activities = sidebarActivityIndex(active)
+        content.unread = Self.sidebarUnread(groups: content.groups, sessions: content.workspaceSessions)
+        let rows = navigationRows(in: content)
+        let shortcuts = Dictionary(rows.prefix(9).enumerated().map { ($0.element.id, $0.offset + 1) },
+                                   uniquingKeysWith: { first, _ in first })
+        let empty = content.groups.allSatisfy { $0.rows.isEmpty }
+        return SidebarLists(content: content, seatLabels: sidebarTab == .karkhana ? split.labels : [:],
+                            sessionsBadge: split.badge, noMatches: empty && !search.isEmpty,
+                            navigation: rows, shortcuts: shortcuts)
     }
 
     /// Fills in where each project group can start a session and which projects it can edit. Each machine's
     /// projects are indexed by group name once, so a group looks its own up.
-    private func addProjectActions(to content: inout SidebarContent) {
+    private func addProjectActions(to content: inout SidebarContent, split: Partition) {
         let hosts = visibleHosts
         var projectsByGroup: [String: [String: Project]] = [:]
         for h in hosts {
             var byGroup: [String: Project] = [:]
-            for project in h.projects.values {
+            for project in h.projects.values where split.rootProjects[h.id]?.contains(project.id) != true {
                 let name = groupName(h.id, project.displayName, auto: content.autoAliases)
                 if byGroup[name] == nil { byGroup[name] = project }
             }
@@ -742,13 +909,14 @@ final class AppModel {
     func runSidebar() async {
         await sidebarLoop.hold { [weak self] in
             guard let self else { return }
-            await followDerivation(self.makeSidebar, refresh: self.navigationRefresh, cost: self.derivationCost) { content in
-                self.sidebarContent = content
-                self.keptSidebarProjects = content.projects
+            await followDerivation(self.makeSidebarLists, refresh: self.navigationRefresh, cost: self.derivationCost) { content in
+                self.keptLists = content
+                self.keptSidebarProjects = content.content.projects
+                guard self.sidebarTab == .sessions else { return }
                 // Writes only the unobserved remembered order, so it starts no derivation.
-                self.rememberManualOrder(content.groups)
+                self.rememberManualOrder(content.content.groups)
             }
-            self.sidebarContent = nil
+            self.keptLists = nil
             self.keptSidebarProjects = nil
         }
     }
@@ -764,26 +932,21 @@ final class AppModel {
     /// Workspaces grouped by (machine, project), most recently active group first; each workspace is one row
     /// and its sessions are tabs inside it, like the official sidebar.
     /// Pinned workspaces first (official "Pinned" section), then by project or by status.
-    var groups: [SessionGroup] { groups(auto: autoProjectAliases) }
+    var groups: [SessionGroup] { groups(auto: autoProjectAliases, split: partition()) }
 
-    /// `groups`, with the projectKey merge table already made.
-    func groups(auto: [String: String]) -> [SessionGroup] {
-        // Until the inbox's first answer, no group: the seats' sessions would show ungrouped and then move.
-        guard !inbox.awaitingFirstList else { return [] }
-        let query = search.trimmingCharacters(in: .whitespaces).lowercased()
+    private func groups(auto: [String: String], split: Partition) -> [SessionGroup] {
+        let query = sessionsSearch.trimmingCharacters(in: .whitespacesAndNewlines)
         let hosts = visibleHosts
-        let seatFilter = seatSidebarFilter()
         var matched: [(HostStore, Agent)] = []
         var workspaceSessions: [String: [String: [Agent]]] = [:]
         // 每台机器只扫描一次；原先每个工作区都重扫所有会话和子任务，数据量大时接近平方增长。
         for h in hosts {
-            // Schedule runs stay in the schedule's history, including before archiveOnFinish takes effect.
-            for a in h.agents.values where a.archivedAt == nil && !a.isScheduledRun {
-                guard !h.isNested(a) else { continue }
-                if let seatFilter, seatFilter.hides(a, on: h.id, workspaces: h.workspaces) { continue }
+            for a in split.sessions[h.id] ?? [] {
                 if let workspace = a.workspaceId { workspaceSessions[h.id, default: [:]][workspace, default: []].append(a) }
-                if matchesLabels(a, in: h) && (query.isEmpty || a.displayTitle.lowercased().contains(query)
-                    || (a.workspaceId.flatMap { h.workspaces[$0]?.title }?.lowercased().contains(query) ?? false)) {
+                let workspace = a.workspaceId.flatMap { h.workspaces[$0] }
+                if matchesLabels(a, in: h) && (query.isEmpty || a.displayTitle.localizedCaseInsensitiveContains(query)
+                    || workspace?.title?.localizedCaseInsensitiveContains(query) == true
+                    || workspace?.name.localizedCaseInsensitiveContains(query) == true) {
                     matched.append((h, a))
                 }
             }
@@ -822,29 +985,23 @@ final class AppModel {
                 let h = latest?.0 ?? list[0].host
                 let project = latest.flatMap { $0.0.projects[$0.1.projectId] }
                 let machines = Set(list.map(\.host.id))
-                let holdsSeats = seatFilter.map { f in list.contains { f.holds($0.agent, on: $0.host.id, workspaces: $0.host.workspaces) } } ?? false
                 out.append(SessionGroup(id: "project:" + key, serverId: h.id, name: key, hostLabel: machines.count > 1 ? "" : h.label,
-                                        workspace: latest?.1, project: project, rows: rowsOf(list), holdsSeats: holdsSeats))
+                                        workspace: latest?.1, project: project, rows: rowsOf(list)))
             }
             // Every other project, like the official sidebar, after the active ones and by name.
             if query.isEmpty && labelFilter.isEmpty {
                 let shown = Set(out.map(\.id))
                 var idle: [String: [(HostStore, Project)]] = [:]
                 for h in hosts {
-                    for project in h.projects.values where !shown.contains("project:" + groupName(h.id, project.displayName, auto: auto)) {
+                    for project in h.projects.values where split.rootProjects[h.id]?.contains(project.id) != true && !shown.contains("project:" + groupName(h.id, project.displayName, auto: auto)) {
                         idle[groupName(h.id, project.displayName, auto: auto), default: []].append((h, project))
                     }
                 }
                 for name in idle.keys.sorted(by: { $0.localizedStandardCompare($1) == .orderedAscending }) {
                     let list = idle[name]!
-                    let holdsSeats = seatFilter.map { f in list.contains { $0.0.id == f.serverId && f.projectIds.contains($0.1.id) } } ?? false
                     out.append(SessionGroup(id: "project:" + name, serverId: list[0].0.id, name: name,
-                                            hostLabel: list.count > 1 ? "" : list[0].0.label, project: list[0].1, holdsSeats: holdsSeats))
+                                            hostLabel: list.count > 1 ? "" : list[0].0.label, project: list[0].1))
                 }
-            }
-            // The Strength Architect project leads, with the Inbox and Seats, unless he has ordered the projects by hand.
-            if sort != .manual, let index = out.firstIndex(where: \.holdsSeats), index > 0 {
-                out.insert(out.remove(at: index), at: 0)
             }
         case .status:
             let names: [StatusBucket: String] = [.needsInput: String(localized: "需要输入", bundle: AppBuild.resources), .failed: String(localized: "失败", bundle: AppBuild.resources), .running: String(localized: "运行中", bundle: AppBuild.resources), .attention: String(localized: "待查看", bundle: AppBuild.resources), .done: String(localized: "已完成", bundle: AppBuild.resources)]
@@ -954,14 +1111,15 @@ final class AppModel {
     /// The second line of every session that has one, keyed `serverId|agentId`: its running and waiting workers,
     /// background tasks and question. An inbox seat's line carries only its question. Built once per sidebar update,
     /// so a row with nothing underneath costs one lookup when it scrolls in.
-    func sidebarActivityIndex() -> [String: SessionActivity] {
+    func sidebarActivityIndex(_ active: [String: [Agent]]? = nil) -> [String: SessionActivity] {
         let workers = SessionChildren.countsByParent(hosts.map {
             SessionChildren.HostSummaries(serverId: $0.id, summaries: Array($0.childSummaries.values), pendingArchive: $0.pendingArchive)
         })
         var out: [String: SessionActivity] = [:]
-        for h in visibleHosts {
+        for h in hosts {
             let seats = inbox.hostId == h.id ? inbox.seatAgentIds : []
-            for a in h.agents.values where a.archivedAt == nil {
+            let agents = active.map { $0[h.id] ?? [] } ?? Array(h.agents.values)
+            for a in agents where a.archivedAt == nil {
                 let key = h.id + "|" + a.id
                 let providerSubagents = h.providerSubagents[a.id] == nil ? [] : h.providerSubagents(of: a.id)
                 let activity = SessionActivity.of(a, serverId: h.id, workerCounts: workers, providerSubagents: providerSubagents,
@@ -972,16 +1130,13 @@ final class AppModel {
         return out
     }
 
-    /// Whether the sidebar gives this session a row (its own, or inside its workspace's row), where its workers and
-    /// background tasks show. A worker opened from a list has none: it lives in a background workspace. Nor does a
-    /// seat, which opens from the Seats page.
+    /// Composer pills are reserved for sessions without a sidebar row.
     func sidebarListsSession(_ agentId: String, on host: HostStore) -> Bool {
-        guard let agent = host.agents[agentId] else { return false }
-        if let filter = seatSidebarFilter(), filter.hides(agent, on: host.id, workspaces: host.workspaces) { return false }
-        return agent.archivedAt == nil && !agent.isScheduledRun && !host.isNested(agent)
+        guard let agent = host.agent(agentId) else { return false }
+        return eligible(agent, on: host)
     }
 
-    /// The sidebar leaves out the seats and coordinators named by the inbox, and workers in their projects.
+    /// The auxiliary project sessions screen includes workers reached through Seats.
     func seatSidebarFilter() -> SeatSidebarFilter? {
         guard let host = inboxHost else { return nil }
         let seatIds = inbox.seatAgentIds
@@ -1025,13 +1180,13 @@ final class AppModel {
     /// 侧边栏下钻用：每个工作区里的子会话（同一工作区的各个顶层会话，即工作区的标签页），按创建先后排。
     /// 子任务（会话派出去的子代理）和计划任务的运行会话不算；它们由各自的专用入口展示。
     /// 整个侧栏算一次往下传（"serverId|工作区 id" → 会话），每行查表。
-    func sidebarSessionIndex() -> [String: [Agent]] {
+    func sidebarSessionIndex() -> [String: [Agent]] { sidebarSessionIndex(partition()) }
+
+    private func sidebarSessionIndex(_ split: Partition) -> [String: [Agent]] {
         var out: [String: [Agent]] = [:]
-        let seatFilter = seatSidebarFilter()
         for h in visibleHosts {
-            for a in h.agents.values where a.archivedAt == nil && !a.isScheduledRun && !h.isNested(a) {
+            for a in split.sessions[h.id] ?? [] {
                 guard let ws = a.workspaceId else { continue }
-                if let seatFilter, seatFilter.hides(a, on: h.id, workspaces: h.workspaces) { continue }
                 out[h.id + "|" + ws, default: []].append(a)
             }
         }
@@ -1107,6 +1262,11 @@ final class AppModel {
         revealDetail += 1
         guard let w = workspace(of: ref) else { open(ref, recordOpen: false); return }
         let ws = WorkspaceRef(serverId: ref.serverId, workspaceId: w.id)
+        // A mixed workspace can still be focused on an isolated project chat.
+        if let focused = focusedChat(ws), isKarkhanaTab(.agent(focused), in: ws) {
+            open(ref, recordOpen: false)
+            return
+        }
         if currentWorkspace == ws { return }
         if let tab = tabState[key(ws)]?.selected, tabs(ws).contains(tab) {
             if case .agent(let agent) = tab {
@@ -1198,6 +1358,7 @@ final class AppModel {
         navigating {
             if let w = workspace(of: ref) {
                 let ws = WorkspaceRef(serverId: ref.serverId, workspaceId: w.id)
+                if lastChat[ws] != ref.agentId { lastChat[ws] = ref.agentId }
                 var state = tabState[key(ws)] ?? WorkspaceTabState()
                 if !state.order.contains(.agent(ref.agentId)) { state.order.append(.agent(ref.agentId)) }
                 state.selected = .agent(ref.agentId)
@@ -1235,7 +1396,7 @@ final class AppModel {
         let available = tabs(ws)
         if let origin = fileReturnTabs[key(ws)]?[path] {
             // 历史中的已归档会话切到文件后不在标签列表里，但仍可回到它的历史页面。
-            if case .agent(let id) = origin, host(ws.serverId)?.agents[id] != nil { return origin }
+            if case .agent(let id) = origin, host(ws.serverId)?.agents[id]?.archivedAt != nil { return origin }
             if available.contains(origin) { return origin }
         }
         return available.first { if case .agent = $0 { true } else { false } }
@@ -1335,27 +1496,77 @@ final class AppModel {
         }
     }
 
-    /// Like the official app: every live top-level agent and terminal of the workspace has a tab,
-    /// plus whatever was opened by hand; remembered order first, new ones appended.
-    /// Sessions come first and documents after them, each group in its remembered order.
+    /// Documents retain their chat context in memory only.
+    private var lastChat: [WorkspaceRef: String] = [:]
+
+    private func focusedChat(_ ws: WorkspaceRef) -> String? {
+        guard let host = host(ws.serverId) else { return nil }
+        if case .agent(let ref) = destination, ref.serverId == ws.serverId,
+           host.agents[ref.agentId]?.workspaceId == ws.workspaceId { return ref.agentId }
+        if case .agent(let id) = tabState[key(ws)]?.selected, host.agents[id]?.workspaceId == ws.workspaceId,
+           host.agents[id]?.archivedAt == nil { return id }
+        if let id = lastChat[ws], host.agents[id]?.workspaceId == ws.workspaceId,
+           host.agents[id]?.archivedAt == nil { return id }
+        return nil
+    }
+
+    func isKarkhanaTab(_ tab: WorkspaceTab, in ws: WorkspaceRef) -> Bool {
+        guard case .agent(let id) = tab, let host = host(ws.serverId), let agent = host.agent(id),
+              agent.workspaceId == ws.workspaceId else { return false }
+        return eligible(agent, on: host) && belongsToKarkhana(agent, on: host)
+    }
+
+    /// Closing project and discussion tabs leaves the chats live, including their attention state.
+    func closeKarkhanaTabs(_ tabs: [WorkspaceTab], in ws: WorkspaceRef) {
+        let removed = Set(tabs.filter { isKarkhanaTab($0, in: ws) })
+        guard !removed.isEmpty else { return }
+        navigating {
+            var state = tabState[key(ws)] ?? WorkspaceTabState()
+            state.order.removeAll { removed.contains($0) }
+            if let selected = state.selected, removed.contains(selected) { state.selected = nil }
+            tabState[key(ws)] = state
+            if lastChat[ws] != nil { lastChat[ws] = nil }
+            if inbox.isShown { openSeats() } else { destination = nil }
+        }
+    }
+
+    /// Apply the same chat scope to remembered tabs and newly discovered sessions.
     func tabs(_ ws: WorkspaceRef) -> [WorkspaceTab] {
         guard let host = host(ws.serverId) else { return [] }
         let terminals = host.terminals[ws.workspaceId]
-        var viewing: String?
-        if case .agent(let r) = destination, r.serverId == ws.serverId { viewing = r.agentId }
+        let focus = focusedChat(ws)
+        let isolated = focus.map { isKarkhanaTab(.agent($0), in: ws) } ?? false
+        func showChat(_ id: String) -> Bool {
+            guard let agent = host.agents[id], agent.workspaceId == ws.workspaceId else { return false }
+            if id == focus { return true }
+            return !isolated && agent.archivedAt == nil && !agent.isScheduledRun && !WorkerNaming.isWorkerTitle(agent.title)
+                && !isKarkhanaTab(.agent(id), in: ws)
+        }
         var result = (tabState[key(ws)]?.order ?? []).filter { tab in
             if closingTabs.contains(tab) { return false }
             return switch tab {
-            // An archived agent keeps its tab only while it is being looked at (opened from history).
-            case .agent(let id): host.agents[id].map { $0.archivedAt == nil || id == viewing } ?? false
+            case .agent(let id): showChat(id)
             case .terminal(let id): terminals.map { $0.contains { $0.id == id } } ?? true
             case .subagent(let parent, _): host.agents[parent].map { $0.archivedAt == nil } ?? false
             default: true
             }
         }
-        let roots = host.agents.values.filter { $0.workspaceId == ws.workspaceId && $0.archivedAt == nil && !$0.isSubagent }
-            .sorted { ($0.createdAt ?? .distantPast) < ($1.createdAt ?? .distantPast) }
-        for a in roots where !result.contains(.agent(a.id)) && !closingTabs.contains(.agent(a.id)) { result.append(.agent(a.id)) }
+
+        // Direct links can arrive before the workspace. Include their exact target even for an orphan.
+        if let focus, !result.contains(.agent(focus)), !closingTabs.contains(.agent(focus)),
+           let agent = host.agent(focus), isolated || agent.isSubagent || agent.isScheduledRun
+            || WorkerNaming.isWorkerTitle(agent.title) || agent.archivedAt != nil {
+            result.append(.agent(focus))
+        }
+        if !isolated {
+            let roots = host.agents.values.filter {
+                $0.workspaceId == ws.workspaceId && !$0.isSubagent && !$0.isScheduledRun && !WorkerNaming.isWorkerTitle($0.title)
+                    && showChat($0.id)
+            }.sorted { ($0.createdAt ?? .distantPast) < ($1.createdAt ?? .distantPast) }
+            for a in roots where !result.contains(.agent(a.id)) && !closingTabs.contains(.agent(a.id)) {
+                result.append(.agent(a.id))
+            }
+        }
         for t in terminals ?? [] where !result.contains(.terminal(t.id)) && !closingTabs.contains(.terminal(t.id)) { result.append(.terminal(t.id)) }
         // 以前替换草稿时留下的重复标签（已存进 tabState），按首次出现去重。
         var seen = Set<WorkspaceTab>()
@@ -1407,6 +1618,11 @@ final class AppModel {
         if recordOpen, case .agent(let id) = tab { markSessionOpen(AgentRef(serverId: ws.serverId, agentId: id)) }
         navigating {
             var state = tabState[key(ws)] ?? WorkspaceTabState()
+            if case .agent(let id) = tab {
+                if lastChat[ws] != id { lastChat[ws] = id }
+            } else if let id = focusedChat(ws), lastChat[ws] != id {
+                lastChat[ws] = id
+            }
             if !state.order.contains(tab) { state.order = tabs(ws).filter { $0 != tab } + [tab] }
             state.selected = tab
             tabState[key(ws)] = state
@@ -1427,6 +1643,10 @@ final class AppModel {
 
     /// Drops a tab from the layout only; archiving agents and killing terminals is the caller's job.
     func removeTab(_ tab: WorkspaceTab, in ws: WorkspaceRef, replacement: WorkspaceTab? = nil) {
+        if replacement == nil && isKarkhanaTab(tab, in: ws) {
+            closeKarkhanaTabs([tab], in: ws)
+            return
+        }
         navigating { removeTabAndSelect(tab, in: ws, replacement: replacement) }
     }
 
@@ -1466,7 +1686,9 @@ final class AppModel {
         tabState[key(ws)] = state
 
         if let previous, !previous.isDocument { return }
-        if let next = state.order.last(where: { !$0.isDocument }) ?? state.order.first {
+        if let id = focusedChat(ws), state.order.contains(.agent(id)) {
+            select(.agent(id), in: ws)
+        } else if let next = state.order.last(where: { !$0.isDocument }) ?? state.order.first {
             select(next, in: ws)
         } else {
             state.selected = nil
@@ -1534,7 +1756,7 @@ final class AppModel {
         if let replay = DebugStreamReplay.active { replay.play(); return }
         #endif
         NotificationManager.shared.setUp()
-        NotificationManager.shared.onOpen = { [weak self] ref in self?.open(ref) }
+        NotificationManager.shared.onOpen = { [weak self] ref in self?.openSidebarLink(ref) }
         NotificationManager.shared.onOpenInbox = { [weak self] id in self?.openInboxNotification(id) }
         NotificationManager.shared.onAction = { [weak self] ref, action in await self?.handleNotification(action, ref: ref) }
         await loadSavedHosts()
@@ -1621,20 +1843,80 @@ final class AppModel {
     var debugSheet: String?
     var debugHostTab: String?
 
-    /// Every top-level session in sidebar order (for ⌘1…9 and ⌘[ / ⌘]). The sidebar's own content, so a session in a
-    /// hidden project is skipped as the sidebar skips it.
-    var orderedSessions: [AgentRef] {
-        sidebar.groups.flatMap { g in g.rows.map { AgentRef(serverId: $0.serverId, agentId: $0.agent.id) } }
+    /// An expanded workspace and one of its children can refer to the same chat.
+    @ObservationIgnored private(set) var activatedRowID: String?
+    var sidebarReveal: NavSidebarRow?
+    private var pendingSidebarOpen: AgentRef?
+
+    var orderedSessions: [AgentRef] { navSidebarRows.map(\.ref) }
+
+    func activateSidebar(_ ref: AgentRef, id: String, child: Bool) {
+        if sidebarTab == .karkhana || child { openSeatSession(ref) }
+        else { openRow(ref) }
+        activatedRowID = id
+    }
+
+    func activateSidebar(at index: Int) {
+        let rows = navSidebarRows
+        guard rows.indices.contains(index) else { return }
+        let row = rows[index]
+        activateSidebar(row.ref, id: row.id, child: row.isChild)
+        sidebarReveal = row
+        keyboard.sidebarRow = row
     }
 
     func step(_ delta: Int) {
-        let list = orderedSessions
-        guard !list.isEmpty else { return }
-        if case .agent(let r) = destination, let i = list.firstIndex(of: r) {
-            open(list[(i + delta + list.count) % list.count])
-        } else {
-            open(list[0])
+        let rows = navSidebarRows
+        guard !rows.isEmpty else { return }
+        let index = rows.firstIndex { $0.id == activatedRowID }
+            ?? rows.firstIndex { destination == .agent($0.ref) }
+            ?? rows.firstIndex { row in
+                guard sidebarTab == .sessions, !row.isChild, let ws = currentWorkspace else { return false }
+                return row.id == "row:" + key(ws)
+            }
+        activateSidebar(at: index.map { ($0 + delta + rows.count) % rows.count } ?? 0)
+    }
+
+    func revealSidebarRow(_ ref: AgentRef) {
+        let rows = navSidebarRows
+        let row = rows.first { $0.ref == ref && $0.isChild } ?? rows.first { $0.ref == ref }
+        keyboard.sidebarRow = row
+        activatedRowID = row?.id
+        sidebarReveal = row
+    }
+
+    /// A launch link can precede both the host directory and workspace metadata.
+    func openSidebarLink(_ ref: AgentRef) {
+        openSeatSession(ref)
+        pendingSidebarOpen = ref
+        finishSidebarOpen()
+    }
+
+    var resolvedSidebarOpen: AgentRef? {
+        guard let ref = pendingSidebarOpen, let host = host(ref.serverId), let agent = host.agent(ref.agentId) else { return nil }
+        if let id = agent.workspaceId, host.workspaces[id] == nil, !belongsToKarkhana(agent, on: host) { return nil }
+        return ref
+    }
+
+    func finishSidebarOpen() {
+        guard let ref = resolvedSidebarOpen, let host = host(ref.serverId), let agent = host.agent(ref.agentId) else { return }
+        pendingSidebarOpen = nil
+        guard eligible(agent, on: host) else { return }
+        navigating {
+            sidebarTab = belongsToKarkhana(agent, on: host) ? .karkhana : .sessions
+            search = ""
+            if sidebarTab == .sessions {
+                if hostFilter != nil && hostFilter != host.id { hostFilter = nil }
+                if !matchesLabels(agent, in: host) { labelFilter = [] }
+                let project = "project:" + groupName(host.id, projectName(of: agent, in: host))
+                if hiddenProjects.contains(project) { hiddenProjects.remove(project) }
+                let key = Self.rowKey(serverId: host.id, agent: agent)
+                if let id = agent.workspaceId, (sidebarSessionIndex()[host.id + "|" + id]?.count ?? 0) > 1,
+                   !expandedSessionRows.contains(key) { expandedSessionRows.insert(key) }
+                for group in groups where group.rows.contains(where: { $0.ref == ref }) { expandGroup(group.id) }
+            }
         }
+        revealSidebarRow(ref)
     }
 
     func host(_ serverId: String) -> HostStore? { hosts.first { $0.id == serverId } }

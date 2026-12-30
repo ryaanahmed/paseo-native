@@ -122,12 +122,12 @@ import UIKit
         }
     }
 
-    @Test func hiddenSessionsAreAvailableInKarkhana() async throws {
+    @Test func workshopChatsAndAuxiliaryWorkersAreAvailableInKarkhana() async throws {
         let (model, plugin) = try await fixture()
         let host = try #require(model.hosts.first)
         await model.inbox.refresh(target: host.id, client: InboxClient(transport: plugin))
         host.workspaces["main"] = Workspace(["id":"main", "projectId":"sa", "projectDisplayName":"SA",
-                                             "projectRootPath":"/sa", "workspaceDirectory":"/sa/main"])
+                                             "projectRootPath":"/strengtharchitect", "workspaceDirectory":"/strengtharchitect/main"])
         for id in ["build", "dispatch", "mine", "worker", "orphan"] {
             var fields: [String: JSONValue] = ["id": .string(id), "workspaceId":"main", "status":"idle"]
             if id == "worker" || id == "orphan" {
@@ -138,13 +138,35 @@ import UIKit
         let filter = try #require(model.seatSidebarFilter())
         let hidden = Set(host.agents.values.filter { filter.hides($0, on: host.id, workspaces: host.workspaces) }.map(\.id))
         #expect(hidden == ["build", "dispatch", "worker", "orphan"])
-        #expect(model.groups.flatMap(\.rows).map(\.agent.id) == ["mine"])
+        #expect(model.groups.isEmpty)
+        #expect(Set(model.sidebar.groups[0].agents.map(\.id)) == ["mine", "orphan"])
+        #expect(Set(model.sidebar.groups[1].agents.map(\.id)) == ["build", "dispatch"])
         let sessions = ProjectSessions()
         await sessions.load(model)
         #expect(Set(sessions.rows.map(\.id.agentId)) == hidden)
         for row in sessions.rows {
             model.openSeatSession(row.id)
             #expect(model.destination == .agent(row.id))
+        }
+    }
+
+    @Test func rendersBothAccessoryPoolMatchesOnThePhone() async throws {
+        let (model, _) = try await fixture()
+        let host = try #require(model.hosts.first)
+        let plugin = try MobileInboxPlugin(projectName: "Accessory pool redesign")
+        await model.inbox.refresh(target: host.id, client: InboxClient(transport: plugin))
+        host.workspaces["main"] = Workspace(["id": "main", "projectRootPath": "/strengtharchitect"])
+        host.agents["build"] = Agent(["id": "build", "workspaceId": "main", "title": "Project planning"])
+        host.agents["chat"] = Agent(["id": "chat", "workspaceId": "main", "title": "Accessory pool design"])
+        model.search = "Accessory pool"
+        #expect(model.sidebar.groups.map { $0.rows.count } == [1, 1])
+        try await withWindow(SidebarView(showSettings: .constant(false), showAddHost: .constant(false)).environment(model)) { view in
+            try await waitForLayout(view) { model.sidebarContent != nil && self.containsScrollView(view) }
+            let image = UIGraphicsImageRenderer(bounds: view.bounds).image { _ in
+                view.drawHierarchy(in: view.bounds, afterScreenUpdates: true)
+            }
+            let png = try #require(image.pngData())
+            if #available(iOS 26.0, *) { Attachment.record(png, named: "phone-karkhana.png") }
         }
     }
 
@@ -196,7 +218,7 @@ private actor MobileInboxPlugin: InboxTransport {
     private var conversations: [String: [String: JSONValue]]
     private var inputs: [String: [String: JSONValue]] = [:]
 
-    init() throws {
+    init(projectName: String = "Build") throws {
         list = try JSONValue.parse("""
         { "conversations": [
             { "id": "older", "subject": "Earlier question", "seat": "Build", "state": "waiting_on_you",
@@ -208,7 +230,7 @@ private actor MobileInboxPlugin: InboxTransport {
               "to": "hanley" },
             { "id": "mobile-archived", "subject": "Past release", "seat": "Build", "state": "closed" }
           ], "seats": [{ "name": "Design" },
-                       { "name": "Build", "agentId": "build", "coordinatorAgentId": "dispatch" }] }
+                       { "name": "\(projectName)", "agentId": "build", "coordinatorAgentId": "dispatch" }] }
         """)
         seatState = try JSONValue.parse("""
         { "schema": "seat.state.v1", "seats": [

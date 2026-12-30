@@ -1,6 +1,6 @@
 // Workspace with tabs: agents, terminals, changes, files and new-agent drafts.
 // Official: screens/workspace/workspace-desktop-tabs-row.tsx, workspace-new-tab-menu.tsx, workspace-tab-menu.ts
-// (no split panes yet). Closing a top-level agent tab archives it, like the official close policy.
+// Closing a Karkhana chat leaves it live. Ordinary top-level sessions retain the archive action.
 
 import PaseoKit
 import SwiftUI
@@ -561,7 +561,7 @@ struct WorkspaceTabsView: View {
     }
 
     private func closeLabel(_ tab: WorkspaceTab) -> String {
-        if case .agent(let id) = tab, host.agent(id)?.isSubagent == false { return String(localized: "关闭并归档", bundle: AppBuild.resources) }
+        if case .agent(let id) = tab, !model.isKarkhanaTab(tab, in: ref), host.agent(id)?.isSubagent == false { return String(localized: "关闭并归档", bundle: AppBuild.resources) }
         return String(localized: "关闭", bundle: AppBuild.resources)
     }
 
@@ -676,7 +676,8 @@ struct WorkspaceTabsView: View {
         guard !list.isEmpty else { return }
         if !confirmed {
             let needsConfirm = list.contains { tab in
-                switch tab {
+                if model.isKarkhanaTab(tab, in: ref) { return false }
+                return switch tab {
                 case .terminal: true
                 case .agent(let id): list.count > 1 ? host.agent(id)?.isSubagent == false : host.agent(id)?.status == .running
                 default: false
@@ -684,7 +685,9 @@ struct WorkspaceTabsView: View {
             }
             if needsConfirm { pendingClose = list; return }
         }
-        for tab in list {
+        // Process other closes first so their selection fallback cannot reopen a project chat.
+        let local = list.filter { model.isKarkhanaTab($0, in: ref) }
+        for tab in list where !local.contains(tab) {
             switch tab {
             case .agent(let id) where host.agent(id)?.isSubagent == false && host.agent(id)?.archivedAt == nil:
                 model.closingTabs.insert(tab)
@@ -709,11 +712,12 @@ struct WorkspaceTabsView: View {
                 model.removeTab(tab, in: ref)
             }
         }
+        model.closeKarkhanaTabs(local, in: ref)
     }
 
     private var closeCounts: (agents: Int, terminals: Int) {
         var agents = 0, terminals = 0
-        for tab in pendingClose {
+        for tab in pendingClose where !model.isKarkhanaTab(tab, in: ref) {
             switch tab {
             case .agent(let id) where host.agent(id)?.isSubagent == false: agents += 1
             case .terminal: terminals += 1

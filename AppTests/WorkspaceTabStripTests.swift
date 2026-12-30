@@ -34,6 +34,80 @@ import Testing
         #expect(model.tabStrip(ws) == strip)
     }
 
+    @Test func eachWorkshopChatKeepsItsDocumentsAndClosesWithoutArchiving() async throws {
+        let (model, host) = await SeatSidebarTests.model()
+        let workspace = WorkspaceRef(serverId: host.id, workspaceId: "root")
+        let first = AgentRef(serverId: host.id, agentId: "mine")
+        let second = AgentRef(serverId: host.id, agentId: "engine")
+        let original = host.agents
+        #expect(model.tabs(workspace).isEmpty)
+        model.openSeatSession(first)
+        model.openFile("/plan", line: nil, in: workspace)
+        #expect(model.tabs(workspace) == [.agent("mine"), .file("/plan")])
+        #expect(model.returnTabForFile("/plan", in: workspace) == .agent("mine"))
+        model.openSeatSession(second)
+        #expect(model.destination == .agent(second))
+        #expect(model.makeTabStrip(workspace).selected == .agent("engine"))
+        #expect(model.tabs(workspace) == [.agent("engine"), .file("/plan")])
+        model.select(.file("/plan"), in: workspace)
+        #expect(model.returnTabForFile("/plan", in: workspace) == .agent("engine"))
+        model.closeDocuments(in: workspace)
+        #expect(model.destination == .agent(second))
+        model.removeTab(.agent("engine"), in: workspace)
+        #expect(model.destination == .seats)
+        #expect(model.tabs(workspace).isEmpty)
+        #expect(model.closingTabs.isEmpty)
+        #expect(host.agents == original)
+
+        model.openSeatSession(first)
+        model.select(.files, in: workspace)
+        model.closeKarkhanaTabs([.files, .agent("mine")], in: workspace)
+        #expect(model.destination == .seats)
+        #expect(model.tabs(workspace) == [.files])
+        #expect(host.agents == original)
+    }
+
+    @Test func aLateWorkspaceKeepsTheLinkedOrphanAndDropsHiddenSiblings() throws {
+        let model = try model()
+        let host = try #require(model.hosts.first)
+        let ref = AgentRef(serverId: host.id, agentId: "late")
+        model.openSidebarLink(ref)
+        #expect(model.resolvedSidebarOpen == nil)
+        host.agents["late"] = SeatSidebarTests.session("late", workspace: ws.workspaceId, parent: "missing")
+        #expect(model.resolvedSidebarOpen == nil)
+        host.workspaces[ws.workspaceId] = SeatSidebarTests.workspace(ws.workspaceId, project: "sa", name: "strengtharchitect")
+        model.finishSidebarOpen()
+        #expect(model.sidebarTab == .karkhana)
+        #expect(model.tabs(ws) == [.agent("late")])
+        model.select(.files, in: ws)
+        #expect(model.tabs(ws) == [.agent("late"), .files])
+        model.removeTab(.agent("late"), in: ws)
+        #expect(model.destination == nil)
+        #expect(model.tabs(ws) == [.files])
+
+        model.openSidebarLink(AgentRef(serverId: host.id, agentId: "missing"))
+        model.destination = .history
+        host.agents["missing"] = Self.session("missing", workspace: ws.workspaceId)
+        model.finishSidebarOpen()
+        #expect(model.destination == .history)
+    }
+
+    @Test func mixedWorkspaceAndDraftReplacementRespectChatFocus() throws {
+        let model = try model()
+        let host = try #require(model.hosts.first)
+        host.workspaces[ws.workspaceId] = SeatSidebarTests.workspace(ws.workspaceId, project: "other", name: "other")
+        let draft = WorkspaceTab.draft("new")
+        model.select(draft, in: ws)
+        host.agents["project"] = InboxModelTests.session("project", ["workspaceId": .string(ws.workspaceId), "cwd": "/strengtharchitect"])
+        model.removeTab(draft, in: ws, replacement: .agent("project"))
+        #expect(model.tabs(ws) == [.agent("project")])
+        let ordinary = AgentRef(serverId: host.id, agentId: "p0-w0-s1")
+        model.openRow(ordinary)
+        #expect(model.destination == .agent(ordinary))
+        #expect(!model.tabs(ws).contains(.agent("project")))
+        #expect(model.tabs(ws).count == 2)
+    }
+
     @Test func theStripFollowsChangesAndASessionElsewhereRedrawsNothing() async throws {
         let model = try model()
         let host = try #require(model.hosts.first)

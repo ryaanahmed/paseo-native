@@ -25,7 +25,8 @@ struct NavRowMark: ViewModifier {
             .overlay { NavRowOutline(list: list, id: id, cornerRadius: cornerRadius, inset: inset) }
             .id(KeyboardNavigation.scrollID(list, id))
         #else
-        content
+        if list == .sidebar { content.id(KeyboardNavigation.scrollID(list, id)) }
+        else { content }
         #endif
     }
 }
@@ -81,19 +82,25 @@ struct NavSidebarFollower: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
-        #if os(macOS)
         Color.clear
+            #if os(macOS)
             .task(id: model.keyboard.highlighted(.sidebar, page: model.navMainPage)) {
-                guard let row = model.keyboard.sidebarRow, model.keyboard.pane == .sidebar else { return }
-                if row.indexInGroup >= rowsPerGroup, !expandedAll.contains(row.groupId) {
-                    expandedAll.insert(row.groupId)
-                    // The row is drawn on the next pass; scroll once it is there.
-                    do { try await Task.sleep(for: .milliseconds(16)) } catch { return }
-                }
-                proxy.scrollTo(KeyboardNavigation.scrollID(.sidebar, row.id))
+                if model.keyboard.pane == .sidebar { await reveal(model.keyboard.sidebarRow) }
             }
-        #else
-        Color.clear
-        #endif
+            #endif
+            .task(id: model.sidebarReveal) {
+                guard let row = model.sidebarReveal else { return }
+                await reveal(row)
+                if !Task.isCancelled, model.sidebarReveal == row { model.sidebarReveal = nil }
+            }
+    }
+
+    private func reveal(_ row: NavSidebarRow?) async {
+        guard let row else { return }
+        if row.indexInGroup >= rowsPerGroup, !expandedAll.contains(row.groupId) {
+            expandedAll.insert(row.groupId)
+            do { try await Task.sleep(for: .milliseconds(16)) } catch { return }
+        }
+        proxy.scrollTo(KeyboardNavigation.scrollID(.sidebar, row.id))
     }
 }

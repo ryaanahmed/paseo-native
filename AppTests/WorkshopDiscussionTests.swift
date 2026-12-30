@@ -141,6 +141,21 @@ struct WorkshopDiscussionTests {
         #expect(WorkshopDiscussion.name(limit) == limit)
     }
 
+    @MainActor @Test func dedicatedStartsUseTheParkedNameOrInventoryTitle() throws {
+        let target = try #require(SeatRecord(["seat": "Pilot", "agentId": .null, "assignmentId": "pilot",
+                                             "generation": .number(1), "assignmentState": "paused",
+                                             "plans": [["root": "docs/plans/pilot"]]]))
+        let parked = WorkshopDiscussionModel(target: target)
+        parked.subject = "Ignored"
+        #expect(parked.name == "Pilot")
+        let inventory = try WorkshopInventory(["plans": [], "issues": [
+            ["title": "Check sets", "status": "open", "path": "StrengthArchitect-/docs/issues/sets.md", "detail": ""]
+        ]])
+        let discussion = WorkshopDiscussionModel(source: try #require(inventory.issues.first))
+        discussion.subject = "Ignored"
+        #expect(discussion.name == "Check sets")
+    }
+
     @Test func aCreatedSessionMustBeTopLevelAndHonorTheRequestedSettings() {
         let choice = WorkshopModelChoice.initial
         let fields: [String: JSONValue] = [

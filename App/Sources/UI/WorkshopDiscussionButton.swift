@@ -21,7 +21,7 @@ struct WorkshopDiscussionButton: View {
                 showing = true
             } label: {
                 if source != nil { Label("Discuss", systemImage: "bubble.left.and.bubble.right") }
-                else if target == nil { Label("New discussion", systemImage: "bubble.left.and.bubble.right") }
+                else if target == nil { Label("New discussion", systemImage: "plus") }
                 else if target?.assignmentState == "paused" { Label("Start Karigar", systemImage: "play.fill") }
                 else { Label("Change model", systemImage: "slider.horizontal.3") }
             }

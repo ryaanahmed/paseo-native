@@ -47,6 +47,7 @@ extension AppModel {
 
     func openSeats() {
         guard inbox.isShown else { return }
+        sidebarTab = .karkhana
         if inbox.selection != nil { inbox.showIndex() }
         destination = .seats
         inbox.wake.wake()

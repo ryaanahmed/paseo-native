@@ -56,14 +56,14 @@ public struct PaseoApp: App {
                     #endif
                     await model.start()
                 }
+                .task(id: model.resolvedSidebarOpen) { model.finishSidebarOpen() }
                 .onChange(of: scenePhase) { _, phase in
                     model.setAppVisible(phase == .active)
                 }
                 // paseonative:// links from notifications, copied session links, or `open` in a terminal.
                 .onOpenURL { url in
                     if let (s, a) = SessionLink.parse(url) {
-                        model.revealDetail += 1
-                        model.open(AgentRef(serverId: s, agentId: a))
+                        model.openSidebarLink(AgentRef(serverId: s, agentId: a))
                     }
                 }
                 #if os(macOS)
@@ -194,8 +194,7 @@ struct AppCommands: Commands {
             Button("下一个会话") { model.step(1) }.keyboardShortcut("]", modifiers: .command)
             ForEach(1..<10) { n in
                 Button("第 \(n) 个会话") {
-                    let list = model.orderedSessions
-                    if list.indices.contains(n - 1) { model.open(list[n - 1]) }
+                    model.activateSidebar(at: n - 1)
                 }
                 .keyboardShortcut(KeyEquivalent(Character("\(n)")), modifiers: .command)
             }

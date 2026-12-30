@@ -149,6 +149,7 @@ extension AppModel {
     /// Brings the page forward for either an index or a conversation opened elsewhere.
     func revealInbox() {
         guard inbox.isShown else { return }
+        sidebarTab = .karkhana
         destination = .inbox
         revealDetail += 1
         Task { await pollInbox(force: true) }
@@ -168,6 +169,7 @@ extension AppModel {
     /// Shows a conversation in the reader. `order` is what j and k walk from it; the highlight follows it so u and
     /// i return to it.
     func openInboxConversation(_ id: String, order: [String]) {
+        sidebarTab = .karkhana
         keyboard.pane = .main
         keyboard.inboxRow = "c:" + id
         keyboard.readerOrder = order
@@ -316,6 +318,7 @@ extension AppModel {
 
     /// A tap on an inbox notification: the inbox in front with that conversation open.
     func openInboxNotification(_ id: String) {
+        sidebarTab = .karkhana
         destination = .inbox
         revealDetail += 1
         let generation = inbox.hostGeneration
