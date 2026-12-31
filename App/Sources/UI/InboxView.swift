@@ -229,14 +229,19 @@ private struct InboxIndexView: View, Equatable {
             ScrollViewReader { proxy in
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 0) {
-                        if let newer = model.inbox.pageTarget(index, older: false) {
-                            Button("Show newer") { goToPage(newer) }.modifier(InboxColumn())
+                        if let earlier = model.inbox.pageTarget(index, older: false) {
+                            Button(inboxPageTitle(later: false, sort: index.sort)) { goToPage(earlier) }.modifier(InboxColumn())
                         }
-                        ForEach(model.inbox.visibleRows(index)) { row in
-                            InboxIndexRowView(row: row, dimmed: false)
+                        // The page's rows under their headings; only Project sort has headings. A heading is not a
+                        // row: the page holds the same rows, and j and k pass over the headings.
+                        ForEach(model.inbox.visibleGroups(index)) { group in
+                            InboxGroupHeading(heading: group.heading, withCoFounder: false)
+                            ForEach(index.waiting[group.rows]) { row in
+                                InboxIndexRowView(row: row, dimmed: false)
+                            }
                         }
-                        if let older = model.inbox.pageTarget(index, older: true) {
-                            Button("Show older") { goToPage(older) }.modifier(InboxColumn())
+                        if let later = model.inbox.pageTarget(index, older: true) {
+                            Button(inboxPageTitle(later: true, sort: index.sort)) { goToPage(later) }.modifier(InboxColumn())
                         }
                         if !index.withCoFounder.isEmpty {
                             if !index.waiting.isEmpty {
@@ -246,8 +251,11 @@ private struct InboxIndexView: View, Equatable {
                             Text("With John").font(.ui(size: 12)).foregroundStyle(Theme.muted)
                                 .padding(.vertical, 6)
                                 .modifier(InboxColumn(probe: .coFounderSectionTitle))
-                            ForEach(index.withCoFounder) { row in
-                                InboxIndexRowView(row: row, dimmed: true)
+                            ForEach(index.withCoFounderGroups) { group in
+                                InboxGroupHeading(heading: group.heading, withCoFounder: true)
+                                ForEach(index.withCoFounder[group.rows]) { row in
+                                    InboxIndexRowView(row: row, dimmed: true)
+                                }
                             }
                         }
                         if index.isEmpty {
@@ -258,7 +266,9 @@ private struct InboxIndexView: View, Equatable {
                     }
                     .padding(.vertical, 6)
                 }
-                .task(id: model.keyboard.highlighted(.inbox, page: model.navMainPage)) {
+                // A new highlight, or a new order arriving with the highlight unchanged, brings the highlighted row
+                // into view once.
+                .task(id: InboxReveal(row: model.keyboard.highlighted(.inbox, page: model.navMainPage), sort: index.sort)) {
                     guard let id = model.keyboard.highlighted(.inbox, page: model.navMainPage) else { return }
                     if model.inbox.revealRow(id, in: model.inboxGroups.index) {
                         // Give the new page one pass to mount before addressing its row.
@@ -287,43 +297,131 @@ private struct InboxIndexView: View, Equatable {
     }
 }
 
-/// Measure the ideal width of the actions just as the single-row candidate does. Both arrangements
-/// use the same two controls, so resizing keeps the menu and the focused search field alive.
+/// What the index view scrolls to the highlight for: the highlight itself, and the order it is shown in.
+private struct InboxReveal: Equatable {
+    let row: String?
+    let sort: InboxSort
+}
+
+/// A project's title above its rows in Project sort, or "Other" above the rows of no known project. Draws nothing for
+/// an index that is not grouped.
+private struct InboxGroupHeading: View {
+    let heading: InboxIndexGroup.Heading
+    /// Under "With John": the frame probe keeps its headings apart from the same project's above.
+    let withCoFounder: Bool
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        #if DEBUG
+        let _ = InboxBuildProbe.count(\.headings, in: model.inbox)
+        #endif
+        switch heading {
+        case .untitled:
+            EmptyView()
+        case .project(let title):
+            label(Text(verbatim: title), probe: .groupHeading(title, withCoFounder: withCoFounder))
+        case .other:
+            label(Text("Other"), probe: .groupHeading(nil, withCoFounder: withCoFounder))
+        }
+    }
+
+    private func label(_ text: Text, probe: InboxColumnProbe.Target) -> some View {
+        text.font(.ui(size: 12, weight: .semibold)).foregroundStyle(Theme.muted).lineLimit(1)
+            .padding(.top, 10).padding(.bottom, 2).padding(.leading, 8)
+            .accessibilityAddTraits(.isHeader)
+            .modifier(InboxColumn(probe: probe))
+    }
+}
+
+/// The header's three parts: the lists with the project menu, the sort menu, and the actions. One row when all fit,
+/// else two rows: the sort menu stays beside the lists on the first while they fit there, and otherwise starts the
+/// second, before the actions. Every arrangement uses the same three controls, so resizing keeps the menus and the
+/// focused search field alive. The actions are measured at their ideal width, just as the one-row candidate needs.
 private struct InboxHeaderLayout: Layout {
     let listWidth: CGFloat
+    /// The project menu's narrowest and widest: the lists' fixed width holds it at its widest.
+    static let projectMenuWidth: ClosedRange<CGFloat> = 90...160
+    private static let gap: CGFloat = 12
+    private static let rowGap: CGFloat = 8
 
-    private func sizes(_ width: CGFloat?, _ views: Subviews) -> (lists: CGSize, actions: CGSize, stacked: Bool) {
-        let start = listWidth + 12
-        let ideal = views[1].sizeThatFits(.unspecified)
-        let available = width.flatMap { $0.isFinite ? $0 : nil } ?? start + ideal.width
-        if available >= start + ideal.width {
-            let lists = views[0].sizeThatFits(.init(width: listWidth, height: nil))
-            let actions = views[1].sizeThatFits(.init(width: available - start, height: nil))
-            return (lists, actions, false)
+    private struct Part {
+        var origin: CGPoint
+        var proposal: ProposedViewSize
+        var size: CGSize
+    }
+
+    private struct Arrangement {
+        var lists: Part
+        var sort: Part
+        var actions: Part
+        var size: CGSize
+    }
+
+    private func arrange(_ width: CGFloat?, _ views: Subviews) -> Arrangement {
+        let gap = Self.gap
+        let sort = views[1].sizeThatFits(.unspecified)
+        let sortPart = { (origin: CGPoint) in Part(origin: origin, proposal: .unspecified, size: sort) }
+        let ideal = views[2].sizeThatFits(.unspecified)
+        let oneRow = listWidth + gap + sort.width + gap + ideal.width
+        let available = width.flatMap { $0.isFinite ? $0 : nil } ?? oneRow
+
+        // One row: the lists keep their fixed width, so switching lists or projects moves nothing after them.
+        if available >= oneRow {
+            let listsProposal = ProposedViewSize(width: listWidth, height: nil)
+            let lists = views[0].sizeThatFits(listsProposal)
+            let actionsStart = listWidth + gap + sort.width + gap
+            let actionsProposal = ProposedViewSize(width: available - actionsStart, height: nil)
+            let actions = views[2].sizeThatFits(actionsProposal)
+            let height = max(lists.height, sort.height, actions.height)
+            return Arrangement(
+                lists: Part(origin: CGPoint(x: (listWidth - lists.width) / 2, y: (height - lists.height) / 2),
+                            proposal: listsProposal, size: lists),
+                sort: sortPart(CGPoint(x: listWidth + gap, y: (height - sort.height) / 2)),
+                actions: Part(origin: CGPoint(x: actionsStart, y: (height - actions.height) / 2),
+                              proposal: actionsProposal, size: actions),
+                size: CGSize(width: actionsStart + actions.width, height: height))
         }
+
+        // Two rows, the sort menu beside the lists when the lists fit in what it leaves, the project menu narrowed
+        // as far as it goes. Measuring the lists would not tell: their labels truncate to fit any width.
+        let besideWidth = max(available - gap - sort.width, 0)
         let row = ProposedViewSize(width: available, height: nil)
-        return (views[0].sizeThatFits(row), views[1].sizeThatFits(row), true)
+        if besideWidth >= listWidth - (Self.projectMenuWidth.upperBound - Self.projectMenuWidth.lowerBound) {
+            let besideProposal = ProposedViewSize(width: besideWidth, height: nil)
+            let beside = views[0].sizeThatFits(besideProposal)
+            let first = max(beside.height, sort.height)
+            let actions = views[2].sizeThatFits(row)
+            return Arrangement(
+                lists: Part(origin: CGPoint(x: 0, y: (first - beside.height) / 2), proposal: besideProposal, size: beside),
+                sort: sortPart(CGPoint(x: beside.width + gap, y: (first - sort.height) / 2)),
+                actions: Part(origin: CGPoint(x: 0, y: first + Self.rowGap), proposal: row, size: actions),
+                size: CGSize(width: max(beside.width + gap + sort.width, actions.width),
+                             height: first + Self.rowGap + actions.height))
+        }
+
+        // Two rows, the sort menu starting the second.
+        let lists = views[0].sizeThatFits(row)
+        let actionsProposal = ProposedViewSize(width: max(available - gap - sort.width, 0), height: nil)
+        let actions = views[2].sizeThatFits(actionsProposal)
+        let second = max(sort.height, actions.height)
+        let top = lists.height + Self.rowGap
+        return Arrangement(
+            lists: Part(origin: .zero, proposal: row, size: lists),
+            sort: sortPart(CGPoint(x: 0, y: top + (second - sort.height) / 2)),
+            actions: Part(origin: CGPoint(x: sort.width + gap, y: top + (second - actions.height) / 2),
+                          proposal: actionsProposal, size: actions),
+            size: CGSize(width: max(lists.width, sort.width + gap + actions.width), height: top + second))
     }
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        let (lists, actions, stacked) = sizes(proposal.width, subviews)
-        if stacked {
-            return CGSize(width: max(lists.width, actions.width), height: lists.height + 8 + actions.height)
-        }
-        return CGSize(width: listWidth + 12 + actions.width, height: max(lists.height, actions.height))
+        arrange(proposal.width, subviews).size
     }
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        let (lists, _, stacked) = sizes(proposal.width, subviews)
-        if stacked {
-            let row = ProposedViewSize(width: bounds.width, height: nil)
-            subviews[0].place(at: bounds.origin, proposal: row)
-            subviews[1].place(at: CGPoint(x: bounds.minX, y: bounds.minY + lists.height + 8), proposal: row)
-        } else {
-            subviews[0].place(at: CGPoint(x: bounds.minX + listWidth / 2, y: bounds.midY), anchor: .center,
-                              proposal: .init(width: listWidth, height: nil))
-            subviews[1].place(at: CGPoint(x: bounds.minX + listWidth + 12, y: bounds.midY), anchor: .leading,
-                              proposal: .init(width: bounds.width - listWidth - 12, height: nil))
+        let arrangement = arrange(proposal.width, subviews)
+        for (view, part) in zip(subviews, [arrangement.lists, arrangement.sort, arrangement.actions]) {
+            view.place(at: CGPoint(x: bounds.minX + part.origin.x, y: bounds.minY + part.origin.y), anchor: .topLeading,
+                       proposal: part.proposal)
         }
     }
 }
@@ -339,6 +437,10 @@ private struct InboxIndexHeader: View {
         let done = model.inbox.showDone
         InboxHeaderLayout(listWidth: done ? 470 : 342) {
             lists(done: done)
+            InboxSortPicker(inbox: model.inbox)
+                .equatable()
+                .fixedSize()
+                .modifier(InboxColumnProbe(target: .sort))
             actions
         }
         .padding(.vertical, 10)
@@ -360,7 +462,8 @@ private struct InboxIndexHeader: View {
             InboxProjectPicker(inbox: inbox)
                 .equatable()
                 .labelsHidden()
-                .frame(minWidth: 90, maxWidth: 160)
+                .frame(minWidth: InboxHeaderLayout.projectMenuWidth.lowerBound,
+                       maxWidth: InboxHeaderLayout.projectMenuWidth.upperBound)
                 .modifier(InboxColumnProbe(target: .project))
             if done {
                 Picker("Archive", selection: $inbox.archiveFilter) {
@@ -1198,7 +1301,9 @@ private struct InboxColumn: ViewModifier {
 /// Records inbox frames during offscreen layout tests.
 struct InboxColumnProbe: ViewModifier {
     enum Target: Hashable {
-        case project, search, write
+        case project, sort, search, write
+        /// A heading of Project sort: the project's title, or nil for "Other".
+        case groupHeading(String?, withCoFounder: Bool)
         case indexRow(String), message(String), messageText(String), replyBox
         case ownerSectionTitle, seatsSectionTitle, coFounderSectionTitle, coFounderReaderNote
     }

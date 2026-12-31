@@ -209,13 +209,93 @@ enum InboxArchiveFilter: Hashable, CaseIterable {
     case noResponse
 }
 
-/// The index in display order, derived when the list, sessions, filter or archive selection changes.
+/// The order the index lists its rows in. Chosen on each device and kept there between launches; the plugin never
+/// sees it.
+enum InboxSort: String, CaseIterable, Sendable {
+    /// Newest activity first: the order the index always had.
+    case newest
+    /// Oldest activity first.
+    case oldest
+    /// Under each project's title, titles in reading order and "Other" last, newest activity first inside each.
+    case project
+}
+
+/// What Project sort needs to put a row under its project's title: each known project's name, and the project each
+/// waiting session goes with when the app can tell. Made in the derivation from the store's projects.
+struct InboxProjectTitles: Sendable {
+    var names: [InboxProject: String] = [:]
+    /// A waiting session's project title, by prompt id.
+    var prompts: [String: String] = [:]
+
+    /// The title a row goes under; nil puts it under "Other".
+    func title(_ row: InboxIndexRow) -> String? {
+        switch row.item {
+        case .conversation(let c): names[InboxProject(c)]
+        case .prompt(let p): prompts[p.id]
+        }
+    }
+
+    /// Every project the store knows, by name. A waiting session goes with the project whose seat it is or whose
+    /// seat started it, by the same rule as the project filter (`inboxPromptSeats`).
+    static func make(_ projects: InboxProjects, prompts: [InboxPrompt], server: String?,
+                     hosts: [(id: String, label: String, agents: [String: Agent])]) -> InboxProjectTitles {
+        var titles = InboxProjectTitles()
+        var seats: [String: String] = [:]
+        for entry in projects.active + projects.paused + projects.finished {
+            titles.names[entry.id] = entry.name
+            if let agentId = entry.agentId, seats[agentId] == nil { seats[agentId] = entry.name }
+        }
+        for prompt in prompts {
+            let candidates = inboxPromptSeats(prompt.ref, server: server, hosts: hosts)
+            if let name = candidates.lazy.compactMap({ seats[$0] }).first { titles.prompts[prompt.id] = name }
+        }
+        return titles
+    }
+}
+
+/// The sessions on the inbox's host whose project a waiting session goes with: the session itself when it is on that
+/// host, then the session that started it when that one is on that host. Empty without an inbox host.
+func inboxPromptSeats(_ ref: AgentRef, server: String?,
+                      hosts: [(id: String, label: String, agents: [String: Agent])]) -> [String] {
+    guard let server else { return [] }
+    var seats: [String] = []
+    if ref.serverId == server { seats.append(ref.agentId) }
+    if let agent = hosts.first(where: { $0.id == ref.serverId })?.agents[ref.agentId], let parent = agent.parentAgentId,
+       (agent.parentServerId ?? ref.serverId) == server {
+        seats.append(parent)
+    }
+    return seats
+}
+
+/// A run of one section's rows under one heading, by position in that section.
+struct InboxIndexGroup: Identifiable, Equatable, Sendable {
+    enum Heading: Hashable, Sendable {
+        /// The index is not grouped: the run is the whole section and has no heading.
+        case untitled
+        case project(String)
+        /// The rows whose project the app cannot tell, last.
+        case other
+    }
+
+    let heading: Heading
+    let rows: Range<Int>
+
+    var id: Heading { heading }
+}
+
+/// The index in display order, derived when the list, sessions, filter, archive selection or sort changes.
 struct InboxIndex: Equatable, Sendable {
-    /// Conversations waiting on him, newest activity first, then sessions waiting on him for a permission or an
-    /// answer. With Archive shown, Archive's conversations that its filter keeps, newest first.
+    /// Conversations waiting on him, then sessions waiting on him for a permission or an answer. With Archive shown,
+    /// Archive's conversations that its filter keeps. Search puts every match here. In `sort`'s order.
     var waiting: [InboxIndexRow] = []
-    /// Open conversations addressed only to the co-founder, newest activity first. Empty with Archive shown.
+    /// Open conversations addressed only to the co-founder, in `sort`'s order. Empty with Archive shown.
     var withCoFounder: [InboxIndexRow] = []
+    /// The order the rows were put in.
+    var sort: InboxSort = .newest
+    /// The runs of `waiting` under each heading: one run without a heading unless `sort` is Project.
+    var waitingGroups: [InboxIndexGroup] = []
+    /// The runs of `withCoFounder`, the same way.
+    var withCoFounderGroups: [InboxIndexGroup] = []
 
     var isEmpty: Bool { waiting.isEmpty && withCoFounder.isEmpty }
     var rows: [InboxIndexRow] { waiting + withCoFounder }
@@ -224,24 +304,39 @@ struct InboxIndex: Equatable, Sendable {
     /// The conversation ids in the index's order: what j and k walk in the reader.
     var conversationIds: [String] { rows.compactMap(\.conversationId) }
 
-    static func make(_ groups: InboxGroups, done: Bool, archiveFilter: InboxArchiveFilter = .all, filter: String) -> InboxIndex {
+    /// Runs off the main actor in the inbox's derivation. Sorting is O(n log n) in the section's conversations and
+    /// grouping one pass over its rows, made once per change of the list, filter or sort, never per frame.
+    static func make(_ groups: InboxGroups, done: Bool, archiveFilter: InboxArchiveFilter = .all, filter: String,
+                     sort: InboxSort = .newest, titles: InboxProjectTitles = InboxProjectTitles()) -> InboxIndex {
         // Search covers both lists, including Archive mail hidden by No response.
         let words = filter.split(whereSeparator: \.isWhitespace).map(String.init)
+        var index: InboxIndex
         if !words.isEmpty {
-            return search(groups, words: words)
-        }
-        var index = InboxIndex()
-        if done {
-            let shown = archiveFilter == .noResponse ? groups.archive.filter(hasNoResponse) : groups.archive
-            index.waiting = newestFirst(shown).map { .conversation($0) }
+            index = search(groups, words: words, sort: sort)
         } else {
-            index.waiting = newestFirst(groups.waitingOnYou).map { .conversation($0) } + groups.prompts.map(InboxIndexRow.prompt)
-            index.withCoFounder = newestFirst(groups.withCoFounder).map { .conversation($0) }
+            index = InboxIndex()
+            if done {
+                let shown = archiveFilter == .noResponse ? groups.archive.filter(hasNoResponse) : groups.archive
+                index.waiting = ordered(shown, sort).map { .conversation($0) }
+            } else {
+                index.waiting = ordered(groups.waitingOnYou, sort).map { .conversation($0) } + groups.prompts.map(InboxIndexRow.prompt)
+                index.withCoFounder = ordered(groups.withCoFounder, sort).map { .conversation($0) }
+            }
+        }
+        index.sort = sort
+        if sort == .project {
+            (index.waiting, index.waitingGroups) = grouped(index.waiting, titles: titles)
+            (index.withCoFounder, index.withCoFounderGroups) = grouped(index.withCoFounder, titles: titles)
+        } else {
+            index.waitingGroups = ungrouped(index.waiting)
+            index.withCoFounderGroups = ungrouped(index.withCoFounder)
         }
         return index
     }
 
-    private static func search(_ groups: InboxGroups, words: [String]) -> InboxIndex {
+    /// Search keeps the lists' order: the inbox's matches, the sessions, John's, then Archive's, each list in the
+    /// sort's order of time. Project sort then puts them under their projects, each project's matches in that order.
+    private static func search(_ groups: InboxGroups, words: [String], sort: InboxSort) -> InboxIndex {
         func matches(_ row: InboxIndexRow) -> Bool {
             if Task.isCancelled { return false }
             let text = row.searchText
@@ -249,7 +344,7 @@ struct InboxIndex: Equatable, Sendable {
         }
 
         func conversations(_ list: [InboxConversation], in location: InboxIndexRow.SearchLocation) -> [InboxIndexRow] {
-            newestFirst(list.filter { matches(.conversation($0)) }).map { .conversation($0, searchLocation: location) }
+            ordered(list.filter { matches(.conversation($0)) }, sort).map { .conversation($0, searchLocation: location) }
         }
 
         let waiting = conversations(groups.waitingOnYou, in: .inbox)
@@ -257,6 +352,55 @@ struct InboxIndex: Equatable, Sendable {
         let withCoFounder = conversations(groups.withCoFounder, in: .inbox)
         let archive = conversations(groups.archive, in: .archive)
         return InboxIndex(waiting: waiting + prompts + withCoFounder + archive)
+    }
+
+    /// Conversations in the sort's order of time: Project sort orders each project newest first.
+    static func ordered(_ conversations: [InboxConversation], _ sort: InboxSort) -> [InboxConversation] {
+        sort == .oldest ? oldestFirst(conversations) : newestFirst(conversations)
+    }
+
+    /// One run without a heading over the whole section, or none for an empty section.
+    private static func ungrouped(_ rows: [InboxIndexRow]) -> [InboxIndexGroup] {
+        rows.isEmpty ? [] : [InboxIndexGroup(heading: .untitled, rows: 0..<rows.count)]
+    }
+
+    /// Project sort: the rows under their projects' titles, titles in the order a person reads them (case and
+    /// numbers as Finder sorts names), then the rows of no known project under "Other". Inside each title the rows
+    /// keep the order they came in. Two projects of the same name share one heading.
+    static func grouped(_ rows: [InboxIndexRow], titles: InboxProjectTitles) -> (rows: [InboxIndexRow], groups: [InboxIndexGroup]) {
+        var byTitle: [String: [InboxIndexRow]] = [:]
+        var other: [InboxIndexRow] = []
+        for row in rows {
+            if let title = titles.title(row) { byTitle[title, default: []].append(row) } else { other.append(row) }
+        }
+        let names = byTitle.keys.sorted { a, b in
+            let order = a.localizedStandardCompare(b)
+            return order == .orderedSame ? a < b : order == .orderedAscending
+        }
+
+        var result: [InboxIndexRow] = []
+        result.reserveCapacity(rows.count)
+        var groups: [InboxIndexGroup] = []
+        for name in names {
+            let start = result.count
+            result += byTitle[name] ?? []
+            groups.append(InboxIndexGroup(heading: .project(name), rows: start..<result.count))
+        }
+        if !other.isEmpty {
+            let start = result.count
+            result += other
+            groups.append(InboxIndexGroup(heading: .other, rows: start..<result.count))
+        }
+        return (result, groups)
+    }
+
+    /// The parts of `groups` inside `page`, a range of the same section: what one bounded page of the list draws.
+    /// A run that began on an earlier page keeps its heading at the top of this one.
+    static func groups(_ groups: [InboxIndexGroup], within page: Range<Int>) -> [InboxIndexGroup] {
+        groups.compactMap { group in
+            let rows = group.rows.clamped(to: page)
+            return rows.isEmpty ? nil : InboxIndexGroup(heading: group.heading, rows: rows)
+        }
     }
 
     /// Mail he sent that no seat has answered: the plugin's state rule makes mail with his message last wait on its
@@ -270,6 +414,19 @@ struct InboxIndex: Equatable, Sendable {
         conversations.enumerated().sorted { a, b in
             let at = a.element.updatedAt ?? .distantPast, bt = b.element.updatedAt ?? .distantPast
             return at != bt ? at > bt : a.offset < b.offset
+        }.map(\.element)
+    }
+
+    /// Oldest activity first. The plugin's own order breaks ties; a conversation without a time stays last, as it is
+    /// in newest first.
+    static func oldestFirst(_ conversations: [InboxConversation]) -> [InboxConversation] {
+        conversations.enumerated().sorted { a, b in
+            switch (a.element.updatedAt, b.element.updatedAt) {
+            case let (at?, bt?): at != bt ? at < bt : a.offset < b.offset
+            case (.some, nil): true
+            case (nil, .some): false
+            case (nil, nil): a.offset < b.offset
+            }
         }.map(\.element)
     }
 
@@ -581,6 +738,14 @@ final class InboxModel {
         return rows.dropFirst(pageStart).prefix(Self.pageSize)
     }
 
+    /// The headings and runs of rows the current page draws, in order.
+    func visibleGroups(_ index: InboxIndex) -> [InboxIndexGroup] {
+        let count = index.waiting.count
+        guard windowed else { return index.waitingGroups }
+        let start = min(pageStart, count)
+        return InboxIndex.groups(index.waitingGroups, within: start..<min(start + Self.pageSize, count))
+    }
+
     func pageTarget(_ index: InboxIndex, older: Bool) -> String? {
         let offset = pageStart + (older ? Self.pageSize : -Self.pageSize)
         guard windowed, index.waiting.indices.contains(offset) else { return nil }
@@ -599,6 +764,11 @@ final class InboxModel {
     var showDone = false {
         didSet { if showDone != oldValue { renewHistory() } }
     }
+    /// The index's order, kept in this device's defaults. `AppModel` reads it back at launch.
+    var sort: InboxSort = .newest {
+        didSet { if sort != oldValue { AppDefaults.store.set(sort.rawValue, forKey: Self.sortKey) } }
+    }
+    static let sortKey = "inboxSort"
     var archiveFilter: InboxArchiveFilter = .all
     var filter = "" {
         didSet { if filter != oldValue { renewHistory() } }

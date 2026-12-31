@@ -95,17 +95,17 @@ extension AppModel {
         let done = inbox.showDone
         let archiveFilter = inbox.archiveFilter
         let project = filter.allSatisfy(\.isWhitespace) ? inbox.projects.entry(inbox.project) : nil
+        let sort = inbox.sort
+        // Only Project sort reads the project titles, so the other orders are not derived again when they change.
+        let projects = sort == .project ? inbox.projects : nil
         return {
             var prompts = InboxGroups.prompts(in: hosts.map { ($0.id, $0.label, Array($0.agents.values)) }, workerRuns: runs)
             var threads = list.conversations
             if let project {
                 threads = threads.filter { InboxProject($0) == project.id }
                 prompts = prompts.filter { prompt in
-                    guard let seat = project.agentId, let server else { return false }
-                    let ref = prompt.ref
-                    if ref.serverId == server && ref.agentId == seat { return true }
-                    guard let agent = hosts.first(where: { $0.id == ref.serverId })?.agents[ref.agentId] else { return false }
-                    return agent.parentAgentId == seat && (agent.parentServerId ?? ref.serverId) == server
+                    guard let seat = project.agentId else { return false }
+                    return inboxPromptSeats(prompt.ref, server: server, hosts: hosts).contains(seat)
                 }
             }
             var groups = InboxGroups.make(conversations: threads, prompts: prompts, kept: kept)
@@ -113,7 +113,10 @@ extension AppModel {
                 let agents = hosts.first { $0.id == server }?.agents ?? [:]
                 groups.seatStatuses[open.id] = InboxGroups.seatStatus(of: open, seats: list.seats, agents: agents)
             }
-            groups.index = InboxIndex.make(groups, done: done, archiveFilter: archiveFilter, filter: filter)
+            let titles = projects.map { InboxProjectTitles.make($0, prompts: prompts, server: server, hosts: hosts) }
+                ?? InboxProjectTitles()
+            groups.index = InboxIndex.make(groups, done: done, archiveFilter: archiveFilter, filter: filter,
+                                           sort: sort, titles: titles)
             return groups
         }
     }
@@ -130,10 +133,12 @@ extension AppModel {
             let host = self.inbox.hostGeneration
             let filter = self.inbox.filter
             let done = self.inbox.showDone
+            let sort = self.inbox.sort
             search = Task {
                 let work = Task.detached(priority: .userInitiated) { derive() }
                 let groups = await withTaskCancellationHandler { await work.value } onCancel: { work.cancel() }
-                guard !Task.isCancelled, self.inbox.filter == filter, self.inbox.showDone == done, self.inbox.hostGeneration == host else { return }
+                guard !Task.isCancelled, self.inbox.filter == filter, self.inbox.showDone == done, self.inbox.sort == sort,
+                      self.inbox.hostGeneration == host else { return }
                 #if os(macOS)
                 self.inbox.presentIndex(groups.index, highlighted: self.keyboard.inboxRow)
                 #endif

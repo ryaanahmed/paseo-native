@@ -108,6 +108,8 @@ struct InboxMarks: View {
     var actions = 0
     var menus = 0
     var entries = 0
+    var sortMenus = 0
+    var headings = 0
     var reader = 0
     var composer = 0
 
@@ -149,6 +151,40 @@ struct InboxProjectPicker: View, Equatable {
             #endif
             Text(verbatim: entry.title).tag(Optional(entry.id))
         }
+    }
+}
+
+/// The index's order: Newest first, Oldest first or Project. Like the project menu it compares equal while the store
+/// is the same, so a poll, typing or a changed row never builds it again; its own read of the sort redraws it when the
+/// choice changes.
+struct InboxSortPicker: View, Equatable {
+    let inbox: InboxModel
+
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool { lhs.inbox === rhs.inbox }
+
+    var body: some View {
+        #if DEBUG
+        let _ = InboxBuildProbe.count(\.sortMenus, in: self.inbox)
+        #endif
+        @Bindable var inbox = self.inbox
+        Picker("Sort", selection: $inbox.sort) {
+            Text("Newest first").tag(InboxSort.newest)
+            Text("Oldest first").tag(InboxSort.oldest)
+            Text("Project").tag(InboxSort.project)
+        }
+        .pickerStyle(.menu)
+        .lineLimit(1)
+        .help("The order of the list")
+    }
+}
+
+/// The button to the bounded list's earlier or later page, named for what that page holds in this order.
+func inboxPageTitle(later: Bool, sort: InboxSort) -> String {
+    switch (sort, later) {
+    case (.newest, false), (.oldest, true): String(localized: "Show newer", bundle: AppBuild.resources)
+    case (.newest, true), (.oldest, false): String(localized: "Show older", bundle: AppBuild.resources)
+    case (.project, false): String(localized: "Show previous", bundle: AppBuild.resources)
+    case (.project, true): String(localized: "Show next", bundle: AppBuild.resources)
     }
 }
 

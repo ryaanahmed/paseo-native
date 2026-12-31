@@ -166,28 +166,46 @@ import Testing
         await InboxKeyboardTests.settle()
         try #require(probe.headers > 0)
         try #require(probe.menus > 0)
+        try #require(probe.sortMenus > 0)
         let menus = probe.menus
         let entries = probe.entries
+        let sortMenus = probe.sortMenus
 
-        // Both widths use the same menu even when Archive adds its own filter.
+        // Both widths use the same menus even when Archive adds its own filter. Narrow, Archive's first row has no
+        // room for the sort menu, which starts the second, before the search field.
         model.inbox.showDone = true
         await InboxKeyboardTests.settle()
         let narrowProject = try #require(InboxColumnProbe.frames[.project])
+        let narrowSort = try #require(InboxColumnProbe.frames[.sort])
         let narrowSearch = try #require(InboxColumnProbe.frames[.search])
         #expect(narrowSearch.minY > narrowProject.maxY)
+        #expect(narrowSort.minY > narrowProject.maxY)
+        #expect(abs(narrowSort.midY - narrowSearch.midY) < 2)
+        #expect(narrowSort.maxX < narrowSearch.minX)
         window.setContentSize(NSSize(width: 1100, height: 600))
         view.layoutSubtreeIfNeeded()
         await InboxKeyboardTests.settle()
         model.inbox.showDone = false
         await InboxKeyboardTests.settle()
+        // Wide, one row: the lists, the sort menu beside the project menu, then the actions.
         let wideProject = try #require(InboxColumnProbe.frames[.project])
+        let wideSort = try #require(InboxColumnProbe.frames[.sort])
         let wideSearch = try #require(InboxColumnProbe.frames[.search])
         #expect(abs(wideSearch.midY - wideProject.midY) < 2)
+        #expect(abs(wideSort.midY - wideProject.midY) < 2)
+        #expect(wideProject.maxX < wideSort.minX && wideSort.maxX < wideSearch.minX)
         #expect(probe.headers >= 3)
         #expect(probe.lists == probe.headers)
         #expect(probe.actions == probe.headers)
         #expect(probe.menus == menus)
         #expect(probe.entries == entries)
+        #expect(probe.sortMenus == sortMenus)
+
+        // A change of sort redraws the sort menu and leaves the project menu alone.
+        model.inbox.sort = .oldest
+        defer { model.inbox.sort = .newest }
+        #expect(await InboxKeyboardTests.until { probe.sortMenus > sortMenus })
+        #expect(probe.menus == menus)
 
         // Make sure the picker still observes a real change of directory.
         await plugin.set("list", ["seats": .array(Array(seats.prefix(79))), "conversations": []])
@@ -331,6 +349,124 @@ import Testing
         model.inbox.filter = "Needle 1025"
         #expect(await InboxKeyboardTests.until { model.inboxGroups.index.ids == ["c:thread-1025"] })
         #expect(model.inbox.pageStart == 0)
+    }
+
+    /// About as much Archive as he has: 1,330 closed conversations from three seats, thread-0 the newest.
+    static func largeArchive() -> InboxScopePlugin {
+        let start = Date(timeIntervalSince1970: 1_798_000_000)
+        let format = ISO8601DateFormatter()
+        let rows: [JSONValue] = (0..<1330).map { number in
+            ["id": .string("thread-\(number)"), "subject": .string("Needle \(number)"), "seat": .string("Seat \(number % 3)"),
+             "state": "closed", "updatedAt": .string(format.string(from: start.addingTimeInterval(-60 * Double(number))))]
+        }
+        return InboxScopePlugin(
+            recent: ["kind": "full", "token": "a", "conversations": .array(Array(rows.prefix(100))), "seats": []],
+            history: ["kind": "full", "token": "h", "conversations": .array(rows), "seats": []])
+    }
+
+    @Test func projectSortPagesALargeArchiveUnderHeadingsAndAQuietPollBuildsNothing() async throws {
+        let plugin = Self.largeArchive()
+        InboxColumnProbe.recording = true
+        let (model, monitor, window, view) = await Self.inbox(plugin)
+        defer {
+            InboxBuildProbe.recording = nil
+            window.contentView = nil
+            InboxColumnProbe.recording = false
+            InboxColumnProbe.frames.removeAll()
+            model.inbox.sort = .newest
+        }
+        let client = try #require(model.inboxClient())
+        model.showInboxList(archive: true)
+        await plugin.setRecent(["kind": "unchanged", "token": "a"])
+        await model.inbox.refresh(target: "winbox", client: client)
+        await model.inbox.waitForHistory()
+        await plugin.setHistory(["kind": "unchanged", "token": "h"])
+        await model.inbox.refresh(target: "winbox", client: client)
+        await model.inbox.waitForHistory()
+        try #require(await InboxKeyboardTests.until { model.inboxGroups.index.waiting.count == 1330 })
+
+        // Seat 0 holds 444 rows, Seats 1 and 2 443 each; the first page is Seat 0's first 240.
+        model.inbox.sort = .project
+        try #require(await InboxKeyboardTests.until {
+            model.inboxGroups.index.sort == .project && model.inboxGroups.index.waitingGroups.count == 3
+        })
+        let index = model.inboxGroups.index
+        #expect(index.waitingGroups.map(\.rows) == [0..<444, 444..<887, 887..<1330])
+        #expect(model.inbox.visibleRows(index).count == 240)
+        #expect(model.inbox.visibleGroups(index) == [InboxIndexGroup(heading: .project("Seat 0"), rows: 0..<240)])
+        #expect(await InboxKeyboardTests.until {
+            view.layoutSubtreeIfNeeded()
+            return InboxColumnProbe.frames[.groupHeading("Seat 0", withCoFounder: false)] != nil
+        })
+
+        // j from the page's last row turns the page: Seat 0's heading again at its top, then Seat 1's.
+        let last = index.waiting[239].id
+        let first = index.waiting[240].id
+        model.keyboard.inboxRow = last
+        await InboxKeyboardTests.settle()
+        InboxColumnProbe.frames.removeAll()
+        await Self.press(monitor, window, "j", keyCode: 38)
+        try #require(await InboxKeyboardTests.until {
+            view.layoutSubtreeIfNeeded()
+            return model.inbox.pageStart == 240 && InboxColumnProbe.frames[.indexRow(first)] != nil
+        })
+        #expect(model.keyboard.inboxRow == first)
+        #expect(model.inbox.visibleGroups(index) == [InboxIndexGroup(heading: .project("Seat 0"), rows: 240..<444),
+                                                     InboxIndexGroup(heading: .project("Seat 1"), rows: 444..<480)])
+        #expect(model.inbox.pageTarget(index, older: false) == index.waiting[0].id)
+        await Self.press(monitor, window, "k", keyCode: 40)
+        #expect(model.inbox.pageStart == 0)
+        #expect(model.keyboard.inboxRow == last)
+
+        // A quiet poll builds no menu, heading or row again, and publishes nothing.
+        await InboxKeyboardTests.settle()
+        let probe = InboxBuildProbe(model.inbox)
+        InboxBuildProbe.recording = probe
+        nonisolated(unsafe) var changed = false
+        withObservationTracking {
+            _ = model.inbox.list
+            _ = model.inbox.archive
+            _ = model.inbox.projects
+            _ = model.inboxGroups
+            _ = model.inbox.pageStart
+        } onChange: { changed = true }
+        await model.inbox.refresh(target: "winbox", client: client)
+        await model.inbox.waitForHistory()
+        await InboxKeyboardTests.settle()
+        #expect(!changed)
+        #expect(probe.index == 0)
+        #expect(probe.headers == 0)
+        #expect(probe.menus == 0)
+        #expect(probe.sortMenus == 0)
+        #expect(probe.headings == 0)
+        #expect(probe.rows == 0)
+        InboxBuildProbe.recording = nil
+
+        // Changing the sort keeps the highlighted conversation highlighted and brings it into view: Seat 0's 101st
+        // row is thread-300, the 301st newest, on the second page of newest first.
+        let kept = index.waiting[100].id
+        #expect(kept == "c:thread-300")
+        model.keyboard.inboxRow = kept
+        await InboxKeyboardTests.settle()
+        InboxColumnProbe.frames.removeAll()
+        model.inbox.sort = .newest
+        try #require(await InboxKeyboardTests.until {
+            view.layoutSubtreeIfNeeded()
+            return model.inboxGroups.index.sort == .newest && model.inbox.pageStart == 240
+                && InboxColumnProbe.frames[.indexRow(kept)] != nil
+        })
+        #expect(model.keyboard.inboxRow == kept)
+        #expect(model.inbox.visibleGroups(model.inboxGroups.index) == [InboxIndexGroup(heading: .untitled, rows: 240..<480)])
+
+        // Search holds the choice: every match under its seat.
+        model.inbox.sort = .project
+        model.inbox.filter = "Needle"
+        try #require(await InboxKeyboardTests.until {
+            let results = model.inboxGroups.index
+            return results.waiting.count == 1330 && results.waiting.last?.searchLocation == .archive
+                && results.sort == .project
+        })
+        #expect(model.inboxGroups.index.waitingGroups.map(\.heading) == [.project("Seat 0"), .project("Seat 1"), .project("Seat 2")])
     }
 
     @Test func theInboxAndArchiveButtonsMarkAndShowTheirLists() async throws {

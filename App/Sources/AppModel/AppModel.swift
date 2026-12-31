@@ -614,6 +614,7 @@ final class AppModel {
         selectedSidebarTab = d.string(forKey: "sidebar.tab").flatMap(SidebarTab.init(rawValue:))
         destination = .inbox
         inbox.remember(hostId: d.string(forKey: Self.inboxHostKey))
+        inbox.sort = InboxSort(rawValue: d.string(forKey: InboxModel.sortKey) ?? "") ?? .newest
         if let data = d.data(forKey: "workspaceTabs"), let t = try? JSONDecoder().decode([String: WorkspaceTabState].self, from: data) {
             tabState = t
         }

@@ -26,6 +26,49 @@ import UIKit
         #expect(model.inbox.waitingCount == 2)
     }
 
+    @Test func theSortMenuOrdersTheListsAndOnlyAChangeOfSortRebuildsIt() async throws {
+        let (model, _) = try await fixture()
+        let probe = InboxBuildProbe(model.inbox)
+        InboxBuildProbe.recording = probe
+        defer {
+            InboxBuildProbe.recording = nil
+            model.inbox.sort = .newest
+        }
+
+        // Oldest first, and Project: each seat's conversations under its name, John's in his section.
+        model.inbox.sort = .oldest
+        #expect(model.makeInboxGroups().index.waiting.map(\.conversationId) == ["older", "mobile-card"])
+        model.inbox.sort = .project
+        let index = model.makeInboxGroups().index
+        #expect(index.waiting.map(\.conversationId) == ["mobile-card", "older"])
+        #expect(index.waitingGroups.map(\.heading) == [.project("Build")])
+        #expect(index.withCoFounderGroups.map(\.heading) == [.project("Design")])
+        model.showInboxList(archive: true)
+        #expect(model.makeInboxGroups().index.waitingGroups.map(\.heading) == [.project("Build")])
+        model.showInboxList(archive: false)
+
+        model.destination = .inbox
+        try await withWindow(NavigationStack { MobileInboxView() }.environment(model)) { view in
+            try await waitForLayout(view) {
+                model.inboxGroups.index.sort == .project && probe.sortMenus > 0 && self.containsScrollView(view)
+            }
+            let menus = probe.sortMenus
+            // A poll and typing leave the menu alone.
+            await model.inbox.refresh(target: "fixture", client: model.inboxClient())
+            model.inbox.drafts.setReply("Typing", for: "older")
+            defer { model.inbox.drafts.setReply("", for: "older") }
+            try await Task.sleep(for: .milliseconds(300))
+            view.layoutIfNeeded()
+            #expect(probe.sortMenus == menus)
+
+            model.inbox.sort = .oldest
+            try await waitForLayout(view) {
+                model.inboxGroups.index.sort == .oldest && probe.sortMenus > menus
+            }
+            #expect(model.inboxGroups.index.conversationIds == ["older", "mobile-card", "with-john"])
+        }
+    }
+
     @Test func searchShowsBothListsAndSurvivesOpeningAResult() async throws {
         let (model, _) = try await fixture()
         model.destination = .inbox

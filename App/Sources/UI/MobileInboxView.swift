@@ -41,6 +41,7 @@ private struct MobileInboxIndex: View, Equatable {
         @Bindable var inbox = model.inbox
         return List {
             InboxProjectPicker(inbox: inbox).equatable()
+            InboxSortPicker(inbox: inbox).equatable()
             TextField("Search Inbox and Archive", text: $inbox.filter)
                 .focused($filterFocused)
                 .submitLabel(.search)
@@ -61,15 +62,15 @@ private struct MobileInboxIndex: View, Equatable {
             }
             if inbox.wantsHistory {
                 if let note = inbox.historyNote { Text(note).font(.footnote).foregroundStyle(.secondary) }
-                rows(index.waiting)
+                groups(index.waitingGroups, of: index.waiting)
             } else if !index.waiting.isEmpty {
                 Section("Waiting on you") {
-                    rows(index.waiting)
+                    groups(index.waitingGroups, of: index.waiting)
                 }
             }
             if !index.withCoFounder.isEmpty {
                 Section("With John") {
-                    rows(index.withCoFounder, dimmed: true)
+                    groups(index.withCoFounderGroups, of: index.withCoFounder, dimmed: true)
                 }
             }
             if index.isEmpty {
@@ -104,7 +105,26 @@ private struct MobileInboxIndex: View, Equatable {
         .task { await model.followInboxGroups() }
     }
 
-    private func rows(_ rows: [InboxIndexRow], dimmed: Bool = false) -> some View {
+    /// A section's rows under their headings: Project sort's project titles, or none in the other orders. A heading
+    /// is a row of its own that opens nothing.
+    private func groups(_ groups: [InboxIndexGroup], of section: [InboxIndexRow], dimmed: Bool = false) -> some View {
+        ForEach(groups) { group in
+            switch group.heading {
+            case .untitled: EmptyView()
+            case .project(let title): heading(Text(verbatim: title))
+            case .other: heading(Text("Other"))
+            }
+            rows(section[group.rows], dimmed: dimmed)
+        }
+    }
+
+    private func heading(_ text: Text) -> some View {
+        text.font(.footnote.weight(.semibold)).foregroundStyle(.secondary).lineLimit(1)
+            .accessibilityAddTraits(.isHeader)
+            .listRowSeparator(.hidden, edges: .bottom)
+    }
+
+    private func rows(_ rows: ArraySlice<InboxIndexRow>, dimmed: Bool = false) -> some View {
         ForEach(rows) { row in
             Button {
                 if let id = row.conversationId {
