@@ -27,10 +27,10 @@ import Testing
       {"id":"x3","seat":"Gone","state":"closed","updatedAt":"2026-12-05T15:00:00Z"}]}
     """
 
-    /// The inbox read from `listJSON` on the launch fixture's host, whose sessions can carry questions.
-    static func model() async throws -> (AppModel, HostStore, FakeInboxPlugin) {
+    /// The inbox read from `json` on the launch fixture's host, whose sessions can carry questions.
+    static func model(_ json: String = listJSON) async throws -> (AppModel, HostStore, FakeInboxPlugin) {
         let (model, host) = InboxFirstLaunchTests.launchModel()
-        let plugin = FakeInboxPlugin(["list": try JSONValue.parse(listJSON)])
+        let plugin = FakeInboxPlugin(["list": try JSONValue.parse(json)])
         let client = InboxClient(transport: plugin)
         model.inboxClientForTests = client
         await model.inbox.refresh(target: host.id, client: client)
@@ -116,15 +116,17 @@ import Testing
         model.inbox.sort = .oldest
         #expect(Self.ids(model.makeInboxGroups().index.waiting) == ["z1", "a1", "j1", "x1", "x2"])
 
-        // Project: every match under its project, each project's matches in the lists' order, labelled as before.
+        // Project: every match under its project, newest first inside each whichever list holds it, so Alpha's
+        // 14:00 Archive mail leads its 11:00 inbox mail, and John's 13:00 mail leads zulu. Labelled as before.
         model.inbox.sort = .project
         for done in [false, true] {
             model.inbox.showDone = done
             model.inbox.filter = "needle"
             let index = model.makeInboxGroups().index
-            #expect(Self.ids(index.waiting) == ["a1", "x2", "z1", "j1", "x1"])
-            #expect(index.waiting.map(\.searchLocation) == [.inbox, .archive, .inbox, .inbox, .archive])
-            #expect(index.waitingGroups.map(\.heading) == [.project("Alpha"), .project("zulu")])
+            #expect(Self.ids(index.waiting) == ["x2", "a1", "j1", "z1", "x1"])
+            #expect(index.waiting.map(\.searchLocation) == [.archive, .inbox, .inbox, .inbox, .archive])
+            #expect(index.waitingGroups == [InboxIndexGroup(heading: .project("Alpha"), rows: 0..<2),
+                                            InboxIndexGroup(heading: .project("zulu"), rows: 2..<5)])
         }
 
         // One project picked: one heading.
@@ -179,6 +181,36 @@ import Testing
         #expect(index.ids == ["c:k", "c:u"])
         #expect(index.waitingGroups == [InboxIndexGroup(heading: .project("Known"), rows: 0..<1),
                                         InboxIndexGroup(heading: .other, rows: 1..<2)])
+    }
+
+    /// Mail whose summary names no seat and no assignment: the plugin's decoder takes it with an empty seat, and the
+    /// project directory makes an entry with that empty name.
+    @Test func mailFromASeatWithNoNameGoesUnderOtherNeverABlankHeading() async throws {
+        let json = """
+        {"seats":[{"assignmentId":"a","name":"Alpha","state":"active","agentId":"alpha-seat"}],
+         "conversations":[
+          {"id":"a1","assignmentId":"a","state":"closed","subject":"Needle a","updatedAt":"2026-12-05T11:00:00Z"},
+          {"id":"n1","state":"closed","subject":"Needle n","updatedAt":"2026-12-05T12:00:00Z"},
+          {"id":"n2","seat":" ","state":"waiting_on_you","subject":"Needle w","updatedAt":"2026-12-05T10:00:00Z"}]}
+        """
+        let (model, _, _) = try await Self.model(json)
+        defer { model.inbox.sort = .newest }
+        #expect(model.inbox.projects.entry(.formerSeat(""))?.name == "")
+        model.inbox.sort = .project
+
+        model.showInboxList(archive: true)
+        let archive = model.makeInboxGroups().index
+        #expect(Self.ids(archive.waiting) == ["a1", "n1"])
+        #expect(archive.waitingGroups == [InboxIndexGroup(heading: .project("Alpha"), rows: 0..<1),
+                                          InboxIndexGroup(heading: .other, rows: 1..<2)])
+
+        // A name of spaces is no name either, in the inbox and in search.
+        model.showInboxList(archive: false)
+        #expect(model.makeInboxGroups().index.waitingGroups == [InboxIndexGroup(heading: .other, rows: 0..<1)])
+        model.inbox.filter = "needle"
+        let found = model.makeInboxGroups().index
+        #expect(Self.ids(found.waiting) == ["a1", "n1", "n2"])
+        #expect(found.waitingGroups.map(\.heading) == [.project("Alpha"), .other])
     }
 
     @Test func oldestFirstBreaksTiesByThePluginsOrderAndKeepsUndatedMailLast() {

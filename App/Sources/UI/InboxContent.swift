@@ -157,6 +157,9 @@ struct InboxProjectPicker: View, Equatable {
 /// The index's order: Newest first, Oldest first or Project. Like the project menu it compares equal while the store
 /// is the same, so a poll, typing or a changed row never builds it again; its own read of the sort redraws it when the
 /// choice changes.
+///
+/// On the Mac it takes the widest of three forms that fits the width the header offers: "Sort" and the current
+/// choice, the choice alone, then an icon. Each form is a menu of the same choices, named Sort for VoiceOver.
 struct InboxSortPicker: View, Equatable {
     let inbox: InboxModel
 
@@ -167,14 +170,48 @@ struct InboxSortPicker: View, Equatable {
         let _ = InboxBuildProbe.count(\.sortMenus, in: self.inbox)
         #endif
         @Bindable var inbox = self.inbox
-        Picker("Sort", selection: $inbox.sort) {
-            Text("Newest first").tag(InboxSort.newest)
-            Text("Oldest first").tag(InboxSort.oldest)
-            Text("Project").tag(InboxSort.project)
+        #if os(macOS)
+        ViewThatFits(in: .horizontal) {
+            picker($inbox.sort)
+                .pickerStyle(.menu)
+                .fixedSize()
+            picker($inbox.sort)
+                .pickerStyle(.menu)
+                .labelsHidden()
+                .fixedSize()
+            Menu {
+                picker($inbox.sort).pickerStyle(.inline)
+            } label: {
+                Image(systemName: "arrow.up.arrow.down")
+            }
+            .accessibilityLabel(Text("Sort"))
+            .accessibilityValue(Self.title(inbox.sort))
+            .fixedSize()
         }
-        .pickerStyle(.menu)
-        .lineLimit(1)
         .help("The order of the list")
+        #else
+        // The phone gives it a list row of its own, which always has room for its label and choice.
+        picker($inbox.sort)
+            .pickerStyle(.menu)
+        #endif
+    }
+
+    /// The choices, styled where each form uses them: a menu of its own, or inline in the icon's menu.
+    private func picker(_ sort: Binding<InboxSort>) -> some View {
+        Picker("Sort", selection: sort) {
+            ForEach(InboxSort.allCases, id: \.self) { choice in
+                Self.title(choice).tag(choice)
+            }
+        }
+        .lineLimit(1)
+    }
+
+    static func title(_ sort: InboxSort) -> Text {
+        switch sort {
+        case .newest: Text("Newest first")
+        case .oldest: Text("Oldest first")
+        case .project: Text("Project")
+        }
     }
 }
 

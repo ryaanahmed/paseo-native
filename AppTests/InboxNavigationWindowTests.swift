@@ -213,6 +213,70 @@ import Testing
         #expect(await InboxKeyboardTests.until { probe.menus > menus })
     }
 
+    /// The narrowest header he gets: a 1,120-point window with the 300-point sidebar and the 520-point Files panel open
+    /// leaves the inbox's page 298 points, and its column 266. The sort menu gives up its text rather than push a
+    /// control out of the column or over another: in the inbox every control stays inside, and in Archive the sort
+    /// menu, the search field and Write do. Archive's first row, with its own filter beside the project menu, needs
+    /// more than 266 points whatever the sort menu does, so this test does not hold the project menu to the column
+    /// there.
+    @Test func theHeaderFitsA266PointColumnWithFilesOpen() async throws {
+        let seats: [JSONValue] = (0..<80).map { number in
+            ["assignmentId": .string("p-\(number)"), "name": .string("Project \(number)"), "state": "active"]
+        }
+        let plugin = FakeInboxPlugin(["list": ["seats": .array(seats), "conversations": []]])
+        let model = await InboxNavigationTests.model(plugin)
+        model.toggleInboxFilePanel()
+        try #require(model.inbox.files.isOpen)
+        let probe = InboxBuildProbe(model.inbox)
+        InboxBuildProbe.recording = probe
+        InboxColumnProbe.recording = true
+        InboxColumnProbe.frames.removeAll()
+        // The page, the panel's 1-point divider and the panel.
+        let page: CGFloat = 298
+        let rect = NSRect(x: 0, y: 0, width: page + PaneDivider.thickness + 520, height: 600)
+        let window = offscreenWindow(contentRect: rect, styleMask: [.borderless])
+        window.isReleasedWhenClosed = false
+        defer {
+            InboxBuildProbe.recording = nil
+            InboxColumnProbe.recording = false
+            InboxColumnProbe.frames.removeAll()
+            window.contentView = nil
+            window.close()
+            if model.inbox.files.isOpen { model.toggleInboxFilePanel() }
+        }
+        let view = NSHostingView(rootView: InboxView(model: model).environment(model))
+        view.sizingOptions = []
+        window.contentView = view
+        view.frame = rect
+        view.layoutSubtreeIfNeeded()
+        await InboxKeyboardTests.settle()
+
+        // The column runs from the page's 16-point margin to 16 points short of the divider.
+        let column = (left: CGFloat(16), right: page - 16)
+        #expect(column.right - column.left == 266)
+        func checkFit(_ list: String, inside: [InboxColumnProbe.Target]) throws {
+            let sort = try #require(InboxColumnProbe.frames[.sort], "\(list) sort")
+            for target in inside {
+                let frame = try #require(InboxColumnProbe.frames[target], "\(list) \(target)")
+                #expect(frame.minX >= column.left - 0.5, "\(list) \(target) \(frame)")
+                #expect(frame.maxX <= column.right + 0.5, "\(list) \(target) \(frame)")
+            }
+            for target in [InboxColumnProbe.Target.project, .search, .write] {
+                let frame = try #require(InboxColumnProbe.frames[target], "\(list) \(target)")
+                #expect(!sort.insetBy(dx: 0.5, dy: 0.5).intersects(frame), "\(list) sort \(sort) covers \(target) \(frame)")
+            }
+        }
+        try checkFit("Inbox", inside: [.project, .sort, .search, .write])
+        let sortMenus = probe.sortMenus
+        model.inbox.showDone = true
+        await InboxKeyboardTests.settle()
+        view.layoutSubtreeIfNeeded()
+        try checkFit("Archive", inside: [.sort, .search, .write])
+        // Choosing a form for the width is layout, not a new menu.
+        #expect(probe.sortMenus == sortMenus)
+        model.inbox.showDone = false
+    }
+
     @Test func quietPollSidebarAndDraftChangesLeaveTheIndexMounted() async throws {
         let (model, host) = InboxFirstLaunchTests.launchModel()
         let id = "quiet-index"

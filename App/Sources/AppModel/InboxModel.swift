@@ -184,6 +184,11 @@ struct InboxIndexRow: Identifiable, Equatable, Sendable {
         if case .conversation(let c) = item { c.id } else { nil }
     }
 
+    /// The conversation's last activity; a prompt has none.
+    var updatedAt: Date? {
+        if case .conversation(let c) = item { c.updatedAt } else { nil }
+    }
+
     static func conversation(_ c: InboxConversation, searchLocation: SearchLocation? = nil) -> InboxIndexRow {
         InboxIndexRow(id: "c:" + c.id, item: .conversation(c), waitingOnYou: c.isWaitingOnOwner,
                       card: c.kind == .card, searchLocation: searchLocation)
@@ -242,6 +247,8 @@ struct InboxProjectTitles: Sendable {
         var titles = InboxProjectTitles()
         var seats: [String: String] = [:]
         for entry in projects.active + projects.paused + projects.finished {
+            // Mail from a seat with no name makes an entry named "": its rows go under "Other", never a blank heading.
+            guard !entry.name.allSatisfy(\.isWhitespace) else { continue }
             titles.names[entry.id] = entry.name
             if let agentId = entry.agentId, seats[agentId] == nil { seats[agentId] = entry.name }
         }
@@ -334,8 +341,9 @@ struct InboxIndex: Equatable, Sendable {
         return index
     }
 
-    /// Search keeps the lists' order: the inbox's matches, the sessions, John's, then Archive's, each list in the
-    /// sort's order of time. Project sort then puts them under their projects, each project's matches in that order.
+    /// Newest first and oldest first keep the lists' order: the inbox's matches, the sessions, John's, then Archive's,
+    /// each list in the sort's order of time. Project sort puts every match under its project, and each project's
+    /// conversations run newest first whichever list holds them, the lists' order breaking ties; the sessions follow.
     private static func search(_ groups: InboxGroups, words: [String], sort: InboxSort) -> InboxIndex {
         func matches(_ row: InboxIndexRow) -> Bool {
             if Task.isCancelled { return false }
@@ -343,15 +351,23 @@ struct InboxIndex: Equatable, Sendable {
             return words.allSatisfy { word in text.contains { $0.localizedCaseInsensitiveContains(word) } }
         }
 
-        func conversations(_ list: [InboxConversation], in location: InboxIndexRow.SearchLocation) -> [InboxIndexRow] {
-            ordered(list.filter { matches(.conversation($0)) }, sort).map { .conversation($0, searchLocation: location) }
+        func matching(_ list: [InboxConversation], in location: InboxIndexRow.SearchLocation) -> [InboxIndexRow] {
+            list.filter { matches(.conversation($0)) }.map { .conversation($0, searchLocation: location) }
         }
 
-        let waiting = conversations(groups.waitingOnYou, in: .inbox)
+        let waiting = matching(groups.waitingOnYou, in: .inbox)
         let prompts = groups.prompts.map(InboxIndexRow.prompt).filter(matches)
-        let withCoFounder = conversations(groups.withCoFounder, in: .inbox)
-        let archive = conversations(groups.archive, in: .archive)
-        return InboxIndex(waiting: waiting + prompts + withCoFounder + archive)
+        let withCoFounder = matching(groups.withCoFounder, in: .inbox)
+        let archive = matching(groups.archive, in: .archive)
+
+        // Grouping keeps the order it is given, so one newest-first pass over every list orders each project.
+        if sort == .project {
+            return InboxIndex(waiting: newestFirst(waiting + withCoFounder + archive, by: \.updatedAt) + prompts)
+        }
+        func inTimeOrder(_ rows: [InboxIndexRow]) -> [InboxIndexRow] {
+            sort == .oldest ? oldestFirst(rows, by: \.updatedAt) : newestFirst(rows, by: \.updatedAt)
+        }
+        return InboxIndex(waiting: inTimeOrder(waiting) + prompts + inTimeOrder(withCoFounder) + inTimeOrder(archive))
     }
 
     /// Conversations in the sort's order of time: Project sort orders each project newest first.
@@ -411,17 +427,27 @@ struct InboxIndex: Equatable, Sendable {
 
     /// Newest activity first. The plugin's own order breaks ties and places a conversation without a time.
     static func newestFirst(_ conversations: [InboxConversation]) -> [InboxConversation] {
-        conversations.enumerated().sorted { a, b in
-            let at = a.element.updatedAt ?? .distantPast, bt = b.element.updatedAt ?? .distantPast
-            return at != bt ? at > bt : a.offset < b.offset
-        }.map(\.element)
+        newestFirst(conversations, by: \.updatedAt)
     }
 
     /// Oldest activity first. The plugin's own order breaks ties; a conversation without a time stays last, as it is
     /// in newest first.
     static func oldestFirst(_ conversations: [InboxConversation]) -> [InboxConversation] {
-        conversations.enumerated().sorted { a, b in
-            switch (a.element.updatedAt, b.element.updatedAt) {
+        oldestFirst(conversations, by: \.updatedAt)
+    }
+
+    /// Newest first by `time`, for conversations and for rows; the given order breaks ties.
+    static func newestFirst<Item>(_ items: [Item], by time: KeyPath<Item, Date?>) -> [Item] {
+        items.enumerated().sorted { a, b in
+            let at = a.element[keyPath: time] ?? .distantPast, bt = b.element[keyPath: time] ?? .distantPast
+            return at != bt ? at > bt : a.offset < b.offset
+        }.map(\.element)
+    }
+
+    /// Oldest first by `time`, items without a time last; the given order breaks ties.
+    static func oldestFirst<Item>(_ items: [Item], by time: KeyPath<Item, Date?>) -> [Item] {
+        items.enumerated().sorted { a, b in
+            switch (a.element[keyPath: time], b.element[keyPath: time]) {
             case let (at?, bt?): at != bt ? at < bt : a.offset < b.offset
             case (.some, nil): true
             case (nil, .some): false

@@ -212,6 +212,8 @@ private struct InboxHistoryNote: View {
 private struct InboxIndexView: View, Equatable {
     let index: InboxIndex
     @Environment(AppModel.self) private var model
+    /// The order the list last scrolled the highlight into view in. Only the reveal task reads and writes it.
+    @State private var revealedSort: InboxSort?
 
     // A seat changing status can publish new groups without changing either section of the index.
     nonisolated static func == (lhs: Self, rhs: Self) -> Bool { lhs.index == rhs.index }
@@ -270,11 +272,15 @@ private struct InboxIndexView: View, Equatable {
                 // into view once.
                 .task(id: InboxReveal(row: model.keyboard.highlighted(.inbox, page: model.navMainPage), sort: index.sort)) {
                     guard let id = model.keyboard.highlighted(.inbox, page: model.navMainPage) else { return }
-                    if model.inbox.revealRow(id, in: model.inboxGroups.index) {
-                        // Give the new page one pass to mount before addressing its row.
+                    // A new order replaces the rows even when it arrives with its page already turned: the
+                    // derivation turns the page before it publishes the index, so `revealRow` then finds nothing to
+                    // do. Either way give the new rows one pass to mount before addressing one of them.
+                    let turned = model.inbox.revealRow(id, in: model.inboxGroups.index)
+                    if turned || revealedSort != index.sort {
                         do { try await Task.sleep(for: .milliseconds(16)) } catch { return }
                     }
                     guard !Task.isCancelled else { return }
+                    revealedSort = index.sort
                     proxy.scrollTo(KeyboardNavigation.scrollID(.inbox, id))
                 }
             }
@@ -333,10 +339,13 @@ private struct InboxGroupHeading: View {
     }
 }
 
-/// The header's three parts: the lists with the project menu, the sort menu, and the actions. One row when all fit,
-/// else two rows: the sort menu stays beside the lists on the first while they fit there, and otherwise starts the
-/// second, before the actions. Every arrangement uses the same three controls, so resizing keeps the menus and the
-/// focused search field alive. The actions are measured at their ideal width, just as the one-row candidate needs.
+/// The header's three parts: the lists with the project menu, the sort menu, and the actions. One row when all fit.
+/// Otherwise the lists start the first row and the actions the last, and the sort menu goes beside the lists when they
+/// fit there, else before the actions. When neither has room it gives up its text a step at a time (the sort menu is
+/// a `ViewThatFits` whose narrowest form is an icon, still named Sort for VoiceOver), and only then takes a row of its
+/// own, so no width makes a control spill out of the column. Every arrangement uses the same three controls, so
+/// resizing keeps the menus and the focused search field alive. The actions are measured at their ideal width for one
+/// row and at their narrowest for a shared row.
 private struct InboxHeaderLayout: Layout {
     let listWidth: CGFloat
     /// The project menu's narrowest and widest: the lists' fixed width holds it at its widest.
@@ -359,58 +368,85 @@ private struct InboxHeaderLayout: Layout {
 
     private func arrange(_ width: CGFloat?, _ views: Subviews) -> Arrangement {
         let gap = Self.gap
-        let sort = views[1].sizeThatFits(.unspecified)
-        let sortPart = { (origin: CGPoint) in Part(origin: origin, proposal: .unspecified, size: sort) }
+        // The sort menu's forms, widest first: all it shows given all it asks for, what it shows given a point less
+        // (its value without its label), and its icon, which it shows given nothing.
+        let sortFull = views[1].sizeThatFits(.unspecified)
+        var sortForms = [sortFull]
+        for proposal in [sortFull.width - 1, 0] {
+            let form = views[1].sizeThatFits(ProposedViewSize(width: max(proposal, 0), height: nil))
+            if form.width < sortForms[sortForms.count - 1].width { sortForms.append(form) }
+        }
         let ideal = views[2].sizeThatFits(.unspecified)
-        let oneRow = listWidth + gap + sort.width + gap + ideal.width
+        let oneRow = listWidth + gap + sortFull.width + gap + ideal.width
         let available = width.flatMap { $0.isFinite ? $0 : nil } ?? oneRow
 
         // One row: the lists keep their fixed width, so switching lists or projects moves nothing after them.
         if available >= oneRow {
             let listsProposal = ProposedViewSize(width: listWidth, height: nil)
             let lists = views[0].sizeThatFits(listsProposal)
-            let actionsStart = listWidth + gap + sort.width + gap
+            let actionsStart = listWidth + gap + sortFull.width + gap
             let actionsProposal = ProposedViewSize(width: available - actionsStart, height: nil)
             let actions = views[2].sizeThatFits(actionsProposal)
-            let height = max(lists.height, sort.height, actions.height)
+            let height = max(lists.height, sortFull.height, actions.height)
             return Arrangement(
                 lists: Part(origin: CGPoint(x: (listWidth - lists.width) / 2, y: (height - lists.height) / 2),
                             proposal: listsProposal, size: lists),
-                sort: sortPart(CGPoint(x: listWidth + gap, y: (height - sort.height) / 2)),
+                sort: Part(origin: CGPoint(x: listWidth + gap, y: (height - sortFull.height) / 2),
+                           proposal: .unspecified, size: sortFull),
                 actions: Part(origin: CGPoint(x: actionsStart, y: (height - actions.height) / 2),
                               proposal: actionsProposal, size: actions),
                 size: CGSize(width: actionsStart + actions.width, height: height))
         }
 
-        // Two rows, the sort menu beside the lists when the lists fit in what it leaves, the project menu narrowed
-        // as far as it goes. Measuring the lists would not tell: their labels truncate to fit any width.
-        let besideWidth = max(available - gap - sort.width, 0)
+        // Two rows. Each form of the sort menu, widest first, tries beside the lists and then before the actions,
+        // so the menu gives up its text before it gives up a place on a shared row.
         let row = ProposedViewSize(width: available, height: nil)
-        if besideWidth >= listWidth - (Self.projectMenuWidth.upperBound - Self.projectMenuWidth.lowerBound) {
-            let besideProposal = ProposedViewSize(width: besideWidth, height: nil)
-            let beside = views[0].sizeThatFits(besideProposal)
-            let first = max(beside.height, sort.height)
-            let actions = views[2].sizeThatFits(row)
-            return Arrangement(
-                lists: Part(origin: CGPoint(x: 0, y: (first - beside.height) / 2), proposal: besideProposal, size: beside),
-                sort: sortPart(CGPoint(x: beside.width + gap, y: (first - sort.height) / 2)),
-                actions: Part(origin: CGPoint(x: 0, y: first + Self.rowGap), proposal: row, size: actions),
-                size: CGSize(width: max(beside.width + gap + sort.width, actions.width),
-                             height: first + Self.rowGap + actions.height))
+        // The lists fit beside it when they fit with the project menu narrowed as far as it goes. Measuring the lists
+        // would not tell: their labels truncate to fit any width.
+        let narrowestLists = listWidth - (Self.projectMenuWidth.upperBound - Self.projectMenuWidth.lowerBound)
+        let narrowestActions = views[2].sizeThatFits(ProposedViewSize(width: 0, height: nil)).width
+        let lists = views[0].sizeThatFits(row)
+        let top = lists.height + Self.rowGap
+        for form in sortForms {
+            let sortProposal = ProposedViewSize(width: form.width, height: nil)
+            if available - gap - form.width >= narrowestLists {
+                let besideProposal = ProposedViewSize(width: available - gap - form.width, height: nil)
+                let beside = views[0].sizeThatFits(besideProposal)
+                let first = max(beside.height, form.height)
+                let actions = views[2].sizeThatFits(row)
+                return Arrangement(
+                    lists: Part(origin: CGPoint(x: 0, y: (first - beside.height) / 2), proposal: besideProposal,
+                                size: beside),
+                    sort: Part(origin: CGPoint(x: beside.width + gap, y: (first - form.height) / 2),
+                               proposal: sortProposal, size: form),
+                    actions: Part(origin: CGPoint(x: 0, y: first + Self.rowGap), proposal: row, size: actions),
+                    size: CGSize(width: max(beside.width + gap + form.width, actions.width),
+                                 height: first + Self.rowGap + actions.height))
+            }
+            if available - gap - form.width >= narrowestActions {
+                let actionsProposal = ProposedViewSize(width: available - gap - form.width, height: nil)
+                let actions = views[2].sizeThatFits(actionsProposal)
+                let second = max(form.height, actions.height)
+                return Arrangement(
+                    lists: Part(origin: .zero, proposal: row, size: lists),
+                    sort: Part(origin: CGPoint(x: 0, y: top + (second - form.height) / 2), proposal: sortProposal,
+                               size: form),
+                    actions: Part(origin: CGPoint(x: form.width + gap, y: top + (second - actions.height) / 2),
+                                  proposal: actionsProposal, size: actions),
+                    size: CGSize(width: max(lists.width, form.width + gap + actions.width), height: top + second))
+            }
         }
 
-        // Two rows, the sort menu starting the second.
-        let lists = views[0].sizeThatFits(row)
-        let actionsProposal = ProposedViewSize(width: max(available - gap - sort.width, 0), height: nil)
-        let actions = views[2].sizeThatFits(actionsProposal)
-        let second = max(sort.height, actions.height)
-        let top = lists.height + Self.rowGap
+        // Three rows: the sort menu alone between the lists and the actions, in the widest form the column holds.
+        let form = sortForms.first { $0.width <= available } ?? sortForms[sortForms.count - 1]
+        let actionsTop = top + form.height + Self.rowGap
+        let actions = views[2].sizeThatFits(row)
         return Arrangement(
             lists: Part(origin: .zero, proposal: row, size: lists),
-            sort: sortPart(CGPoint(x: 0, y: top + (second - sort.height) / 2)),
-            actions: Part(origin: CGPoint(x: sort.width + gap, y: top + (second - actions.height) / 2),
-                          proposal: actionsProposal, size: actions),
-            size: CGSize(width: max(lists.width, sort.width + gap + actions.width), height: top + second))
+            sort: Part(origin: CGPoint(x: 0, y: top), proposal: ProposedViewSize(width: form.width, height: nil),
+                       size: form),
+            actions: Part(origin: CGPoint(x: 0, y: actionsTop), proposal: row, size: actions),
+            size: CGSize(width: max(lists.width, form.width, actions.width), height: actionsTop + actions.height))
     }
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
@@ -437,9 +473,9 @@ private struct InboxIndexHeader: View {
         let done = model.inbox.showDone
         InboxHeaderLayout(listWidth: done ? 470 : 342) {
             lists(done: done)
+            // Not fixed in size: the layout offers it the width of the form that fits.
             InboxSortPicker(inbox: model.inbox)
                 .equatable()
-                .fixedSize()
                 .modifier(InboxColumnProbe(target: .sort))
             actions
         }
