@@ -212,8 +212,6 @@ private struct InboxHistoryNote: View {
 private struct InboxIndexView: View, Equatable {
     let index: InboxIndex
     @Environment(AppModel.self) private var model
-    /// The order the list last scrolled the highlight into view in. Only the reveal task reads and writes it.
-    @State private var revealedSort: InboxSort?
 
     // A seat changing status can publish new groups without changing either section of the index.
     nonisolated static func == (lhs: Self, rhs: Self) -> Bool { lhs.index == rhs.index }
@@ -272,16 +270,14 @@ private struct InboxIndexView: View, Equatable {
                 // into view once.
                 .task(id: InboxReveal(row: model.keyboard.highlighted(.inbox, page: model.navMainPage), sort: index.sort)) {
                     guard let id = model.keyboard.highlighted(.inbox, page: model.navMainPage) else { return }
-                    // A new order replaces the rows even when it arrives with its page already turned: the
-                    // derivation turns the page before it publishes the index, so `revealRow` then finds nothing to
-                    // do. Either way give the new rows one pass to mount before addressing one of them.
-                    let turned = model.inbox.revealRow(id, in: model.inboxGroups.index)
-                    if turned || revealedSort != index.sort {
+                    if model.inbox.revealRow(id, in: model.inboxGroups.index) {
+                        // Give the new page one pass to mount before addressing its row.
                         do { try await Task.sleep(for: .milliseconds(16)) } catch { return }
                     }
                     guard !Task.isCancelled else { return }
-                    revealedSort = index.sort
-                    proxy.scrollTo(KeyboardNavigation.scrollID(.inbox, id))
+                    // The row's own id in the ForEach: the lazy stack can find it before the row is mounted, which
+                    // the id `navRow` sets inside the row can't offer. A changed sort can move the row far down.
+                    proxy.scrollTo(id)
                 }
             }
             if let error = model.inbox.lastError {
@@ -349,7 +345,7 @@ private struct InboxGroupHeading: View {
 private struct InboxHeaderLayout: Layout {
     let listWidth: CGFloat
     /// The project menu's narrowest and widest: the lists' fixed width holds it at its widest.
-    static let projectMenuWidth: ClosedRange<CGFloat> = 90...160
+    static let projectMenuWidth: ClosedRange<CGFloat> = 80...160
     private static let gap: CGFloat = 12
     private static let rowGap: CGFloat = 8
 
@@ -449,8 +445,11 @@ private struct InboxHeaderLayout: Layout {
             size: CGSize(width: max(lists.width, form.width, actions.width), height: actionsTop + actions.height))
     }
 
+    /// Never wider than the column: a parent centers a view that is, which would push every row off the left edge.
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        arrange(proposal.width, subviews).size
+        let size = arrange(proposal.width, subviews).size
+        guard let width = proposal.width, width.isFinite else { return size }
+        return CGSize(width: min(size.width, width), height: size.height)
     }
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
@@ -521,7 +520,7 @@ private struct InboxIndexHeader: View {
         return HStack(spacing: 12) {
             TextField("Filter (/)", text: $inbox.filter)
                 .textFieldStyle(.roundedBorder).font(.ui(size: 13))
-                .frame(minWidth: 110, maxWidth: 260)
+                .frame(minWidth: 90, maxWidth: 260)
                 .modifier(InboxColumnProbe(target: .search))
                 .focused($filterFocused)
                 // Return keeps the filter and gives the keys to the rows; Esc clears it.
@@ -529,7 +528,7 @@ private struct InboxIndexHeader: View {
                 .onExitCommand {
                     if filterFocused { leaveFilter(clearing: true) }
                 }
-            Spacer()
+            Spacer(minLength: 0)
             InboxFilePanelButton()
             Button { model.inbox.newMessage() } label: {
                 Label("Write", systemImage: "square.and.pencil").font(.ui(size: 13))
